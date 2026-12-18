@@ -49,6 +49,7 @@ button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:70
 .bar{height:10px;background:#e2e8f0;border-radius:6px;overflow:hidden}
 .bar>i{display:block;height:100%;background:var(--green)}
 .pct{font-size:12px;color:var(--muted)}
+a.btn{display:inline-block;text-decoration:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700}
 @media(max-width:760px){.shell{grid-template-columns:1fr}.workspace{padding:12px}}
 </style>
 </head>
@@ -73,6 +74,8 @@ button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:70
     <nav class="nav">
       <button class="active" data-page="office">🗺️ المكاتب</button>
       <button data-page="tasks">📋 المهام</button>
+      <button data-page="results">📄 النتائج</button>
+      <button data-page="log">📜 سجل التشغيل</button>
       <button data-page="reviews">🧭 مراجعة المدير</button>
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
     </nav>
@@ -91,6 +94,14 @@ button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:70
 
     <section id="office" class="page active"><div id="officeGrid" class="grid"></div></section>
     <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
+    <section id="results" class="page">
+      <div class="toolbar"><a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a></div>
+      <div id="resultsGrid" class="grid"></div>
+    </section>
+    <section id="log" class="page">
+      <div class="toolbar"><select id="logTask" style="padding:8px;border:1px solid var(--line);border-radius:8px"></select></div>
+      <div class="panel" id="logList"></div>
+    </section>
     <section id="reviews" class="page"><div id="reviewsList"></div></section>
     <section id="hr" class="page"><div id="hrList"></div></section>
   </main>
@@ -130,7 +141,17 @@ button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:70
 "use strict";
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
-let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [];
+let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [], logs = [];
+const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل"};
+const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", published:"اتنشرت", failed:"فشلت"};
+const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review"];
+const EVENT = {received:"وصول أمر", routed:"توجيه تلقائي", escalated_to_hr:"تصعيد للموارد البشرية", hr_approved:"اعتماد HR", reassigned:"إعادة توجيه", review_created:"مراجعة المدير", pipeline_started:"بدء التنفيذ", plan:"خطة وتقسيم العمل", agent_started:"بدأ وكيل", agent_finished:"انتهى وكيل", agent_failed:"فشل وكيل", model_switched:"تبديل موديل", revision_requested:"طلب تعديل", published:"نشر", pipeline_failed:"فشل التنفيذ", routing_failed:"فشل التوجيه", status_changed:"تغيير حالة"};
+let pollTimer = null;
+function schedulePoll(){
+  if(tasks.some(t => ACTIVE.includes(t.stage)) && !pollTimer){
+    pollTimer = setTimeout(() => { pollTimer = null; loadAll(); }, 3000);
+  }
+}
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -151,18 +172,20 @@ async function api(path, options = {}){
 
 async function loadAll(){
   try{
-    const [o, t, rv, hr, m] = await Promise.all([
+    const [o, t, rv, hr, m, lg] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       api("/api/manager/reviews?status=pending_manager_review"),
       api("/api/hr/requests?status=pending_creation"),
       api("/api/models"),
+      api("/api/log?limit=300"),
     ]);
     offices = o.offices;
     tasks = t.tasks;
     reviews = rv.reviews;
     hrRequests = hr.requests;
     catalog = m.models;
+    logs = lg.events;
   }catch(e){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
   }
@@ -173,7 +196,10 @@ function renderAll(){
   renderStats();
   renderOffices();
   renderTasks();
+  renderResults();
+  renderLog();
   renderReviews();
+  schedulePoll();
   renderHr();
 }
 
@@ -189,6 +215,7 @@ function renderOffices(){
       <h3>${esc(o.specialty)} <span class="pill">#${o.id}</span></h3>
       <div class="hint">عدد المهام: ${count}</div>
       <div style="margin-top:6px"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
+      <details style="margin-top:8px"><summary class="pct" style="cursor:pointer">فريق المكتب (${(o.agents || []).length}/7)</summary>${(o.agents || []).map(a => `<div class="pct">• ${esc(a.name)} <span dir="ltr">${esc(a.last_model || "تلقائي")}</span></div>`).join("")}</details>
       <div class="actions" style="margin-top:10px">
         <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
         <button class="secondary" data-edit-office="${o.id}">تعديل</button>
@@ -207,13 +234,15 @@ function renderTasks(){
         <div class="pct">نسبة الإنجاز: ${Number(t.progress) || 0}%</div>
         <div class="meta">
           <span class="pill">${esc(ST[t.status] || t.status)}</span>
+          ${t.stage ? `<span class="pill on">${esc(STAGE[t.stage] || t.stage)}</span>` : ""}
           <select data-task-status="${t.id}">
             ${Object.keys(ST).map(k => `<option value="${k}"${k === t.status ? " selected" : ""}>${ST[k]}</option>`).join("")}
           </select>
-          <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ نفّذ بموديل المكتب</button>
+          <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ شغّل فريق المكتب</button>
+          <button class="secondary" data-log-task="${t.id}" style="padding:4px 8px;font-size:12px">📜 السجل</button>
           <button class="danger" data-delete-task="${t.id}" style="padding:4px 8px;font-size:12px">حذف</button>
         </div>
-        ${t.result ? `<details><summary class="pct" style="cursor:pointer">نتيجة المكتب</summary><div class="tt" style="white-space:pre-wrap;margin-top:6px">${esc(t.result)}</div></details>` : ""}
+        ${t.stage === "published" ? `<div class="pct"><a href="#" data-goto="results">📄 النتيجة منشورة في صفحة النتائج</a></div>` : ""}
       </div>`).join("");
     return `<article class="dcard">
       <h3>${esc(o.specialty)}</h3>
@@ -221,6 +250,57 @@ function renderTasks(){
     </article>`;
   }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
 }
+
+function renderResults(){
+  const html = offices.map(o => {
+    const mine = tasks.filter(t => t.desk_id === o.id && t.result);
+    if(!mine.length) return "";
+    const rows = mine.map(t => {
+      let r = {};
+      try{ r = JSON.parse(t.result_json || "{}"); }catch(_){}
+      const q = r.quality || {}, mg = r.manager || {};
+      const secs = (r.sections || []).map(x => `<h4 style="margin:12px 0 4px">${esc(x.heading)}</h4><div class="tt" style="white-space:pre-wrap">${esc(x.body)}</div>`).join("")
+        || `<div class="tt" style="white-space:pre-wrap">${esc(t.result)}</div>`;
+      const models = Object.entries(r.models || {}).map(([k, v]) => `<span class="pill" dir="ltr">${esc(ROLE_AR[k] || k)}: ${esc(v)}</span>`).join("");
+      const u = `/api/tasks/${t.id}/export`;
+      return `<div class="row">
+        <div class="tt"><strong>${esc(r.title || t.title)}</strong>${t.approved === 0 ? ` <span class="pill">اعتُمد بملاحظات</span>` : ""}</div>
+        ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
+        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span></div>
+        <details><summary class="pct" style="cursor:pointer">👁 معاينة النتيجة</summary>
+          ${secs}
+          ${mg.notes ? `<div class="hint" style="margin-top:8px">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
+          <div class="meta" style="margin-top:8px">${models}</div>
+        </details>
+        <div class="actions">
+          <a class="btn secondary" href="${u}?format=html" target="_blank" rel="noopener">↗ فتح في تبويب</a>
+          <a class="btn secondary" href="${u}?format=md&download=1" download>⬇ Markdown</a>
+          <a class="btn secondary" href="${u}?format=html&download=1" download>⬇ HTML</a>
+          <a class="btn secondary" href="${u}?format=json&download=1" download>⬇ JSON</a>
+        </div>
+      </div>`;
+    }).join("");
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)} <span class="pill">${mine.length}</span></h3>
+      <div class="actions"><a class="btn primary" href="/api/export/office/${o.id}" download>⬇ تنزيل نتائج المكتب</a></div>
+      ${rows}
+    </article>`;
+  }).join("");
+  $("resultsGrid").innerHTML = html || `<div class="empty">مفيش نتائج لسه. أول ما فريق أي مكتب يخلص مهمة هتظهر هنا.</div>`;
+}
+
+function renderLog(){
+  const sel = $("logTask"), cur = sel.value;
+  sel.innerHTML = `<option value="">كل المهام</option>` + tasks.map(t => `<option value="${t.id}">#${t.id} ${esc((t.title || "").slice(0, 40))}</option>`).join("");
+  sel.value = cur;
+  let list = logs.filter(l => !sel.value || String(l.task_id) === sel.value);
+  if(sel.value) list = list.slice().reverse();
+  $("logList").innerHTML = list.map(l => `<div class="row">
+      <div class="meta"><span class="pill on">${esc(EVENT[l.event] || l.event)}</span><span class="pill">${esc(l.actor || "")}</span><span class="pct" dir="ltr">${esc(l.created_at)}</span><span class="pct">مهمة #${esc(l.task_id ?? "-")}</span></div>
+      <div class="tt">${esc(l.detail)}</div>
+    </div>`).join("") || `<div class="empty">مفيش أحداث لسه.</div>`;
+}
+$("logTask").addEventListener("change", renderLog);
 
 function renderReviews(){
   const officeOptions = offices.map(o => `<option value="${o.id}">${esc(o.specialty)}</option>`).join("");
@@ -355,7 +435,10 @@ $("sendTaskBtn").addEventListener("click", async () => {
       });
       $("taskModal").classList.remove("show");
       if(data.desk_id){
-        notify("المهمة اتبعتت للمكتب المناسب.");
+        notify("المهمة اتوجّهت للمكتب المناسب وفريقه بدأ الشغل.");
+      }else if(data.routed_to_hr){
+        notify("مفيش مكتب مناسب، فاترفع طلب تلقائي للموارد البشرية.");
+        switchPage("hr");
       }else{
         notify("المهمة مش مطابقة لأي مكتب، وطلعت لمراجعة المدير.");
         switchPage("reviews");
@@ -381,12 +464,15 @@ $("tasksGrid").addEventListener("change", async e => {
 
 $("tasksGrid").addEventListener("click", async e => {
   const run = e.target.closest("[data-run-task]");
+  const lg = e.target.closest("[data-log-task]");
+  const go = e.target.closest("[data-goto]");
+  if(go){ e.preventDefault(); switchPage(go.dataset.goto); return; }
+  if(lg){ switchPage("log"); $("logTask").value = lg.dataset.logTask; renderLog(); return; }
   if(run){
     run.disabled = true;
-    notify("المكتب شغال على المهمة...");
     try{
-      const d = await api(`/api/tasks/${run.dataset.runTask}/run`, {method:"POST", body: JSON.stringify({})});
-      notify(d.switched ? "الموديل الأساسي مش شغال، فاتبدّل تلقائياً لـ " + d.model : "خلص التنفيذ بموديل " + d.model);
+      await api(`/api/tasks/${run.dataset.runTask}/run`, {method:"POST", body: JSON.stringify({})});
+      notify("فريق المكتب بدأ الشغل، تابع التقدم من هنا أو من سجل التشغيل.");
     }catch(err){ notify(err.message); }
     loadAll();
     return;

@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>نظام إدارة المكتب الافتراضي</title>
+<style>
+/* =====================================================================
+   Mintora · نظام الألوان والخط والاستجابة
+   المرجع: اللوحة المعتمدة فقط. الرماديات والحدود مزج من ink/surface.
+   ===================================================================== */
+
+/* ---------- FONTS ----------
+   مسار الخط المحلي: static/fonts/  (جنب app.py)
+   لما تحط الملفات، فك التعليق عن البلوك ده:
+@font-face{font-family:"Mintora Sans";src:url("/static/fonts/MintoraSans-Regular.woff2") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Mintora Sans";src:url("/static/fonts/MintoraSans-Bold.woff2") format("woff2");font-weight:700;font-display:swap}
+---------------------------------------- */
+
+:root,[data-theme="light"]{
+  --bg:#F3ECE2; --surface:#FAF6F0; --ink:#18202C;
+  --brand-gold:#B6893B; --diamond-blue:#7CC4FA;
+  --muted:#575C63; --line:#D1CFCD;          /* مزج ink/surface */
+  --side:#18202C; --side-ink:#F4F6F9;
+  --header-bg:#0B1320; --on-accent:#18202C;
+  --focus:#18202C;                           /* focus ink على الفاتح */
+  --pill-bg:#E9DFCE; --pill-ink:#575C63;
+  --overlay:rgba(24,32,44,.6);
+  color-scheme:light;
+}
+[data-theme="dark"]{
+  --bg:#0B1320; --surface:#121D30; --ink:#F4F6F9;
+  --brand-gold:#D4A64A; --diamond-blue:#8FD3FF;
+  --muted:#B5B9C1; --line:#3B4454;           /* مزج ink/surface */
+  --side:#070C15; --side-ink:#F4F6F9;
+  --header-bg:#0B1320; --on-accent:#0B1320;
+  --focus:#8FD3FF;                           /* focus diamond على الداكن */
+  --pill-bg:#1B2740; --pill-ink:#B5B9C1;
+  --overlay:rgba(0,0,0,.6);
+  color-scheme:dark;
+}
+
+/* ---------- القاعدة الهندسية: صفر radius وصفر ظلال ---------- */
+*,*::before,*::after{box-sizing:border-box;border-radius:0!important;box-shadow:none!important}
+.shell,.workspace,.shell>*{min-width:0}
+img,svg,video{max-width:100%;height:auto}
+
+/* ---------- الخط ---------- */
+html,body{
+  margin:0;
+  background:var(--bg);color:var(--ink);
+  font-family:"Mintora Sans",Tahoma,Arial,sans-serif;
+  font-size:15px;line-height:1.6;
+  -webkit-text-size-adjust:100%;
+}
+button,input,select,textarea{font:inherit;color:var(--ink)}
+
+/* ---------- الحقول ---------- */
+input,select,textarea{
+  background:var(--surface);border:1px solid var(--line);
+  padding:10px;width:100%;
+}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--focus);outline-offset:-1px}
+.field{display:grid;gap:6px;margin:12px 0}
+.field.is-error input,.field.is-error select{outline:2px solid var(--ink);outline-offset:-2px}
+.field-error{color:var(--ink);font-weight:700;font-size:13px}
+.field-error::before{content:"⚠ "}
+
+/* ---------- الأزرار: كل الحالات من اللوحة ---------- */
+button{cursor:pointer;border:0;padding:10px 14px;font-weight:700;transition:none}
+button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.primary{background:var(--brand-gold);color:var(--on-accent)}
+.primary:hover{background:var(--ink);color:var(--surface)}
+.secondary{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px}
+.secondary:hover{outline:2px solid var(--ink);outline-offset:-2px}
+.danger{background:var(--surface);color:var(--ink);outline:2px solid var(--ink);outline-offset:-2px}
+.danger:hover{background:var(--ink);color:var(--surface)}
+button:disabled,[aria-disabled="true"]{background:var(--line);color:var(--muted);cursor:not-allowed;outline:none}
+.hidden{display:none!important}
+
+/* ---------- الشريط العلوي الثابت ---------- */
+.app-top-bar{
+  position:sticky;top:0;z-index:20;
+  height:72px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 clamp(12px,3vw,32px);
+  background:var(--header-bg);border-bottom:1px solid var(--brand-gold);
+}
+.app-logo-frame{display:flex;align-items:center;height:56px;padding:4px;border:1px solid var(--brand-gold);background:var(--header-bg)}
+.app-logo{height:100%;width:auto;display:block;object-fit:contain}
+.theme-toggle{background:transparent;color:var(--side-ink);outline:1px solid var(--brand-gold);outline-offset:-1px;padding:8px 12px;white-space:nowrap}
+.theme-toggle:hover{background:var(--brand-gold);color:var(--on-accent)}
+.theme-toggle:focus-visible{outline:2px solid var(--diamond-blue);outline-offset:2px}
+
+/* ---------- تخطيط عام ---------- */
+.login{min-height:calc(100vh - 72px);display:grid;place-items:center;padding:20px;background:var(--bg)}
+.login-card{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px;padding:clamp(20px,4vw,30px);width:min(100%,420px)}
+.hint{font-size:13px;color:var(--muted);line-height:1.7}
+.shell{display:grid;grid-template-columns:1fr;min-height:calc(100vh - 72px);max-width:1440px;margin:0 auto}
+.sidebar{background:var(--side);color:var(--side-ink);padding:12px 14px;display:flex;flex-direction:column;gap:12px}
+.sidebar>strong{color:var(--diamond-blue);font-size:14px}
+.nav{display:flex;flex-wrap:wrap;gap:6px}
+.nav button{text-align:right;color:var(--side-ink);background:transparent;padding:8px 10px;font-size:14px}
+.nav button:hover{background:var(--surface);color:var(--ink)}
+.nav button.active{background:var(--brand-gold);color:var(--on-accent)}
+.side-actions{display:flex;flex-wrap:wrap;gap:8px}
+.side-actions button{flex:1 1 140px}
+.workspace{padding:14px;min-width:0}
+.topbar,.panel,.dcard,.modal-box{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px;padding:14px}
+.topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.topbar h1{font-size:clamp(18px,2.4vw,22px);margin:0}
+.page{display:none}.page.active{display:block}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.dcard h3{margin:0 0 6px;font-size:16px;overflow-wrap:anywhere}
+.pill{font-size:12px;padding:4px 8px;background:var(--pill-bg);color:var(--pill-ink);display:inline-block}
+.pill.on{background:var(--brand-gold);color:var(--on-accent)}
+.row{border-top:1px dashed var(--line);padding:10px 0;display:grid;gap:6px}
+.row .tt{font-size:14px;overflow-wrap:anywhere}
+.row .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.row select{padding:6px;width:auto}
+.actions{display:flex;gap:6px;flex-wrap:wrap}
+.actions button{padding:7px 10px;font-size:13px}
+.modal{display:none;position:fixed;inset:0;background:var(--overlay);place-items:center;padding:16px;z-index:30}
+.modal.show{display:grid}
+.modal-box{width:min(100%,460px);max-height:calc(100vh - 32px);overflow:auto}
+.modal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.toast{position:fixed;bottom:14px;left:14px;right:14px;max-width:420px;background:var(--ink);color:var(--surface);padding:12px 16px;display:none;z-index:40}
+.toast.show{display:block}
+.empty{color:var(--muted);font-size:14px;padding:8px 0}
+.bar{height:10px;background:var(--line);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--brand-gold)}
+.pct{font-size:13px;color:var(--muted)}
+a.btn{display:inline-block;text-decoration:none;padding:7px 11px;font-size:13px;font-weight:700}
+a.btn.primary{background:var(--brand-gold);color:var(--on-accent)}
+a.btn.secondary{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px}
+
+/* ---------- صفحة المكاتب (شبكة 1440 على الديسكتوب) ---------- */
+.office-page .office-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:16px}
+.office-page .dcard{display:flex;flex-direction:column;gap:8px;border-top:3px solid var(--brand-gold)}
+.office-page .dcard .actions{margin-top:auto}
+
+/* ---------- الموبايل أولاً، ثم التوسع ---------- */
+@media (max-width:479px){
+  .app-top-bar{height:60px}
+  .app-logo-frame{height:44px}
+  .theme-toggle{padding:6px 8px;font-size:13px}
+  .topbar h1{font-size:18px}
+  .side-actions button{flex:1 1 100%}
+}
+@media (min-width:760px){
+  .shell{grid-template-columns:200px minmax(0,1fr)}
+  .sidebar{padding:18px}
+  .nav{flex-direction:column;flex-wrap:nowrap}
+  .side-actions{flex-direction:column;flex-wrap:nowrap}
+  .side-actions button{flex:none}
+  .workspace{padding:22px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))}
+}
+@media (min-width:1024px){
+  .shell{grid-template-columns:240px minmax(0,1fr)}
+  .office-page .office-grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+}
+@media (min-width:1440px){
+  .shell{border-inline:1px solid var(--line)}
+}
+
+/* ---------- اللوجو حسب الوضع: الفاتح للـ light والداكن للـ dark ---------- */
+.logo-light{display:none}
+[data-theme="light"] .logo-light{display:block}
+[data-theme="light"] .logo-dark{display:none}
+[data-theme="light"] .app-top-bar{background:var(--surface);border-bottom:1px solid var(--brand-gold)}
+[data-theme="light"] .app-logo-frame{background:transparent;border:1px solid var(--brand-gold)}
+[data-theme="light"] .theme-toggle{color:var(--ink);outline-color:var(--brand-gold)}
+[data-theme="light"] .theme-toggle:hover{background:var(--ink);color:var(--surface)}
+</style>
+</head>
+<body>
+
+<header class="app-top-bar" role="banner">
+  <div class="app-logo-frame">
+    <img class="app-logo logo-dark" src="/static/mintora-logo-dark.jpg" alt="Mintora" width="130" height="72">
+    <img class="app-logo logo-light" src="/static/mintora-logo-light.jpg" alt="Mintora" width="130" height="72">
+  </div>
+  <button id="themeToggle" class="theme-toggle" type="button" aria-pressed="false">🌙 داكن</button>
+</header>
+<script>
+(function(){
+  var KEY = 'mintora-theme';
+  var root = document.documentElement;
+  root.setAttribute('data-theme', localStorage.getItem(KEY) === 'dark' ? 'dark' : 'light');
+  var btn = document.getElementById('themeToggle');
+  function sync(){
+    var dark = root.getAttribute('data-theme') === 'dark';
+    btn.textContent = dark ? '☀️ فاتح' : '🌙 داكن';
+    btn.setAttribute('aria-pressed', String(dark));
+  }
+  sync();
+  btn.addEventListener('click', function(){
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem(KEY, next);
+    sync();
+  });
+})();
+</script>
+
+
+<section id="login" class="login">
+  <div class="login-card">
+    <h1>لوحة الإدارة العليا</h1>
+    <p class="hint">نسخة تجريبية محلية. لا تستخدمها على الإنترنت.</p>
+    <form id="loginForm">
+      <div class="field"><label for="username">اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
+      <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
+      <button class="primary" style="width:100%">دخول</button>
+    </form>
+  </div>
+</section>
+
+<div id="app" class="hidden">
+<div class="shell">
+  <aside class="sidebar">
+    <strong style="color:var(--diamond-blue)">إدارة المكتب الافتراضي</strong>
+    <nav class="nav">
+      <button class="active" data-page="office">🗺️ المكاتب</button>
+      <button data-page="tasks">📋 المهام</button>
+      <button data-page="results">📄 النتائج</button>
+      <button data-page="voice">🎙️ صوتك</button>
+      <button data-page="log">📜 سجل التشغيل</button>
+      <button data-page="reviews">🧭 مراجعة المدير</button>
+      <button data-page="hr">👥 طلبات الموارد البشرية</button>
+    </nav>
+    <div class="side-actions">
+      <button class="primary" id="newTaskBtn">+ مهمة جديدة</button>
+      <button class="secondary" id="addOfficeBtn">+ إضافة مكتب</button>
+      <button class="danger" id="logoutBtn">تسجيل الخروج</button>
+    </div>
+  </aside>
+
+  <main class="workspace">
+    <header class="topbar">
+      <div><h1 id="pageTitle">المكاتب</h1><div id="stats" class="hint"></div></div>
+      <button class="secondary" id="refreshBtn">تحديث</button>
+    </header>
+
+    <section id="office" class="page active office-page"><div id="officeGrid" class="grid office-grid"></div></section>
+    <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
+    <section id="results" class="page">
+      <div class="toolbar"><a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a></div>
+      <div id="resultsGrid" class="grid"></div>
+    </section>
+    <section id="voice" class="page">
+      <div class="panel">
+        <p class="hint">الصق هنا أمثلة من كلامك (سكربتات قديمة، ردود، منشورات). مكاتب المحتوى والتسويق هتقلّد أسلوبك في كل مهمة. اتحفظ على جهازك في قاعدة البيانات المحلية.</p>
+        <div class="field"><textarea id="voiceText" rows="12" maxlength="8000" placeholder="مثال: بكلم الناس بالعامية المصرية، بهزّر كتير، وببدأ الفيديو بسؤال..."></textarea></div>
+        <button class="primary" id="saveVoiceBtn">حفظ أسلوبي</button>
+      </div>
+    </section>
+    <section id="log" class="page">
+      <div class="toolbar"><select id="logTask" style="padding:8px;border:1px solid var(--line);border-radius:8px"></select></div>
+      <div class="panel" id="logList"></div>
+    </section>
+    <section id="reviews" class="page"><div id="reviewsList"></div></section>
+    <section id="hr" class="page"><div id="hrList"></div></section>
+  </main>
+</div>
+</div>
+
+<!-- مودال إضافة/تعديل مكتب -->
+<div class="modal" id="officeModal"><div class="modal-box">
+  <h2 id="officeModalTitle">إضافة مكتب</h2>
+  <input id="officeId" type="hidden">
+  <div class="field"><label for="officeName">اسم التخصص</label><input id="officeName" maxlength="80" placeholder="مثال: الأمن السيبراني"></div>
+  <div class="field"><label for="officeModel">موديل الذكاء الاصطناعي</label><select id="officeModel"></select></div>
+  <div class="modal-actions"><button class="primary" id="saveOfficeBtn">حفظ</button><button class="secondary" data-close="officeModal">إلغاء</button></div>
+</div></div>
+
+<!-- مودال المهمة -->
+<div class="modal" id="taskModal"><div class="modal-box">
+  <h2>مهمة جديدة للمدير</h2>
+  <div class="field"><label for="taskText">اكتب المهمة</label><textarea id="taskText" rows="4"></textarea></div>
+  <div class="field"><label for="taskDesk">أرسلها لمكتب</label>
+    <select id="taskDesk"></select>
+  </div>
+  <div class="field"><label for="taskSkill">مهارة (اختياري، بتوجّه المهمة للمكتب المناسب تلقائياً)</label>
+    <select id="taskSkill"></select></div>
+  <div class="field"><label for="taskFiles">ملفات (اختياري): md, json, txt, csv, pdf, docx, صور, فيديو, صوت...</label>
+    <input type="file" id="taskFiles" multiple>
+    <div class="hint">النتيجة بتنزل بنفس الصيغة: PDF يطلع Word، صورة PNG/JPG، فيديو MP4، صوت MP3، والنصوص بنفس الامتداد. تعديل الصور والفيديو والصوت في مكتب المونتاج.</div></div>
+  <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label>
+    <select id="providerSelect">
+      <option value="gemini">Gemini</option>
+      <option value="openai">OpenAI</option>
+      <option value="claude">Claude</option>
+    </select>
+  </div>
+  <div class="modal-actions"><button class="primary" id="sendTaskBtn">إرسال للمدير</button><button class="secondary" data-close="taskModal">إلغاء</button></div>
+  <div id="taskResult" class="hint" style="margin-top:10px"></div>
+</div></div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+"use strict";
+
+const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
+let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
+const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل"};
+const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", published:"اتنشرت", failed:"فشلت"};
+const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review"];
+const EVENT = {received:"وصول أمر", routed:"توجيه تلقائي", escalated_to_hr:"تصعيد للموارد البشرية", hr_approved:"اعتماد HR", reassigned:"إعادة توجيه", review_created:"مراجعة المدير", pipeline_started:"بدء التنفيذ", plan:"خطة وتقسيم العمل", agent_started:"بدأ وكيل", agent_finished:"انتهى وكيل", agent_failed:"فشل وكيل", model_switched:"تبديل موديل", revision_requested:"طلب تعديل", published:"نشر", pipeline_failed:"فشل التنفيذ", routing_failed:"فشل التوجيه", status_changed:"تغيير حالة", skill:"مهارة", tool_run:"تشغيل أداة", tool_missing:"أداة ناقصة", media_plan:"خطة تعديل ميديا", file_converted:"تحويل ملف", file_skipped:"ملف اتخطى", deliverable_failed:"فشل تسليم ملف"};
+let pollTimer = null;
+function schedulePoll(){
+  if(tasks.some(t => ACTIVE.includes(t.stage)) && !pollTimer){
+    pollTimer = setTimeout(() => { pollTimer = null; loadAll(); }, 3000);
+  }
+}
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function notify(msg){
+  $("toast").textContent = msg;
+  $("toast").classList.add("show");
+  setTimeout(() => $("toast").classList.remove("show"), 2600);
+}
+
+async function api(path, options = {}){
+  const r = await fetch(path, {headers:{"Content-Type":"application/json"}, ...options});
+  let data = {};
+  try { data = await r.json(); } catch(_) {}
+  if(!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+async function loadAll(){
+  try{
+    const [o, t, rv, hr, m, lg, tl, fl, sk] = await Promise.all([
+      api("/api/offices"),
+      api("/api/tasks"),
+      api("/api/manager/reviews?status=pending_manager_review"),
+      api("/api/hr/requests?status=pending_creation"),
+      api("/api/models"),
+      api("/api/log?limit=300"),
+      api("/api/tools"),
+      api("/api/files"),
+      api("/api/skills"),
+    ]);
+    offices = o.offices;
+    tasks = t.tasks;
+    reviews = rv.reviews;
+    hrRequests = hr.requests;
+    catalog = m.models;
+    logs = lg.events;
+    toolsBy = tl.tools;
+    files = fl;
+    skills = sk.skills;
+  }catch(e){
+    notify("تعذر تحميل البيانات من السيرفر: " + e.message);
+  }
+  renderAll();
+}
+
+function renderAll(){
+  renderStats();
+  renderOffices();
+  renderTasks();
+  renderResults();
+  renderLog();
+  renderReviews();
+  schedulePoll();
+  renderHr();
+}
+
+function renderStats(){
+  $("stats").textContent =
+    `مكاتب: ${offices.length} | مهام: ${tasks.length} | مراجعات معلقة: ${reviews.length} | طلبات HR: ${hrRequests.length}`;
+}
+
+function renderOffices(){
+  $("officeGrid").innerHTML = offices.map(o => {
+    const count = tasks.filter(t => t.desk_id === o.id).length;
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)} <span class="pill">#${o.id}</span></h3>
+      <div class="hint">عدد المهام: ${count}</div>
+      <div style="margin-top:6px"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
+      <details style="margin-top:8px"><summary class="pct" style="cursor:pointer">فريق المكتب (${(o.agents || []).length}/7)</summary>${(o.agents || []).map(a => `<div class="pct">• ${esc(a.name)} <span dir="ltr">${esc(a.last_model || "تلقائي")}</span></div>`).join("")}</details>
+      ${(toolsBy[o.slug] || []).length ? `<details style="margin-top:6px"><summary class="pct" style="cursor:pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
+      <div class="actions" style="margin-top:10px">
+        <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
+        <button class="secondary" data-edit-office="${o.id}">تعديل</button>
+        <button class="danger" data-delete-office="${o.id}">حذف</button>
+      </div>
+    </article>`;
+  }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
+}
+
+function renderTasks(){
+  $("tasksGrid").innerHTML = offices.map(o => {
+    const mine = tasks.filter(t => t.desk_id === o.id);
+    const rows = mine.map(t => `<div class="row">
+        <div class="tt">${esc(t.description)}</div>
+        ${files.attachments.filter(f => f.task_id === t.id).map(f => `<div class="pct">📎 ${esc(f.name)}</div>`).join("")}
+        <div class="bar"><i style="width:${Number(t.progress) || 0}%"></i></div>
+        <div class="pct">نسبة الإنجاز: ${Number(t.progress) || 0}%</div>
+        <div class="meta">
+          <span class="pill">${esc(ST[t.status] || t.status)}</span>
+          ${t.stage ? `<span class="pill on">${esc(STAGE[t.stage] || t.stage)}</span>` : ""}
+          <select data-task-status="${t.id}">
+            ${Object.keys(ST).map(k => `<option value="${k}"${k === t.status ? " selected" : ""}>${ST[k]}</option>`).join("")}
+          </select>
+          <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ شغّل فريق المكتب</button>
+          <button class="secondary" data-log-task="${t.id}" style="padding:4px 8px;font-size:12px">📜 السجل</button>
+          <button class="danger" data-delete-task="${t.id}" style="padding:4px 8px;font-size:12px">حذف</button>
+        </div>
+        ${t.stage === "published" ? `<div class="pct"><a href="#" data-goto="results">📄 النتيجة منشورة في صفحة النتائج</a></div>` : ""}
+      </div>`).join("");
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)}</h3>
+      ${rows || `<div class="empty">مفيش مهام لسه.</div>`}
+    </article>`;
+  }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
+}
+
+function renderResults(){
+  const html = offices.map(o => {
+    const mine = tasks.filter(t => t.desk_id === o.id && t.result);
+    if(!mine.length) return "";
+    const rows = mine.map(t => {
+      let r = {};
+      try{ r = JSON.parse(t.result_json || "{}"); }catch(_){}
+      const q = r.quality || {}, mg = r.manager || {};
+      const secs = (r.sections || []).map(x => `<h4 style="margin:12px 0 4px">${esc(x.heading)}</h4><div class="tt" style="white-space:pre-wrap">${esc(x.body)}</div>`).join("")
+        || `<div class="tt" style="white-space:pre-wrap">${esc(t.result)}</div>`;
+      const models = Object.entries(r.models || {}).map(([k, v]) => `<span class="pill" dir="ltr">${esc(ROLE_AR[k] || k)}: ${esc(v)}</span>`).join("");
+      const u = `/api/tasks/${t.id}/export`;
+      const outs = files.outputs.filter(f => f.task_id === t.id).map(f => {
+        const src = `/api/files/output/${f.id}`;
+        const view = f.kind === "image" ? `<img src="${src}" style="max-width:100%;border-radius:8px">`
+          : f.kind === "video" ? `<video controls src="${src}" style="max-width:100%;border-radius:8px"></video>`
+          : f.kind === "audio" ? `<audio controls src="${src}" style="width:100%"></audio>` : "";
+        return `<div class="row" style="background:var(--surface);padding:8px;border-radius:8px">
+          <div class="tt">📦 <strong>${esc(f.name)}</strong> <span class="pct">(من ${esc(f.source_name)})</span></div>${view}
+          <div class="actions"><a class="btn secondary" href="${src}" target="_blank" rel="noopener">↗ عرض</a><a class="btn primary" href="${src}?download=1" download>⬇ تنزيل ${esc(f.ext.toUpperCase())}</a></div></div>`;
+      }).join("");
+      return `<div class="row">
+        <div class="tt"><strong>${esc(r.title || t.title)}</strong>${t.approved === 0 ? ` <span class="pill">اعتُمد بملاحظات</span>` : ""}</div>
+        ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
+        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span></div>
+        <details><summary class="pct" style="cursor:pointer">👁 معاينة النتيجة</summary>
+          ${secs}
+          ${mg.notes ? `<div class="hint" style="margin-top:8px">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
+          <div class="meta" style="margin-top:8px">${models}</div>
+        </details>
+        ${outs}
+        <div class="actions">
+          <a class="btn secondary" href="${u}?format=html" target="_blank" rel="noopener">↗ فتح في تبويب</a>
+          <a class="btn secondary" href="${u}?format=md&download=1" download>⬇ Markdown</a>
+          <a class="btn secondary" href="${u}?format=html&download=1" download>⬇ HTML</a>
+          <a class="btn secondary" href="${u}?format=json&download=1" download>⬇ JSON</a>
+        </div>
+      </div>`;
+    }).join("");
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)} <span class="pill">${mine.length}</span></h3>
+      <div class="actions"><a class="btn primary" href="/api/export/office/${o.id}" download>⬇ تنزيل نتائج المكتب</a></div>
+      ${rows}
+    </article>`;
+  }).join("");
+  $("resultsGrid").innerHTML = html || `<div class="empty">مفيش نتائج لسه. أول ما فريق أي مكتب يخلص مهمة هتظهر هنا.</div>`;
+}
+
+function renderLog(){
+  const sel = $("logTask"), cur = sel.value;
+  sel.innerHTML = `<option value="">كل المهام</option>` + tasks.map(t => `<option value="${t.id}">#${t.id} ${esc((t.title || "").slice(0, 40))}</option>`).join("");
+  sel.value = cur;
+  let list = logs.filter(l => !sel.value || String(l.task_id) === sel.value);
+  if(sel.value) list = list.slice().reverse();
+  $("logList").innerHTML = list.map(l => `<div class="row">
+      <div class="meta"><span class="pill on">${esc(EVENT[l.event] || l.event)}</span><span class="pill">${esc(l.actor || "")}</span><span class="pct" dir="ltr">${esc(l.created_at)}</span><span class="pct">مهمة #${esc(l.task_id ?? "-")}</span></div>
+      <div class="tt">${esc(l.detail)}</div>
+    </div>`).join("") || `<div class="empty">مفيش أحداث لسه.</div>`;
+}
+$("logTask").addEventListener("change", renderLog);
+
+function renderReviews(){
+  const officeOptions = offices.map(o => `<option value="${o.id}">${esc(o.specialty)}</option>`).join("");
+  $("reviewsList").innerHTML = reviews.map(r => `<article class="dcard" style="margin-bottom:12px">
+      <h3>${esc(r.task_title)}</h3>
+      <div class="hint">التخصص المقترح: ${esc(r.suggested_specialty)}</div>
+      <div class="tt" style="margin:8px 0;font-size:13px">${esc(r.task_description)}</div>
+      <div class="hint">سبب المدير/النظام: ${esc(r.reason)}</div>
+      <div class="actions" style="margin-top:10px;flex-direction:column;align-items:stretch">
+        <button class="primary" data-confirm-hr="${r.id}">تأكيد عدم التصنيف وإرسالها للـ HR</button>
+        <div style="display:flex;gap:6px">
+          <select id="reassign-${r.id}" style="flex:1;padding:6px;border-radius:6px;border:1px solid var(--line)">${officeOptions}</select>
+          <button class="secondary" data-reassign="${r.id}">إعادة توجيه</button>
+        </div>
+      </div>
+    </article>`).join("") || `<div class="empty">مفيش مهام مستنية مراجعة المدير.</div>`;
+}
+
+function renderHr(){
+  $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard" style="margin-bottom:12px">
+      <h3>${esc(h.requested_specialty)}</h3>
+      <div class="tt" style="font-size:13px">${esc(h.task_title)}</div>
+      <div class="hint">${esc(h.reason)}</div>
+      <div class="actions" style="margin-top:10px">
+        <button class="primary" data-approve-hr="${h.id}">اعتماد وإنشاء المكتب</button>
+      </div>
+    </article>`).join("") || `<div class="empty">مفيش طلبات مستنية الموارد البشرية.</div>`;
+}
+
+// ---------- المكاتب ----------
+function modelOptions(current){
+  const cur = current ? current.provider + "|" + current.model : "";
+  const list = catalog.slice();
+  if(current && current.model && !list.some(m => m.provider + "|" + m.model === cur)){
+    list.push({provider: current.provider, model: current.model, label: current.model, free: false});
+  }
+  return `<option value="">تلقائي حسب التخصص</option>` + list.map(m => {
+    const v = m.provider + "|" + m.model;
+    return `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(m.label)}${m.free ? " (مجاني)" : ""}</option>`;
+  }).join("");
+}
+
+function openOfficeModal(office){
+  $("officeModalTitle").textContent = office ? "تعديل المكتب" : "إضافة مكتب";
+  $("officeId").value = office ? office.id : "";
+  $("officeName").value = office ? office.specialty : "";
+  $("officeModel").innerHTML = modelOptions(office);
+  $("officeModal").classList.add("show");
+  $("officeName").focus();
+}
+
+$("addOfficeBtn").addEventListener("click", () => openOfficeModal(null));
+
+$("saveOfficeBtn").addEventListener("click", async () => {
+  const name = $("officeName").value.trim();
+  const id = $("officeId").value;
+  if(!name){ notify("اكتب اسم التخصص أولاً."); return; }
+  try{
+    const payload = {specialty: name};
+    const picked = $("officeModel").value;
+    if(picked){
+      const [provider, ...rest] = picked.split("|");
+      payload.provider = provider;
+      payload.model = rest.join("|");
+    }
+    if(id){
+      await api(`/api/offices/${id}`, {method:"PUT", body: JSON.stringify(payload)});
+    }else{
+      await api("/api/offices", {method:"POST", body: JSON.stringify(payload)});
+    }
+    $("officeModal").classList.remove("show");
+    notify("تم حفظ المكتب.");
+    loadAll();
+  }catch(e){ notify(e.message); }
+});
+
+$("officeGrid").addEventListener("click", async e => {
+  const edit = e.target.closest("[data-edit-office]");
+  const del = e.target.closest("[data-delete-office]");
+  if(edit){
+    const o = offices.find(x => x.id === Number(edit.dataset.editOffice));
+    if(o) openOfficeModal(o);
+  }
+  if(del){
+    if(!confirm("تمسح المكتب ده؟")) return;
+    try{
+      await api(`/api/offices/${del.dataset.deleteOffice}`, {method:"DELETE"});
+      notify("تم حذف المكتب.");
+      loadAll();
+    }catch(err){ notify(err.message); }
+  }
+});
+
+// ---------- المهام ----------
+function openTaskModal(deskId = ""){
+  $("taskText").value = "";
+  $("taskFiles").value = "";
+  $("taskSkill").innerHTML = `<option value="">بدون</option>` + skills.map(k => `<option value="${esc(k.id)}">${esc(k.title)}</option>`).join("");
+  $("taskResult").textContent = "";
+  $("taskDesk").innerHTML =
+    `<option value="">يوجّه المدير تلقائياً</option>` +
+    offices.map(o => `<option value="${o.id}">${esc(o.specialty)} (#${o.id})</option>`).join("");
+  $("taskDesk").value = deskId;
+  $("taskModal").classList.add("show");
+  $("taskText").focus();
+}
+
+$("newTaskBtn").addEventListener("click", () => openTaskModal(""));
+
+$("officeGrid").addEventListener("click", e => {
+  const btn = e.target.closest("[data-task-for]");
+  if(btn) openTaskModal(btn.dataset.taskFor);
+});
+
+$("sendTaskBtn").addEventListener("click", async () => {
+  const text = $("taskText").value.trim();
+  const picked = $("taskFiles").files;
+  const skill = $("taskSkill").value;
+  if(!text && !picked.length){ notify("اكتب المهمة أو ارفع ملف."); return; }
+  const btn = $("sendTaskBtn");
+  btn.disabled = true;
+  $("taskResult").textContent = "المدير بيحلل المهمة...";
+  const deskId = $("taskDesk").value;
+  try{
+    let attachment_ids = [];
+    if(picked.length){
+      $("taskResult").textContent = "برفع الملفات...";
+      const fd = new FormData();
+      Array.from(picked).forEach(f => fd.append("files", f));
+      const r = await fetch("/api/upload", {method: "POST", body: fd});
+      const u = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(u.error || ("فشل الرفع HTTP " + r.status));
+      attachment_ids = u.files.map(f => f.id);
+      if(u.errors && u.errors.length) notify(u.errors.join(" | "));
+      $("taskResult").textContent = "المدير بيحلل المهمة...";
+    }
+    if(deskId || skill){
+      await api("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify({description: text, desk_id: deskId ? Number(deskId) : null, attachment_ids, skill: skill || null}),
+      });
+      $("taskModal").classList.remove("show");
+      notify("اتبعتت المهمة للمكتب مباشرة.");
+    }else{
+      const data = await api("/api/manager/route", {
+        method: "POST",
+        body: JSON.stringify({task: text, provider: $("providerSelect").value, attachment_ids}),
+      });
+      $("taskModal").classList.remove("show");
+      if(data.desk_id){
+        notify("المهمة اتوجّهت للمكتب المناسب وفريقه بدأ الشغل.");
+      }else if(data.routed_to_hr){
+        notify("مفيش مكتب مناسب، فاترفع طلب تلقائي للموارد البشرية.");
+        switchPage("hr");
+      }else{
+        notify("المهمة مش مطابقة لأي مكتب، وطلعت لمراجعة المدير.");
+        switchPage("reviews");
+      }
+    }
+    loadAll();
+  }catch(e){
+    $("taskResult").textContent = "حصل خطأ: " + e.message;
+  }finally{
+    btn.disabled = false;
+  }
+});
+
+$("tasksGrid").addEventListener("change", async e => {
+  const sel = e.target.closest("select[data-task-status]");
+  if(!sel) return;
+  try{
+    await api(`/api/tasks/${sel.dataset.taskStatus}/status`, {method:"POST", body: JSON.stringify({status: sel.value})});
+    notify("اتحدّثت حالة المهمة.");
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+$("tasksGrid").addEventListener("click", async e => {
+  const run = e.target.closest("[data-run-task]");
+  const lg = e.target.closest("[data-log-task]");
+  const go = e.target.closest("[data-goto]");
+  if(go){ e.preventDefault(); switchPage(go.dataset.goto); return; }
+  if(lg){ switchPage("log"); $("logTask").value = lg.dataset.logTask; renderLog(); return; }
+  if(run){
+    run.disabled = true;
+    try{
+      await api(`/api/tasks/${run.dataset.runTask}/run`, {method:"POST", body: JSON.stringify({})});
+      notify("فريق المكتب بدأ الشغل، تابع التقدم من هنا أو من سجل التشغيل.");
+    }catch(err){ notify(err.message); }
+    loadAll();
+    return;
+  }
+  const del = e.target.closest("[data-delete-task]");
+  if(!del) return;
+  if(!confirm("تمسح المهمة؟")) return;
+  try{
+    await api(`/api/tasks/${del.dataset.deleteTask}`, {method:"DELETE"});
+    notify("اتمسحت المهمة.");
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+// ---------- مراجعة المدير ----------
+$("reviewsList").addEventListener("click", async e => {
+  const hrBtn = e.target.closest("[data-confirm-hr]");
+  const reBtn = e.target.closest("[data-reassign]");
+  try{
+    if(hrBtn){
+      await api(`/api/manager/reviews/${hrBtn.dataset.confirmHr}/confirm`, {
+        method:"POST", body: JSON.stringify({confirm: true}),
+      });
+      notify("اتبعتت للموارد البشرية.");
+    }
+    if(reBtn){
+      const id = reBtn.dataset.reassign;
+      const deskId = $("reassign-" + id).value;
+      await api(`/api/manager/reviews/${id}/confirm`, {
+        method:"POST", body: JSON.stringify({confirm: false, desk_id: Number(deskId)}),
+      });
+      notify("المهمة اتحولت للمكتب.");
+    }
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+// ---------- الموارد البشرية ----------
+$("hrList").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-approve-hr]");
+  if(!btn) return;
+  try{
+    await api(`/api/hr/requests/${btn.dataset.approveHr}/approve`, {method:"POST", body: JSON.stringify({})});
+    notify("اتعتمد المكتب وتحولت المهمة ليه.");
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+// ---------- التنقل والدخول ----------
+async function loadVoice(){ try{ $("voiceText").value = (await api("/api/voice")).text || ""; }catch(_){} }
+$("saveVoiceBtn").addEventListener("click", async () => {
+  try{ const r = await api("/api/voice", {method:"POST", body: JSON.stringify({text: $("voiceText").value})}); notify("اتحفظ أسلوبك (" + r.chars + " حرف)."); }
+  catch(e){ notify(e.message); }
+});
+
+function switchPage(name){
+  if(name === "voice") loadVoice();
+  document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === name));
+  const btn = document.querySelector(`[data-page="${name}"]`);
+  $("pageTitle").textContent = btn ? btn.textContent.replace(/^\S+\s/, "").trim() : name;
+}
+
+document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
+$("refreshBtn").addEventListener("click", loadAll);
+
+$("loginForm").addEventListener("submit", e => {
+  e.preventDefault();
+  // تسجيل دخول تجريبي فقط، ومش حماية حقيقية
+  if($("username").value.trim() !== "admin" || $("password").value !== "ChangeMe123!"){
+    notify("بيانات الدخول غير صحيحة.");
+    return;
+  }
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  loadAll();
+});
+
+$("logoutBtn").addEventListener("click", () => {
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  $("password").value = "";
+});
+</script>
+</body>
+</html>

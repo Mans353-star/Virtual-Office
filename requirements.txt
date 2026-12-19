@@ -1,0 +1,16 @@
+# الأساسي (مطلوب)
+flask
+
+# مزودو الذكاء الاصطناعي (اتستوردوا داخل الدوال)
+openai
+anthropic
+google-genai
+
+# معالجة الملفات والبيانات (اختياري: الميزة بتتعطل لو مش متنصبة)
+pandas
+openpyxl
+sympy
+pillow
+python-docx
+
+# أدوات خارجية (مش pip): pandoc وffmpeg لو عايز تحويل الملفات والفيديو

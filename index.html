@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>نظام إدارة المكتب الافتراضي</title>
+<title>MINTORA - نظام إدارة المكتب الافتراضي</title>
 <style>
 /* ===== هوية MINTORA: ثيمين (فاتح = ذهبي/كريمي، داكن = ذهبي/أسود). تتبدّل من الإعدادات ===== */
 :root,[data-theme="light"]{--bg:#F7EFE2;--surface:#FFFBF3;--side:#EFE3CC;--side-ink:#4A3512;--side-hover:#E4D3B0;--accent:#C9953F;--accent2:#E3B561;--accent-ink:#2B1D08;--ink:#2B2012;--muted:#7A6A4F;--line:#E6D6B8;--soft:#F0E2C6;--soft-ink:#6B4E1A;--blue:#DCEAF7;--blue-ink:#1F5A8E;--sec:#EADBBF;--sec-ink:#4A3512;--danger:#FBE3DC;--danger-ink:#9A2B14;--input:#FFFFFF;--bar:#EADBBF;--brand:#B8862F;--tag:#D9731A;--toast:#2B2012;--toast-ink:#FFF6E3;--login:linear-gradient(135deg,#F7EFE2,#EBDDC0 55%,#E3C98F);--shadow:0 10px 30px #7a5a1a22;--sub:#F8F1E3}
@@ -232,102 +232,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   });
 })();
 </script>
-
-
-<section id="login" class="login">
-  <div class="login-card">
-    <h1>لوحة الإدارة العليا</h1>
-    <p class="hint">نسخة تجريبية محلية. لا تستخدمها على الإنترنت.</p>
-    <form id="loginForm">
-      <div class="field"><label for="username">اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
-      <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
-      <button class="primary" style="width:100%">دخول</button>
-    </form>
-  </div>
-</section>
-
-<div id="app" class="hidden">
-<div class="shell">
-  <aside class="sidebar">
-    <strong style="color:var(--diamond-blue)">إدارة المكتب الافتراضي</strong>
-    <nav class="nav">
-      <button class="active" data-page="office">🗺️ المكاتب</button>
-      <button data-page="tasks">📋 المهام</button>
-      <button data-page="results">📄 النتائج</button>
-      <button data-page="voice">🎙️ صوتك</button>
-      <button data-page="log">📜 سجل التشغيل</button>
-      <button data-page="reviews">🧭 مراجعة المدير</button>
-      <button data-page="hr">👥 طلبات الموارد البشرية</button>
-    </nav>
-    <div class="side-actions">
-      <button class="primary" id="newTaskBtn">+ مهمة جديدة</button>
-      <button class="secondary" id="addOfficeBtn">+ إضافة مكتب</button>
-      <button class="danger" id="logoutBtn">تسجيل الخروج</button>
-    </div>
-  </aside>
-
-  <main class="workspace">
-    <header class="topbar">
-      <div><h1 id="pageTitle">المكاتب</h1><div id="stats" class="hint"></div></div>
-      <button class="secondary" id="refreshBtn">تحديث</button>
-    </header>
-
-    <section id="office" class="page active office-page"><div id="officeGrid" class="grid office-grid"></div></section>
-    <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
-    <section id="results" class="page">
-      <div class="toolbar"><a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a></div>
-      <div id="resultsGrid" class="grid"></div>
-    </section>
-    <section id="voice" class="page">
-      <div class="panel">
-        <p class="hint">الصق هنا أمثلة من كلامك (سكربتات قديمة، ردود، منشورات). مكاتب المحتوى والتسويق هتقلّد أسلوبك في كل مهمة. اتحفظ على جهازك في قاعدة البيانات المحلية.</p>
-        <div class="field"><textarea id="voiceText" rows="12" maxlength="8000" placeholder="مثال: بكلم الناس بالعامية المصرية، بهزّر كتير، وببدأ الفيديو بسؤال..."></textarea></div>
-        <button class="primary" id="saveVoiceBtn">حفظ أسلوبي</button>
-      </div>
-    </section>
-    <section id="log" class="page">
-      <div class="toolbar"><select id="logTask" style="padding:8px;border:1px solid var(--line);border-radius:8px"></select></div>
-      <div class="panel" id="logList"></div>
-    </section>
-    <section id="reviews" class="page"><div id="reviewsList"></div></section>
-    <section id="hr" class="page"><div id="hrList"></div></section>
-  </main>
-</div>
-</div>
-
-<!-- مودال إضافة/تعديل مكتب -->
-<div class="modal" id="officeModal"><div class="modal-box">
-  <h2 id="officeModalTitle">إضافة مكتب</h2>
-  <input id="officeId" type="hidden">
-  <div class="field"><label for="officeName">اسم التخصص</label><input id="officeName" maxlength="80" placeholder="مثال: الأمن السيبراني"></div>
-  <div class="field"><label for="officeModel">موديل الذكاء الاصطناعي</label><select id="officeModel"></select></div>
-  <div class="modal-actions"><button class="primary" id="saveOfficeBtn">حفظ</button><button class="secondary" data-close="officeModal">إلغاء</button></div>
-</div></div>
-
-<!-- مودال المهمة -->
-<div class="modal" id="taskModal"><div class="modal-box">
-  <h2>مهمة جديدة للمدير</h2>
-  <div class="field"><label for="taskText">اكتب المهمة</label><textarea id="taskText" rows="4"></textarea></div>
-  <div class="field"><label for="taskDesk">أرسلها لمكتب</label>
-    <select id="taskDesk"></select>
-  </div>
-  <div class="field"><label for="taskSkill">مهارة (اختياري، بتوجّه المهمة للمكتب المناسب تلقائياً)</label>
-    <select id="taskSkill"></select></div>
-  <div class="field"><label for="taskFiles">ملفات (اختياري): md, json, txt, csv, pdf, docx, صور, فيديو, صوت...</label>
-    <input type="file" id="taskFiles" multiple>
-    <div class="hint">النتيجة بتنزل بنفس الصيغة: PDF يطلع Word، صورة PNG/JPG، فيديو MP4، صوت MP3، والنصوص بنفس الامتداد. تعديل الصور والفيديو والصوت في مكتب المونتاج.</div></div>
-  <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label>
-    <select id="providerSelect">
-      <option value="gemini">Gemini</option>
-      <option value="openai">OpenAI</option>
-      <option value="claude">Claude</option>
-    </select>
-  </div>
-  <div class="modal-actions"><button class="primary" id="sendTaskBtn">إرسال للمدير</button><button class="secondary" data-close="taskModal">إلغاء</button></div>
-  <div id="taskResult" class="hint" style="margin-top:10px"></div>
-</div></div>
-
-<div id="toast" class="toast" role="status"></div>
 
 <script>
 "use strict";

@@ -3109,4 +3109,4 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         run_tests()
     else:
-        app.run(debug=True, port=5000)
+        app.run(debug=os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes"), port=5000)

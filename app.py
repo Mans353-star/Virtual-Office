@@ -3058,7 +3058,8 @@ def run_tests():
             assert len(detected_keep) >= 2, f"لم يتم اكتشاف فترتي الصمت/الصوت: {detected_keep}"
             clean, _ = sanitize_ops("video", [{"op": "remove_silence"}, {"op": "vertical"}, {"op": "normalize"}])
             apply_media("video", src, dst, clean)
-            meta = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height:format=duration", "-of", "json", dst], capture_output=True, text=True).stdout)
+            meta = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,duration:format=duration", "-of", "json", dst], capture_output=True, text=True).stdout)
+            print("DEBUG_OUTPUT_STREAMS", meta)
             assert (meta["streams"][0]["width"], meta["streams"][0]["height"]) == (1080, 1920)
             assert float(meta["format"]["duration"]) < 3.2, meta  # السكتات اتحذفت
             # مهارة الترجمة: SRT + فيديو بترجمة

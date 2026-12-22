@@ -3054,6 +3054,7 @@ def run_tests():
             assert "سكتات" in pr and "المدة: 4" in pr
             dst = os.path.join(work, "short.mp4")
             detected_keep = keep_segments(src, 4.0, -35, 0.7)
+            print("DEBUG_KEEP_SEGMENTS", detected_keep)
             assert len(detected_keep) >= 2, f"لم يتم اكتشاف فترتي الصمت/الصوت: {detected_keep}"
             clean, _ = sanitize_ops("video", [{"op": "remove_silence"}, {"op": "vertical"}, {"op": "normalize"}])
             apply_media("video", src, dst, clean)

@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "MINTORA",
+    "slug": "mintora",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "scheme": "mintora",
+    "ios": {
+      "supportsTablet": true,
+      "supportsRTL": true
+    },
+    "android": {
+      "package": "com.mintora.office",
+      "supportsRTL": true
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-local-authentication"
+    ]
+  }
+}

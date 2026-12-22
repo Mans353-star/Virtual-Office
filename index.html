@@ -213,7 +213,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 (function(){
   var KEY = 'mintora-theme';
   var root = document.documentElement;
-  root.setAttribute('data-theme', localStorage.getItem(KEY) === 'dark' ? 'dark' : 'light');
+  var pref = localStorage.getItem(KEY) || 'auto';
+  var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  root.setAttribute('data-theme', pref === 'dark' || (pref === 'auto' && prefersDark) ? 'dark' : 'light');
   var btn = document.getElementById('themeToggle');
   function sync(){
     var dark = root.getAttribute('data-theme') === 'dark';
@@ -485,6 +487,8 @@ function renderResults(){
           <a class="btn secondary" href="${u}?format=md&download=1" download>⬇ Markdown</a>
           <a class="btn secondary" href="${u}?format=html&download=1" download>⬇ HTML</a>
           <a class="btn secondary" href="${u}?format=json&download=1" download>⬇ JSON</a>
+          <a class="btn secondary" href="${u}?format=docx&download=1" download>⬇ Word</a>
+          <a class="btn secondary" href="${u}?format=pdf&download=1" download>⬇ PDF</a>
         </div>
       </div>`;
     }).join("");
@@ -783,6 +787,8 @@ $("logoutBtn").addEventListener("click", () => {
 });
 
 
+const savedTheme = localStorage.getItem("mintora-theme") || "auto";
+document.querySelectorAll("[data-theme-pick]").forEach(item => item.classList.toggle("sel", item.dataset.themePick === savedTheme));
 document.querySelectorAll("[data-theme-pick]").forEach(card => {
   const applyTheme = () => {
     const choice = card.dataset.themePick;

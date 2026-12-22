@@ -31,6 +31,36 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install Flask pytest ruff bandit Pillow pandas
+      - name: Set up Node for frontend syntax checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate HTML structure and inline JavaScript syntax
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+
+          html = Path("index.html").read_text(encoding="utf-8")
+          class Checker(HTMLParser):
+              pass
+          Checker().feed(html)
+          scripts = re.findall(r"<script\\b[^>]*>([\\s\\S]*?)</script>", html, re.I)
+          assert scripts, "No inline JavaScript found"
+          with tempfile.TemporaryDirectory() as tmp:
+              for i, script in enumerate(scripts):
+                  path = Path(tmp) / f"inline-{i}.js"
+                  path.write_text(script, encoding="utf-8")
+                  subprocess.run(["node", "--check", str(path)], check=True)
+          ids = set(re.findall(r'\\bid=["\\']([^"\\']+)["\\']', html))
+          required = {"loginForm", "themeToggle", "officeGrid", "tasksGrid", "resultsGrid", "settings", "voiceText", "logList", "reviewsList", "hrList", "taskModal", "officeModal"}
+          missing = required - ids
+          assert not missing, f"Missing UI elements: {sorted(missing)}"
+          print(f"HTML parsed; {len(scripts)} inline scripts passed Node syntax; required UI IDs present.")
+          PY
       - name: Compile Python sources
         run: python -m compileall -q app.py quality_gate.py run_checks.py tests
       - name: Run unit tests

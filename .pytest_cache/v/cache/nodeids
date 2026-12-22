@@ -1,0 +1,18 @@
+[
+  "tests/test_phase1_routing.py::Phase1RoutingTests::test_complex_task_uses_full_team_range",
+  "tests/test_phase1_routing.py::Phase1RoutingTests::test_high_confidence_simple_task_bypasses_manager",
+  "tests/test_phase1_routing.py::Phase1RoutingTests::test_low_confidence_simple_task_does_not_bypass_manager",
+  "tests/test_phase1_routing.py::Phase1RoutingTests::test_unclassified_task_escalates",
+  "tests/test_phase2_orchestration.py::Phase2Tests::test_critical_approval_digest_is_task_specific",
+  "tests/test_phase2_orchestration.py::Phase2Tests::test_manager_fallback_decomposes_task",
+  "tests/test_phase2_orchestration.py::Phase2Tests::test_manager_requires_human_for_financial_and_irreversible",
+  "tests/test_phase2_orchestration.py::Phase2Tests::test_whatsapp_approval_bound_to_exact_action",
+  "tests/test_phase2_orchestration.py::Phase2Tests::test_whatsapp_rejection_requires_reason",
+  "tests/test_phase3_evaluation.py::EvaluationFlywheelTests::test_evaluation_and_lesson_schema",
+  "tests/test_phase3_evaluation.py::EvaluationFlywheelTests::test_monitor_rejects_below_min_score",
+  "tests/test_phase3_evaluation.py::EvaluationFlywheelTests::test_monitor_rejects_critical_errors",
+  "tests/test_phase3_evaluation.py::EvaluationFlywheelTests::test_monitor_rejects_hallucination_even_with_high_score",
+  "tests/test_phase4_integrity.py::Phase4IntegrityTests::test_canonical_offices_and_agents_are_preserved",
+  "tests/test_phase4_integrity.py::Phase4IntegrityTests::test_phase_tables_exist_after_fresh_migration",
+  "tests/test_phase4_integrity.py::Phase4IntegrityTests::test_quality_score_constraints_reject_out_of_range"
+]

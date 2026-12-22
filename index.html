@@ -115,13 +115,18 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 @media(max-width:760px){.shell{display:flex;flex-direction:column}.sidebar{width:100%;border-inline-end:0;border-bottom:1px solid var(--line);padding:14px;gap:13px}.brand{min-height:50px}.nav{display:flex;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.nav button{white-space:nowrap;flex:0 0 auto;min-height:40px}.nav button:hover{transform:none}.side-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0}.side-actions #logoutBtn{grid-column:1/-1}.workspace{width:100%;padding:12px}.topbar{align-items:flex-start;flex-direction:column;padding:15px;gap:12px}.topbar-actions{width:100%;justify-content:flex-end;flex-wrap:wrap}.topbar h1{font-size:19px}}
 @media(max-width:420px){.brand img{height:45px}.brand b{font-size:15px}.brand small{font-size:8px}.theme-toggle-label{display:none}.topbar-actions{justify-content:space-between}}
 
+/* Login-only logo sizing: keep the full brand image clear and separate from the text below. */
+.login-card .brand-big{display:grid;justify-items:center;gap:10px;margin-bottom:18px}
+.login-card .brand-big img{height:156px;width:auto;max-width:min(100%,280px);object-fit:contain}
+.login-card .brand-big b{font-size:27px;line-height:1.2;letter-spacing:.12em}
+.login-card .brand-big small{font-size:12px;line-height:1.5;text-align:center}
 </style>
 </head>
 <body>
 
 <section id="login" class="login">
   <div class="login-card">
-    <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
+    <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
     <h1 style="font-size:18px;margin:6px 0">لوحة الإدارة العليا</h1>
     <p class="hint">نسخة تجريبية محلية. لا تستخدمها على الإنترنت.</p>
     <form id="loginForm">

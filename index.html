@@ -120,6 +120,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .login-card .brand-big img{height:156px;width:auto;max-width:min(100%,280px);object-fit:contain}
 .login-card .brand-big b{font-size:27px;line-height:1.2;letter-spacing:.12em}
 .login-card .brand-big small{font-size:12px;line-height:1.5;text-align:center}
+/* Sidebar identity: show the emblem larger, with one clean text label beside it. */
+.sidebar .brand{direction:ltr;justify-content:flex-start;align-items:center;gap:12px;min-height:82px;padding:6px 2px;overflow:hidden}
+.sidebar .brand-mark{display:block;position:relative;flex:0 0 76px;width:76px;height:76px;overflow:hidden;border:1px solid var(--line);background:var(--surface);border-radius:10px}
+.sidebar .brand-mark img{position:absolute;left:0;top:50%;height:76px;width:auto;max-width:none;object-fit:contain;transform:translateY(-50%);filter:drop-shadow(0 3px 6px #00000012)}
+.sidebar .brand-copy{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:5px}
+.sidebar .brand-copy b{display:block;font-size:16px;line-height:1.2;letter-spacing:0;color:var(--brand);white-space:normal;overflow-wrap:anywhere}
+.sidebar .brand-copy small{display:block;font-size:9px;line-height:1.35;letter-spacing:0;color:var(--tag);direction:ltr;text-align:left;white-space:normal}
+@media(max-width:760px){.sidebar .brand{min-height:76px}.sidebar .brand-mark{flex-basis:68px;width:68px;height:68px}.sidebar .brand-mark img{height:68px}.sidebar .brand-copy b{font-size:15px}}
 </style>
 </head>
 <body>
@@ -139,7 +147,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <div id="app" class="hidden">
 <div class="shell">
   <aside class="sidebar">
-    <div class="brand"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="MINTORA"><div><b>Virtual Office AI</b><small>Your Enterprise Powered By AI</small></div></div>
+    <div class="brand"><span class="brand-mark"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"></span><div class="brand-copy"><b>Virtual Office AI</b><small>Your Enterprise Powered By AI</small></div></div>
     <nav class="nav">
       <button class="active" data-page="office">🗺️ المكاتب</button>
       <button data-page="tasks">📋 المهام</button>

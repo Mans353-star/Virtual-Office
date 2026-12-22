@@ -5,185 +5,210 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>نظام إدارة المكتب الافتراضي</title>
 <style>
-/* =====================================================================
-   Mintora · نظام الألوان والخط والاستجابة
-   المرجع: اللوحة المعتمدة فقط. الرماديات والحدود مزج من ink/surface.
-   ===================================================================== */
-
-/* ---------- FONTS ----------
-   مسار الخط المحلي: static/fonts/  (جنب app.py)
-   لما تحط الملفات، فك التعليق عن البلوك ده:
-@font-face{font-family:"Mintora Sans";src:url("/static/fonts/MintoraSans-Regular.woff2") format("woff2");font-weight:400;font-display:swap}
-@font-face{font-family:"Mintora Sans";src:url("/static/fonts/MintoraSans-Bold.woff2") format("woff2");font-weight:700;font-display:swap}
----------------------------------------- */
-
-:root,[data-theme="light"]{
-  --bg:#F3ECE2; --surface:#FAF6F0; --ink:#18202C;
-  --brand-gold:#B6893B; --diamond-blue:#7CC4FA;
-  --muted:#575C63; --line:#D1CFCD;          /* مزج ink/surface */
-  --side:#18202C; --side-ink:#F4F6F9;
-  --header-bg:#0B1320; --on-accent:#18202C;
-  --focus:#18202C;                           /* focus ink على الفاتح */
-  --pill-bg:#E9DFCE; --pill-ink:#575C63;
-  --overlay:rgba(24,32,44,.6);
-  color-scheme:light;
-}
-[data-theme="dark"]{
-  --bg:#0B1320; --surface:#121D30; --ink:#F4F6F9;
-  --brand-gold:#D4A64A; --diamond-blue:#8FD3FF;
-  --muted:#B5B9C1; --line:#3B4454;           /* مزج ink/surface */
-  --side:#070C15; --side-ink:#F4F6F9;
-  --header-bg:#0B1320; --on-accent:#0B1320;
-  --focus:#8FD3FF;                           /* focus diamond على الداكن */
-  --pill-bg:#1B2740; --pill-ink:#B5B9C1;
-  --overlay:rgba(0,0,0,.6);
-  color-scheme:dark;
-}
-
-/* ---------- القاعدة الهندسية: صفر radius وصفر ظلال ---------- */
-*,*::before,*::after{box-sizing:border-box;border-radius:0!important;box-shadow:none!important}
-.shell,.workspace,.shell>*{min-width:0}
-img,svg,video{max-width:100%;height:auto}
-
-/* ---------- الخط ---------- */
-html,body{
-  margin:0;
-  background:var(--bg);color:var(--ink);
-  font-family:"Mintora Sans",Tahoma,Arial,sans-serif;
-  font-size:15px;line-height:1.6;
-  -webkit-text-size-adjust:100%;
-}
-button,input,select,textarea{font:inherit;color:var(--ink)}
-
-/* ---------- الحقول ---------- */
-input,select,textarea{
-  background:var(--surface);border:1px solid var(--line);
-  padding:10px;width:100%;
-}
-input::placeholder,textarea::placeholder{color:var(--muted)}
-input:focus,select:focus,textarea:focus{outline:2px solid var(--focus);outline-offset:-1px}
-.field{display:grid;gap:6px;margin:12px 0}
-.field.is-error input,.field.is-error select{outline:2px solid var(--ink);outline-offset:-2px}
-.field-error{color:var(--ink);font-weight:700;font-size:13px}
-.field-error::before{content:"⚠ "}
-
-/* ---------- الأزرار: كل الحالات من اللوحة ---------- */
-button{cursor:pointer;border:0;padding:10px 14px;font-weight:700;transition:none}
-button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.primary{background:var(--brand-gold);color:var(--on-accent)}
-.primary:hover{background:var(--ink);color:var(--surface)}
-.secondary{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px}
-.secondary:hover{outline:2px solid var(--ink);outline-offset:-2px}
-.danger{background:var(--surface);color:var(--ink);outline:2px solid var(--ink);outline-offset:-2px}
-.danger:hover{background:var(--ink);color:var(--surface)}
-button:disabled,[aria-disabled="true"]{background:var(--line);color:var(--muted);cursor:not-allowed;outline:none}
+/* ===== هوية MINTORA: ثيمين (فاتح = ذهبي/كريمي، داكن = ذهبي/أسود). تتبدّل من الإعدادات ===== */
+:root,[data-theme="light"]{--bg:#F7EFE2;--surface:#FFFBF3;--side:#EFE3CC;--side-ink:#4A3512;--side-hover:#E4D3B0;--accent:#C9953F;--accent2:#E3B561;--accent-ink:#2B1D08;--ink:#2B2012;--muted:#7A6A4F;--line:#E6D6B8;--soft:#F0E2C6;--soft-ink:#6B4E1A;--blue:#DCEAF7;--blue-ink:#1F5A8E;--sec:#EADBBF;--sec-ink:#4A3512;--danger:#FBE3DC;--danger-ink:#9A2B14;--input:#FFFFFF;--bar:#EADBBF;--brand:#B8862F;--tag:#D9731A;--toast:#2B2012;--toast-ink:#FFF6E3;--login:linear-gradient(135deg,#F7EFE2,#EBDDC0 55%,#E3C98F);--shadow:0 10px 30px #7a5a1a22;--sub:#F8F1E3}
+[data-theme="dark"]{--bg:#05070C;--surface:#0E131C;--side:#090C12;--side-ink:#D9C9A5;--side-hover:#1A2130;--accent:#D9B25F;--accent2:#F0CF86;--accent-ink:#1A1204;--ink:#F1E6CF;--muted:#9A917C;--line:#2A2A28;--soft:#1A2130;--soft-ink:#D9B25F;--blue:#12263A;--blue-ink:#8CC6F5;--sec:#1A2130;--sec-ink:#E8DCC0;--danger:#3A1512;--danger-ink:#FFA593;--input:#0A0E15;--bar:#1A2130;--brand:#D9B25F;--tag:#C9A55A;--toast:#D9B25F;--toast-ink:#1A1204;--login:radial-gradient(ellipse at 30% 20%,#17202e,#05070C 65%);--shadow:0 10px 30px #000a;--sub:#0A0E15}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,"Segoe UI",sans-serif;transition:background .2s,color .2s}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:700}
+.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--accent-ink)}.secondary{background:var(--sec);color:var(--sec-ink)}.danger{background:var(--danger);color:var(--danger-ink)}
 .hidden{display:none!important}
-
-/* ---------- الشريط العلوي الثابت ---------- */
-.app-top-bar{
-  position:sticky;top:0;z-index:20;
-  height:72px;display:flex;align-items:center;justify-content:space-between;gap:12px;
-  padding:0 clamp(12px,3vw,32px);
-  background:var(--header-bg);border-bottom:1px solid var(--brand-gold);
-}
-.app-logo-frame{display:flex;align-items:center;height:56px;padding:4px;border:1px solid var(--brand-gold);background:var(--header-bg)}
-.app-logo{height:100%;width:auto;display:block;object-fit:contain}
-.theme-toggle{background:transparent;color:var(--side-ink);outline:1px solid var(--brand-gold);outline-offset:-1px;padding:8px 12px;white-space:nowrap}
-.theme-toggle:hover{background:var(--brand-gold);color:var(--on-accent)}
-.theme-toggle:focus-visible{outline:2px solid var(--diamond-blue);outline-offset:2px}
-
-/* ---------- تخطيط عام ---------- */
-.login{min-height:calc(100vh - 72px);display:grid;place-items:center;padding:20px;background:var(--bg)}
-.login-card{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px;padding:clamp(20px,4vw,30px);width:min(100%,420px)}
-.hint{font-size:13px;color:var(--muted);line-height:1.7}
-.shell{display:grid;grid-template-columns:1fr;min-height:calc(100vh - 72px);max-width:1440px;margin:0 auto}
-.sidebar{background:var(--side);color:var(--side-ink);padding:12px 14px;display:flex;flex-direction:column;gap:12px}
-.sidebar>strong{color:var(--diamond-blue);font-size:14px}
-.nav{display:flex;flex-wrap:wrap;gap:6px}
-.nav button{text-align:right;color:var(--side-ink);background:transparent;padding:8px 10px;font-size:14px}
-.nav button:hover{background:var(--surface);color:var(--ink)}
-.nav button.active{background:var(--brand-gold);color:var(--on-accent)}
-.side-actions{display:flex;flex-wrap:wrap;gap:8px}
-.side-actions button{flex:1 1 140px}
-.workspace{padding:14px;min-width:0}
-.topbar,.panel,.dcard,.modal-box{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px;padding:14px}
-.topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
-.topbar h1{font-size:clamp(18px,2.4vw,22px);margin:0}
+.login{min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--login)}
+.login-card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:30px;width:min(100%,420px);box-shadow:var(--shadow);text-align:center}
+.login-card form{text-align:right}
+.field{display:grid;gap:6px;margin:12px 0}
+.field input,.field select,.field textarea{padding:10px;border:1px solid var(--line);border-radius:8px;width:100%;background:var(--input);color:var(--ink)}
+.hint{font-size:12px;color:var(--muted);line-height:1.7}
+.shell{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+.sidebar{background:var(--side);color:var(--side-ink);padding:18px;display:flex;flex-direction:column;gap:16px;border-inline-start:1px solid var(--line)}
+.nav{display:grid;gap:6px}
+.nav button{text-align:right;color:var(--side-ink);background:transparent}
+.nav button.active,.nav button:hover{background:var(--accent);color:var(--accent-ink)}
+.side-actions{margin-top:auto;display:grid;gap:8px}
+.workspace{padding:22px;min-width:0}
+.topbar,.panel,.dcard{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:16px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.topbar h1{font-size:20px;margin:0}
 .page{display:none}.page.active{display:block}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-.dcard h3{margin:0 0 6px;font-size:16px;overflow-wrap:anywhere}
-.pill{font-size:12px;padding:4px 8px;background:var(--pill-bg);color:var(--pill-ink);display:inline-block}
-.pill.on{background:var(--brand-gold);color:var(--on-accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.dcard h3{margin:0 0 6px;font-size:16px}
+.pill{font-size:12px;padding:4px 8px;border-radius:5px;background:var(--soft);color:var(--soft-ink);display:inline-block}
+.pill.on{background:var(--blue);color:var(--blue-ink)}
 .row{border-top:1px dashed var(--line);padding:10px 0;display:grid;gap:6px}
-.row .tt{font-size:14px;overflow-wrap:anywhere}
+.row .tt{font-size:13px;overflow-wrap:anywhere}
 .row .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.row select{padding:6px;width:auto}
+.row select{padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink)}
 .actions{display:flex;gap:6px;flex-wrap:wrap}
-.actions button{padding:7px 10px;font-size:13px}
-.modal{display:none;position:fixed;inset:0;background:var(--overlay);place-items:center;padding:16px;z-index:30}
+.actions button{padding:6px 9px;font-size:12px}
+.modal{display:none;position:fixed;inset:0;background:#0009;place-items:center;padding:16px;z-index:5;overflow:auto}
 .modal.show{display:grid}
-.modal-box{width:min(100%,460px);max-height:calc(100vh - 32px);overflow:auto}
-.modal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
-.toast{position:fixed;bottom:14px;left:14px;right:14px;max-width:420px;background:var(--ink);color:var(--surface);padding:12px 16px;display:none;z-index:40}
+.modal-box{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(100%,460px)}
+.modal-actions{display:flex;gap:8px;margin-top:14px}
+.toast{position:fixed;bottom:18px;left:18px;background:var(--toast);color:var(--toast-ink);padding:12px 16px;border-radius:9px;display:none;z-index:10}
 .toast.show{display:block}
-.empty{color:var(--muted);font-size:14px;padding:8px 0}
-.bar{height:10px;background:var(--line);overflow:hidden}
-.bar>i{display:block;height:100%;background:var(--brand-gold)}
-.pct{font-size:13px;color:var(--muted)}
-a.btn{display:inline-block;text-decoration:none;padding:7px 11px;font-size:13px;font-weight:700}
-a.btn.primary{background:var(--brand-gold);color:var(--on-accent)}
-a.btn.secondary{background:var(--surface);color:var(--ink);outline:1px solid var(--line);outline-offset:-1px}
+.empty{color:var(--muted);font-size:13px;padding:8px 0}
+.bar{height:10px;background:var(--bar);border-radius:6px;overflow:hidden}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.pct{font-size:12px;color:var(--muted)}
+a{color:var(--brand)}
+a.btn{display:inline-block;text-decoration:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700}
+a.btn.primary{color:var(--accent-ink)}a.btn.secondary{color:var(--sec-ink)}
+.sub{background:var(--sub)}
+.brand{display:flex;align-items:center;gap:10px}
+.brand img{height:44px;width:auto;display:block}
+.brand b{display:block;font-size:20px;letter-spacing:.14em;color:var(--brand);line-height:1.1;font-family:Montserrat,"Segoe UI",Tahoma,sans-serif}
+.brand small{display:block;font-size:10px;color:var(--tag);letter-spacing:.02em;direction:ltr;text-align:right}
+.brand-big{display:grid;justify-items:center;gap:8px;margin-bottom:10px}
+.brand-big img{height:96px;width:auto}
+.brand-big b{font-size:30px;letter-spacing:.16em;color:var(--brand);font-family:Montserrat,"Segoe UI",Tahoma,sans-serif}
+.brand-big small{font-size:12px;color:var(--tag);direction:ltr}
+img.logo-dark{display:none!important}[data-theme="dark"] img.logo-dark{display:block!important}[data-theme="dark"] img.logo-light{display:none!important}
+.themes{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.theme-card{border:2px solid var(--line);border-radius:14px;padding:14px;background:var(--surface);cursor:pointer;text-align:center;display:grid;gap:8px;justify-items:center}
+.theme-card.sel{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}
+.theme-card .pv{width:100%;border-radius:10px;padding:14px 8px;display:grid;justify-items:center;gap:6px;border:1px solid #0002}
+.theme-card .pv img{height:64px}
+.theme-card .pv b{letter-spacing:.14em;font-size:18px;font-family:Montserrat,"Segoe UI",sans-serif}
+.pv.l{background:#F7EFE2}.pv.l b{color:#B8862F}.pv.d{background:#05070C}.pv.d b{color:#D9B25F}
+.swatches{display:flex;gap:6px;justify-content:center}.swatches i{width:22px;height:22px;border-radius:50%;border:1px solid #0003;display:block}
+html,body{min-height:100%;direction:ltr}
+body{letter-spacing:0}
+#app{direction:ltr}
+.shell{direction:ltr;grid-template-columns:270px minmax(0,1fr)}
+.sidebar{direction:rtl;grid-column:1;grid-row:1;border-inline-start:0;border-inline-end:1px solid var(--line);padding:24px 18px;gap:22px;box-shadow:4px 0 24px #1b160b0d;position:relative;z-index:2}
+.workspace{direction:rtl;grid-column:2;grid-row:1;padding:28px 30px;max-width:1800px;width:100%;margin-inline:auto}
+.brand{direction:ltr;justify-content:flex-start;gap:13px;min-height:62px;padding:2px 4px}
+.brand img{height:58px;max-width:76px;object-fit:contain;filter:drop-shadow(0 5px 8px #00000012)}
+.brand b{font-size:19px;letter-spacing:.015em;white-space:nowrap;color:var(--brand);direction:ltr}
+.brand small{font-size:9px;letter-spacing:.035em;text-align:left;white-space:nowrap}
+.nav{gap:7px}
+.nav button{direction:rtl;text-align:right;display:flex;align-items:center;gap:10px;min-height:44px;padding:11px 13px;border:1px solid transparent;border-radius:10px;transition:background .18s ease,color .18s ease,transform .18s ease,border-color .18s ease}
+.nav button:hover{background:var(--side-hover);transform:translateX(2px)}
+.nav button.active,.nav button.active:hover{background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--accent-ink);box-shadow:0 5px 14px color-mix(in srgb,var(--accent) 24%,transparent)}
+.side-actions{gap:9px}
+.side-actions button{min-height:42px;border-radius:10px;transition:transform .18s ease,filter .18s ease}
+.side-actions button:hover,.topbar button:hover{transform:translateY(-1px);filter:brightness(1.03)}
+.topbar{direction:ltr;min-height:82px;padding:17px 20px;margin-bottom:22px;box-shadow:var(--shadow);gap:18px}
+.topbar-heading{direction:rtl;text-align:right;min-width:0}
+.topbar h1{font-size:22px;letter-spacing:-.3px}
+.topbar-actions{direction:ltr;display:flex;align-items:center;gap:10px;flex-shrink:0}
+.refresh-button{min-height:40px;padding-inline:15px}
+.theme-toggle{display:inline-flex;align-items:center;gap:9px;min-height:40px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;background:var(--sub);color:var(--ink);font-size:12px;box-shadow:0 2px 7px #00000008;transition:all .2s ease}
+.theme-toggle:hover{border-color:var(--accent);background:var(--soft)}
+.theme-toggle-icon{font-size:17px;line-height:1;color:var(--brand)}
+.theme-toggle-label{font-size:12px;white-space:nowrap}
+.theme-toggle-track{width:35px;height:20px;border-radius:99px;background:var(--line);display:flex;align-items:center;padding:2px;transition:background .2s ease}
+.theme-toggle-track i{display:block;width:16px;height:16px;border-radius:50%;background:var(--surface);box-shadow:0 1px 4px #0003;transition:transform .2s ease}
+[data-theme="dark"] .theme-toggle-track{background:var(--accent)}
+[data-theme="dark"] .theme-toggle-track i{transform:translateX(15px)}
+[data-theme="dark"] .theme-toggle-icon{color:var(--accent2)}
+.panel,.dcard{box-shadow:0 5px 18px #3a2a1008;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}
+.dcard:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.theme-card:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:2px}
+.field input,.field select,.field textarea{min-height:42px}
+.field textarea{resize:vertical}
+.modal-box{box-shadow:0 24px 70px #0004}
+.toast{box-shadow:0 8px 30px #0003}
+@media(max-width:900px){.shell{grid-template-columns:220px minmax(0,1fr)}.workspace{padding:18px}.brand img{height:50px}.brand b{font-size:16px}}
+@media(max-width:760px){.shell{display:flex;flex-direction:column}.sidebar{width:100%;border-inline-end:0;border-bottom:1px solid var(--line);padding:14px;gap:13px}.brand{min-height:50px}.nav{display:flex;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.nav button{white-space:nowrap;flex:0 0 auto;min-height:40px}.nav button:hover{transform:none}.side-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0}.side-actions #logoutBtn{grid-column:1/-1}.workspace{width:100%;padding:12px}.topbar{align-items:flex-start;flex-direction:column;padding:15px;gap:12px}.topbar-actions{width:100%;justify-content:flex-end;flex-wrap:wrap}.topbar h1{font-size:19px}}
+@media(max-width:420px){.brand img{height:45px}.brand b{font-size:15px}.brand small{font-size:8px}.theme-toggle-label{display:none}.topbar-actions{justify-content:space-between}}
 
-/* ---------- صفحة المكاتب (شبكة 1440 على الديسكتوب) ---------- */
-.office-page .office-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:16px}
-.office-page .dcard{display:flex;flex-direction:column;gap:8px;border-top:3px solid var(--brand-gold)}
-.office-page .dcard .actions{margin-top:auto}
-
-/* ---------- الموبايل أولاً، ثم التوسع ---------- */
-@media (max-width:479px){
-  .app-top-bar{height:60px}
-  .app-logo-frame{height:44px}
-  .theme-toggle{padding:6px 8px;font-size:13px}
-  .topbar h1{font-size:18px}
-  .side-actions button{flex:1 1 100%}
-}
-@media (min-width:760px){
-  .shell{grid-template-columns:200px minmax(0,1fr)}
-  .sidebar{padding:18px}
-  .nav{flex-direction:column;flex-wrap:nowrap}
-  .side-actions{flex-direction:column;flex-wrap:nowrap}
-  .side-actions button{flex:none}
-  .workspace{padding:22px}
-  .grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))}
-}
-@media (min-width:1024px){
-  .shell{grid-template-columns:240px minmax(0,1fr)}
-  .office-page .office-grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
-}
-@media (min-width:1440px){
-  .shell{border-inline:1px solid var(--line)}
-}
-
-/* ---------- اللوجو حسب الوضع: الفاتح للـ light والداكن للـ dark ---------- */
-.logo-light{display:none}
-[data-theme="light"] .logo-light{display:block}
-[data-theme="light"] .logo-dark{display:none}
-[data-theme="light"] .app-top-bar{background:var(--surface);border-bottom:1px solid var(--brand-gold)}
-[data-theme="light"] .app-logo-frame{background:transparent;border:1px solid var(--brand-gold)}
-[data-theme="light"] .theme-toggle{color:var(--ink);outline-color:var(--brand-gold)}
-[data-theme="light"] .theme-toggle:hover{background:var(--ink);color:var(--surface)}
 </style>
 </head>
 <body>
 
-<header class="app-top-bar" role="banner">
-  <div class="app-logo-frame">
-    <img class="app-logo logo-dark" src="/static/mintora-logo-dark.jpg" alt="Mintora" width="130" height="72">
-    <img class="app-logo logo-light" src="/static/mintora-logo-light.jpg" alt="Mintora" width="130" height="72">
+<section id="login" class="login">
+  <div class="login-card">
+    <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
+    <h1 style="font-size:18px;margin:6px 0">لوحة الإدارة العليا</h1>
+    <p class="hint">نسخة تجريبية محلية. لا تستخدمها على الإنترنت.</p>
+    <form id="loginForm">
+      <div class="field"><label for="username">اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
+      <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
+      <button class="primary" style="width:100%">دخول</button>
+    </form>
   </div>
-  <button id="themeToggle" class="theme-toggle" type="button" aria-pressed="false">🌙 داكن</button>
-</header>
+</section>
+<div id="app" class="hidden">
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="MINTORA"><div><b>Virtual Office AI</b><small>Your Enterprise Powered By AI</small></div></div>
+    <nav class="nav">
+      <button class="active" data-page="office">🗺️ المكاتب</button>
+      <button data-page="tasks">📋 المهام</button>
+      <button data-page="results">📄 النتائج</button>
+      <button data-page="voice">🎙️ صوتك</button>
+      <button data-page="settings">⚙️ الإعدادات</button>
+      <button data-page="log">📜 سجل التشغيل</button>
+      <button data-page="reviews">🧭 مراجعة المدير</button>
+      <button data-page="hr">👥 طلبات الموارد البشرية</button>
+    </nav>
+    <div class="side-actions">
+      <button class="primary" id="newTaskBtn">+ مهمة جديدة</button>
+      <button class="secondary" id="addOfficeBtn">+ إضافة مكتب</button>
+      <button class="danger" id="logoutBtn">تسجيل الخروج</button>
+    </div>
+  </aside>
+  <main class="workspace">
+    <header class="topbar">
+      <div class="topbar-heading"><h1 id="pageTitle">المكاتب</h1><div id="stats" class="hint"></div></div>
+      <div class="topbar-actions">
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="التبديل بين الوضع الفاتح والداكن" title="تغيير المظهر"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">الوضع الداكن</span><span class="theme-toggle-track" aria-hidden="true"><i></i></span></button>
+        <button class="secondary refresh-button" id="refreshBtn">↻ تحديث</button>
+      </div>
+    </header>
+    <section id="office" class="page active"><div id="officeGrid" class="grid"></div></section>
+    <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
+    <section id="results" class="page">
+      <div class="toolbar">
+        <a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a>
+      </div>
+      <div id="resultsGrid" class="grid"></div>
+    </section>
+    <section id="settings" class="page">
+      <div class="panel">
+        <h3 style="margin-top:0">المظهر والشعار</h3>
+        <p class="hint">اختار هوية MINTORA اللي تناسبك. الشعار والألوان بيتبدّلوا مع بعض وبيتحفظوا على جهازك.</p>
+        <div class="themes">
+          <div class="theme-card" data-theme-pick="light" role="button" tabindex="0"><div class="pv l"><img src="/static/mintora-logo-light.jpg" alt=""><b>MINTORA</b></div><strong>فاتح</strong><div class="hint">كريمي وذهبي مع لمسة أزرق</div></div>
+          <div class="theme-card" data-theme-pick="dark" role="button" tabindex="0"><div class="pv d"><img src="/static/mintora-logo-dark.jpg" alt=""><b>MINTORA</b></div><strong>داكن</strong><div class="hint">أسود وذهبي مع لمسة أزرق</div></div>
+          <div class="theme-card" data-theme-pick="auto" role="button" tabindex="0"><div class="pv" style="background:linear-gradient(90deg,#F7EFE2 50%,#05070C 50%)"><b style="color:#C9953F">MINTORA</b></div><strong>تلقائي</strong><div class="hint">حسب إعداد جهازك (فاتح نهاراً/داكن ليلاً)</div></div>
+        </div>
+      </div>
+    </section>
+    <section id="voice" class="page">
+      <div class="panel">
+        <p class="hint">الصق هنا أمثلة من كلامك (سكربتات قديمة، ردود، منشورات). مكاتب المحتوى والتسويق هتقلّد أسلوبك في كل مهمة. اتحفظ على جهازك في قاعدة البيانات المحلية.</p>
+        <div class="field"><textarea id="voiceText" rows="12" maxlength="8000" placeholder="مثال: بكلم الناس بالعامية المصرية، بهزّر كتير، وببدأ الفيديو بسؤال..."></textarea></div>
+        <button class="primary" id="saveVoiceBtn">حفظ أسلوبي</button>
+      </div>
+    </section>
+    <section id="log" class="page"><div class="toolbar"><select id="logTask" style="padding:8px;border:1px solid var(--line);border-radius:8px"></select></div><div class="panel" id="logList"></div></section>
+    <section id="reviews" class="page"><div id="reviewsList"></div></section>
+    <section id="hr" class="page"><div id="hrList"></div></section>
+  </main>
+</div>
+</div>
+<div class="modal" id="officeModal"><div class="modal-box">
+  <h2 id="officeModalTitle">إضافة مكتب</h2><input id="officeId" type="hidden">
+  <div class="field"><label for="officeName">اسم التخصص</label><input id="officeName" maxlength="80" placeholder="مثال: الأمن السيبراني"></div>
+  <div class="field"><label for="officeModel">موديل الذكاء الاصطناعي</label><select id="officeModel"></select></div>
+  <div class="modal-actions"><button class="primary" id="saveOfficeBtn">حفظ</button><button class="secondary" data-close="officeModal">إلغاء</button></div>
+</div></div>
+<div class="modal" id="taskModal"><div class="modal-box">
+  <h2>مهمة جديدة للمدير</h2>
+  <div class="field"><label for="taskText">اكتب المهمة</label><textarea id="taskText" rows="4"></textarea></div>
+  <div class="field"><label for="taskDesk">أرسلها لمكتب</label><select id="taskDesk"></select></div>
+  <div class="field"><label for="taskSkill">مهارة (اختياري، بتوجّه المهمة للمكتب المناسب تلقائياً)</label><select id="taskSkill"></select></div>
+  <div class="field"><label for="taskFiles">ملفات (اختياري): md, json, txt, csv, pdf, docx, صور, فيديو, صوت...</label><input type="file" id="taskFiles" multiple><div class="hint">النتيجة بتنزل بنفس الصيغة: PDF يطلع Word، صورة PNG/JPG، فيديو MP4، صوت MP3، والنصوص بنفس الامتداد. تعديل الصور والفيديو والصوت في مكتب المونتاج.</div></div>
+  <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label><select id="providerSelect"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option></select></div>
+  <div class="modal-actions"><button class="primary" id="sendTaskBtn">إرسال للمدير</button><button class="secondary" data-close="taskModal">إلغاء</button></div>
+  <div id="taskResult" class="hint" style="margin-top:10px"></div>
+</div></div>
+<div id="toast" class="toast" role="status"></div>
+
 <script>
 (function(){
   var KEY = 'mintora-theme';
@@ -192,7 +217,8 @@ a.btn.secondary{background:var(--surface);color:var(--ink);outline:1px solid var
   var btn = document.getElementById('themeToggle');
   function sync(){
     var dark = root.getAttribute('data-theme') === 'dark';
-    btn.textContent = dark ? '☀️ فاتح' : '🌙 داكن';
+    btn.querySelector('.theme-toggle-label').textContent = dark ? 'الوضع الفاتح' : 'الوضع الداكن';
+    btn.querySelector('.theme-toggle-icon').textContent = dark ? '☀' : '☾';
     btn.setAttribute('aria-pressed', String(dark));
   }
   sync();
@@ -754,6 +780,23 @@ $("logoutBtn").addEventListener("click", () => {
   $("app").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("password").value = "";
+});
+
+
+document.querySelectorAll("[data-theme-pick]").forEach(card => {
+  const applyTheme = () => {
+    const choice = card.dataset.themePick;
+    const dark = choice === "dark" || (choice === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    localStorage.setItem("mintora-theme", choice);
+    document.querySelectorAll("[data-theme-pick]").forEach(item => item.classList.toggle("sel", item === card));
+    const btn = document.getElementById("themeToggle");
+    btn.querySelector(".theme-toggle-label").textContent = dark ? "الوضع الفاتح" : "الوضع الداكن";
+    btn.querySelector(".theme-toggle-icon").textContent = dark ? "☀" : "☾";
+    btn.setAttribute("aria-pressed", String(dark));
+  };
+  card.addEventListener("click", applyTheme);
+  card.addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); applyTheme(); } });
 });
 </script>
 </body>

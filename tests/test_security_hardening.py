@@ -136,7 +136,8 @@ def test_json_cleaner_coerces_wrong_scalar_types_and_strips_label_controls():
 
 def test_active_uploaded_content_is_downloaded_and_storage_path_is_confined(secured_client, tmp_path):
     client, headers = secured_client
-    active_file = tmp_path / "sample.html"
+    active_file = tmp_path / "uploads" / "sample.html"
+    active_file.parent.mkdir(parents=True, exist_ok=True)
     active_file.write_text("<script>alert(1)</script>", encoding="utf-8")
     with mintora_app.db() as conn:
         cur = conn.execute(

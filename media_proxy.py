@@ -390,8 +390,8 @@ def _available_filters(binary: str) -> str:
 
 
 def build_enhancement_profile(
-    analysis: dict, *, stabilize_motion: bool = False,
-    requested_effects: list[str] | None = None,
+    analysis: dict, *, duration_seconds: float | None = None,
+    stabilize_motion: bool = False, requested_effects: list[str] | None = None,
 ) -> dict:
     """Select conservative correction filters from measured luminance and approved options."""
     filters = []
@@ -407,15 +407,20 @@ def build_enhancement_profile(
         filters.append("deshake")
     allowed = {
         "fade_in": "fade=t=in:st=0:d=0.25",
-        "fade_out": "fade=t=out:st=0:d=0.25",
         "vignette": "vignette=PI/5",
         "sharpen": "unsharp=5:5:0.35:5:5:0.0",
         "grayscale": "hue=s=0",
     }
     for effect in (requested_effects or []):
-        if effect not in allowed:
+        if effect == "fade_out":
+            if not duration_seconds or float(duration_seconds) <= 0:
+                raise ValueError("fade_out requires a measured media duration")
+            start = max(0.0, float(duration_seconds) - 0.25)
+            filters.append(f"fade=t=out:st={start:.3f}:d=0.25")
+        elif effect in allowed:
+            filters.append(allowed[effect])
+        else:
             raise ValueError("Requested visual effect is not allowlisted")
-        filters.append(allowed[effect])
     return {
         "profile_id": "adaptive-safe-v1",
         "video_filters": filters,
@@ -459,14 +464,14 @@ def render_enhanced_video(
         raise ValueError("Output must be a new supported video file")
     output.parent.mkdir(parents=True, exist_ok=True)
     analysis = analyze_luminance(source)
+    metadata = probe_media(source)
     profile = build_enhancement_profile(
-        analysis, stabilize_motion=stabilize_motion,
-        requested_effects=requested_effects,
+        analysis, duration_seconds=metadata["duration_seconds"],
+        stabilize_motion=stabilize_motion, requested_effects=requested_effects,
     )
     binary = shutil.which("ffmpeg")
     if not binary:
         raise RuntimeError("ffmpeg is not installed")
-    metadata = probe_media(source)
     argv = [binary, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
             "-map", "0:v:0", "-map", "0:a:0?"]
     if profile["video_filters"]:
@@ -497,9 +502,11 @@ def build_media_manifest(
     transcript: list[dict] | None = None, status: str = "ready",
     suggested_actions: list[str] | None = None,
 ) -> dict:
-    if (not media_id or not tenant_id or not isinstance(source, dict)
-            or not source.get("provider") or not source.get("object_id")):
-        raise ValueError("Media identity, tenant, provider, and source object reference are required")
+    if (not media_id or not isinstance(tenant_id, str)
+            or not re.fullmatch(r"[a-f0-9]{32}", tenant_id)
+            or not isinstance(source, dict) or not source.get("provider")
+            or not source.get("object_id")):
+        raise ValueError("Media identity, 32-character tenant ID, provider, and source object reference are required")
     if status not in MEDIA_STATES:
         raise ValueError("Invalid media processing status")
     if not isinstance(probe, dict) or float(probe.get("duration_seconds") or 0) <= 0:

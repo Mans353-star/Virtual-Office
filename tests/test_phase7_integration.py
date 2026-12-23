@@ -104,3 +104,47 @@ def test_every_editing_office_video_output_passes_final_enhancement_gate(tmp_pat
     assert calls[0][1]["stabilize_motion"] is True
     assert len(saved) == 1
     assert open(saved[0][4], "rb").read() == b"qa-approved-video"
+
+
+def test_media_job_api_is_tenant_scoped_and_accepts_only_local_files(tmp_path, monkeypatch):
+    db_path = tmp_path / "tenant.sqlite3"
+    tenant_root = tmp_path / "tenant"
+    uploads = tenant_root / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "source.mp4").write_bytes(b"placeholder")
+    monkeypatch.setattr(mintora_app, "current_tenant_db_path", lambda: str(db_path))
+    monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: "a" * 32)
+    monkeypatch.setattr(
+        mintora_app, "tenant_storage_path",
+        lambda kind: str(uploads if kind == "uploads" else tenant_root / kind),
+    )
+
+    class Cursor:
+        def fetchone(self):
+            return {"slug": "editing_design"}
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, *_args, **_kwargs):
+            return Cursor()
+    monkeypatch.setattr(mintora_app, "db", lambda: FakeConnection())
+
+    client = mintora_app.app.test_client()
+    with client.session_transaction() as session:
+        session["mintora_authenticated"] = True
+        session["tenant_id"] = "legacy"
+    rejected = client.post("/api/media/jobs", json={
+        "task_id": 5, "source_ref": {"provider": "signed_url", "object_id": "https://example.test/a"},
+    })
+    assert rejected.status_code == 400
+    created = client.post("/api/media/jobs", json={
+        "task_id": 5,
+        "source_ref": {"provider": "local_file", "object_id": "uploads/source.mp4"},
+    })
+    assert created.status_code == 202
+    job_id = created.get_json()["job_id"]
+    assert client.get(f"/api/media/jobs/{job_id}").status_code == 200
+    monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: "b" * 32)
+    assert client.get(f"/api/media/jobs/{job_id}").status_code == 404

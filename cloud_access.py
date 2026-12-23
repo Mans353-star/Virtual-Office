@@ -18,6 +18,7 @@ import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -171,6 +172,8 @@ def validate_access_grant(
     agent_id: str,
     object_id: str,
     permission: str = "read",
+    approval_id: str | None = None,
+    approval_verifier: Callable[..., bool] | None = None,
 ) -> bool:
     if not token:
         return False
@@ -190,6 +193,22 @@ def validate_access_grant(
             and datetime.fromisoformat(row["expires_at"]) > _utc_now()
             and hmac.compare_digest(row["token_hash"], digest)
         )
+        if ok and permission == "write":
+            stored_approval = str(row["approval_id"] or "")
+            approval_matches = bool(approval_id) and hmac.compare_digest(
+                stored_approval, str(approval_id)
+            )
+            if not approval_matches or approval_verifier is None:
+                ok = False
+            else:
+                try:
+                    ok = bool(approval_verifier(
+                        approval_id=approval_id, tenant_id=tenant_id,
+                        task_id=task_id, office_id=office_id, agent_id=agent_id,
+                        object_id=object_id,
+                    ))
+                except Exception:
+                    ok = False
         _audit(conn, row, "grant_checked", "success" if ok else "denied")
         return ok
 

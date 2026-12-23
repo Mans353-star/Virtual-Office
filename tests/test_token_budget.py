@@ -60,7 +60,6 @@ def budget_client(tmp_path, monkeypatch):
             mintora_app.app.config[key] = original_config[key]
         else:
             mintora_app.app.config.pop(key, None)
-    mintora_app._AUTH_FAILURES.clear()
 
 
 def test_insufficient_daily_tokens_reject_before_provider_call(budget_client, monkeypatch):

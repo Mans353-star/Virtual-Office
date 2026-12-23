@@ -180,3 +180,128 @@ def test_budget_database_failure_fails_closed_before_provider(budget_client, mon
             task_id=9, agent_role="manager",
         )
     assert called == []
+
+
+def test_reservation_lifecycle_counts_each_submitted_provider_call_once(budget_client):
+    reservation_id = mintora_app.reserve_ai_tokens(
+        21, "analyst", "test-model", "system", "user", None, 1000
+    )
+    with mintora_app.db() as conn:
+        row = conn.execute(
+            "SELECT state FROM ai_token_reservations WHERE id=?", (reservation_id,)
+        ).fetchone()
+        assert row["state"] == "pending"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_resource_usage WHERE task_id=? AND resource='provider_calls'",
+            (21,),
+        ).fetchone()[0] == 0
+
+    assert mintora_app.transition_ai_reservation(reservation_id, "submitted", "pending")
+    assert not mintora_app.transition_ai_reservation(reservation_id, "submitted", "pending")
+    assert mintora_app.transition_ai_reservation(reservation_id, "charged", "submitted")
+    assert not mintora_app.transition_ai_reservation(reservation_id, "charged", "submitted")
+    with mintora_app.db() as conn:
+        row = conn.execute(
+            "SELECT state FROM ai_token_reservations WHERE id=?", (reservation_id,)
+        ).fetchone()
+        assert row["state"] == "charged"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_resource_usage WHERE task_id=? AND resource='provider_calls'",
+            (21,),
+        ).fetchone()[0] == 1
+
+
+def test_fallback_records_one_provider_call_per_actual_attempt(budget_client, monkeypatch):
+    calls = []
+
+    def provider(system, user, model=None, max_output_tokens=None):
+        calls.append(model)
+        if model == "first-model":
+            raise RuntimeError("temporary provider failure")
+        return '{"ok": true}'
+
+    monkeypatch.setitem(mintora_app.PROVIDERS, "budget_test", provider)
+    mintora_app.COOLDOWNS.clear()
+    value, used, attempts = mintora_app.call_with_fallback(
+        "budget_test", "first-model", "system", "user",
+        chain=["first-model", "second-model"], task_id=22, agent_role="analyst",
+    )
+    assert value == '{"ok": true}'
+    assert used == "second-model"
+    assert len(attempts) == 1
+    assert calls == ["first-model", "second-model"]
+    with mintora_app.db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_resource_usage WHERE task_id=? AND resource='provider_calls'",
+            (22,),
+        ).fetchone()[0] == 2
+        states = [
+            row["state"] for row in conn.execute(
+                "SELECT state FROM ai_token_reservations WHERE task_id=? ORDER BY id", (22,)
+            ).fetchall()
+        ]
+    assert states == ["charged", "charged"]
+
+
+def test_recovery_releases_pending_but_keeps_submitted_reservations(budget_client):
+    with mintora_app.db() as conn:
+        office_id = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()["id"]
+        task_id = mintora_app.create_task_row(conn, "interrupted budget test", office_id, stage="planning")
+    pending_id = mintora_app.reserve_ai_tokens(
+        task_id, "manager", "test-model", "system", "user", None, 1000
+    )
+    submitted_id = mintora_app.reserve_ai_tokens(
+        task_id, "analyst", "test-model", "system", "user", None, 1000
+    )
+    assert mintora_app.transition_ai_reservation(submitted_id, "submitted", "pending")
+
+    mintora_app.recover_interrupted()
+
+    with mintora_app.db() as conn:
+        states = {
+            row["id"]: row["state"] for row in conn.execute(
+                "SELECT id, state FROM ai_token_reservations WHERE task_id=?", (task_id,)
+            ).fetchall()
+        }
+        task = conn.execute("SELECT stage, status FROM tasks WHERE id=?", (task_id,)).fetchone()
+    assert states[pending_id] == "released"
+    assert states[submitted_id] == "submitted"
+    assert task["stage"] == "failed"
+    assert task["status"] == "new"
+
+
+def test_agent_handoff_is_unique_per_pipeline_event(budget_client):
+    with mintora_app.db() as conn:
+        assert mintora_app.record_agent_handoff(
+            conn, 23, "pipeline-run-1", "1", "manager", "analyst"
+        )
+    with mintora_app.db() as conn:
+        assert not mintora_app.record_agent_handoff(
+            conn, 23, "pipeline-run-1", "1", "manager", "analyst"
+        )
+        assert conn.execute(
+            "SELECT COUNT(*) FROM agent_handoffs WHERE task_id=?", (23,)
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_resource_usage WHERE task_id=? AND resource='agent_handoffs'",
+            (23,),
+        ).fetchone()[0] == 1
+
+
+def test_cancelled_task_releases_only_pending_reservations(budget_client):
+    pending_id = mintora_app.reserve_ai_tokens(
+        24, "manager", "test-model", "system", "user", None, 1000
+    )
+    submitted_id = mintora_app.reserve_ai_tokens(
+        24, "analyst", "test-model", "system", "user", None, 1000
+    )
+    mintora_app.transition_ai_reservation(submitted_id, "submitted", "pending")
+    assert mintora_app.release_pending_ai_reservations(24, cancelled=True) == 1
+    with mintora_app.db() as conn:
+        states = {
+            row["id"]: row["state"] for row in conn.execute(
+                "SELECT id, state FROM ai_token_reservations WHERE task_id=?", (24,)
+            ).fetchall()
+        }
+    assert states[pending_id] == "cancelled"
+    assert states[submitted_id] == "submitted"

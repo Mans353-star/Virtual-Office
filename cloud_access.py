@@ -121,6 +121,8 @@ def issue_access_grant(
         raise ValueError("Grant scope fields must be non-empty strings")
     if permission not in ("read", "write"):
         raise ValueError("Permission must be read or write")
+    if provider not in ("google_drive", "s3", "r2", "signed_url"):
+        raise ValueError("Unsupported cloud provider")
     if permission == "write":
         raise PermissionError("Write grants require a separate human approval workflow")
     if not 30 <= int(expires_in_seconds) <= 3600:
@@ -156,6 +158,8 @@ def validate_access_grant(
     token: str,
     tenant_id: str,
     task_id: str,
+    office_id: str,
+    agent_id: str,
     object_id: str,
     permission: str = "read",
 ) -> bool:
@@ -165,10 +169,10 @@ def validate_access_grant(
     init_access_db(db_path)
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT * FROM cloud_access_grants WHERE grant_id=("
-            "SELECT grant_id FROM cloud_access_grants WHERE tenant_id=? AND task_id=? "
-            "AND object_id=? AND permission=? AND token_hash=? ORDER BY created_at DESC LIMIT 1)",
-            (tenant_id, task_id, object_id, permission, digest),
+            "SELECT * FROM cloud_access_grants WHERE tenant_id=? AND task_id=? "
+            "AND office_id=? AND agent_id=? AND object_id=? AND permission=? AND token_hash=? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (tenant_id, task_id, office_id, agent_id, object_id, permission, digest),
         ).fetchone()
         if not row:
             return False

@@ -8,7 +8,7 @@ import sys
 
 import quality_gate as qg
 
-REQUIRED = ["flask", "openai", "anthropic", "google", "pandas", "openpyxl", "sympy", "PIL", "docx"]
+REQUIRED = ["flask", "dotenv", "openai", "anthropic", "google", "pandas", "openpyxl", "sympy", "PIL", "docx"]
 
 
 def environment_report():

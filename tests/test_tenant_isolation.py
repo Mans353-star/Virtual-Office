@@ -1,4 +1,5 @@
 """Tenant isolation and account-boundary regression tests."""
+import io
 import os
 import sys
 
@@ -186,3 +187,41 @@ def test_background_pipeline_context_is_bound_to_tenant_database(tenant_environm
     with mintora_app.tenant_db_context(db_path):
         assert mintora_app.start_pipeline(task_id, wait=True)
     assert observed == [db_path]
+
+
+
+def test_uploaded_files_are_private_to_their_tenant(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant_a = _create_tenant(admin, admin_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    tenant_b = _create_tenant(admin, admin_headers, "Customer B", "b@example.test", "Customer-B-password-1")
+    client_a = mintora_app.app.test_client()
+    headers_a = _login(client_a, "a@example.test", "Customer-A-password-1")
+    client_b = mintora_app.app.test_client()
+    headers_b = _login(client_b, "b@example.test", "Customer-B-password-1")
+
+    uploaded = client_a.post(
+        "/api/upload",
+        data={"files": (io.BytesIO(b"private customer A document"), "private.txt")},
+        content_type="multipart/form-data",
+        headers=headers_a,
+    )
+    assert uploaded.status_code == 200, uploaded.get_json()
+    file_id = uploaded.get_json()["files"][0]["id"]
+    own_download = client_a.get(f"/api/files/attachment/{file_id}", headers=headers_a)
+    foreign_download = client_b.get(f"/api/files/attachment/{file_id}", headers=headers_b)
+    assert own_download.status_code == 200
+    assert own_download.data == b"private customer A document"
+    assert foreign_download.status_code == 404
+
+    path_a = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_a["tenant_id"]
+    )
+    path_b = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_b["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(path_a):
+        with mintora_app.db() as conn:
+            stored = conn.execute("SELECT path FROM attachments WHERE id=?", (file_id,)).fetchone()
+    assert stored and os.path.commonpath((os.path.dirname(path_a), stored["path"])) == os.path.dirname(path_a)
+    assert os.path.commonpath((os.path.dirname(path_b), stored["path"])) != os.path.dirname(path_b)

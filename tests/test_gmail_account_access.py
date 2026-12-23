@@ -4,8 +4,10 @@ import pytest
 
 from gmail_account_access import (
     activate_connection, can_access_connection, get_active_connection,
-    grant_connection_access, init_gmail_access_schema, list_visible_connections,
-    register_connection, revoke_connection, revoke_connection_access, set_visibility,
+    get_connection_ciphertext, grant_connection_access, init_gmail_access_schema,
+    is_quick_reply_allowed, list_quick_reply_allowlist, list_visible_connections,
+    register_connection, revoke_connection, revoke_connection_access,
+    set_quick_reply_allowed, set_visibility,
 )
 
 
@@ -98,3 +100,36 @@ def test_plaintext_token_not_accepted(conn):
             email="x@example.com", refresh_token_ciphertext="plaintext",
             scopes=["gmail.readonly"],
         )
+
+
+
+def test_quick_reply_allowlist_is_owner_managed_and_does_not_block_manual_addresses(conn):
+    connection_id = add(conn)
+    assert set_quick_reply_allowed(
+        conn, connection_id=connection_id, owner_user_id="owner",
+        email="Client@Example.com", allowed=True,
+    )
+    assert list_quick_reply_allowlist(
+        conn, connection_id=connection_id, owner_user_id="owner"
+    ) == ["client@example.com"]
+    assert is_quick_reply_allowed(conn, connection_id=connection_id, email="CLIENT@example.com")
+    assert not is_quick_reply_allowed(conn, connection_id=connection_id, email="other@example.com")
+    assert not set_quick_reply_allowed(
+        conn, connection_id=connection_id, owner_user_id="member",
+        email="other@example.com", allowed=True,
+    )
+    assert set_quick_reply_allowed(
+        conn, connection_id=connection_id, owner_user_id="owner",
+        email="client@example.com", allowed=False,
+    )
+    assert not is_quick_reply_allowed(conn, connection_id=connection_id, email="client@example.com")
+
+
+def test_encrypted_refresh_token_is_only_retrieved_after_access_check(conn):
+    connection_id = add(conn)
+    assert get_connection_ciphertext(
+        conn, connection_id=connection_id, user_id="owner"
+    ) == b"encrypted-token-bytes"
+    assert get_connection_ciphertext(
+        conn, connection_id=connection_id, user_id="member"
+    ) is None

@@ -37,7 +37,7 @@ def _clean_json(value, key=""):
     if isinstance(value, str):
         value = value.encode("utf-8", "replace").decode("utf-8")
         if key in string_fields:
-            value = clean_label(value, MAX_TEXT_CHARS if key in {"task", "description", "text"} else 200)
+            value = clean_label(value, MAX_JSON_BYTES if key in {"task", "description", "text"} else 200)
         return value
     if isinstance(value, list):
         return [_clean_json(item) for item in value[:500]]

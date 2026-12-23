@@ -152,3 +152,113 @@ def test_video_output_qa_rejects_stream_mismatch(monkeypatch, tmp_path):
     assert set(result["issues"]) == {
         "audio_video_duration_mismatch", "expected_vertical_video"
     }
+
+
+def test_media_job_store_rejects_invalid_inputs_and_missing_jobs(tmp_path):
+    with pytest.raises(ValueError):
+        MediaJobStore(tmp_path / "bad.sqlite3", lease_seconds=10)
+    store = MediaJobStore(tmp_path / "jobs.sqlite3")
+    assert store.claim("worker-a", now=100) is None
+    assert store.get("missing", "tenant") is None
+    assert not store.heartbeat("missing", "worker-a", now=100)
+    assert not store.complete("missing", "worker-a", {})
+    assert not store.fail("missing", "worker-a", "no job")
+    with pytest.raises(ValueError):
+        store.complete("missing", "worker-a", "not-an-object")
+    with pytest.raises(ValueError):
+        store.enqueue(
+            tenant_id="", task_id="t", office_id="o", idempotency_key="k",
+            source_ref={"provider": "test", "object_id": "x"},
+        )
+    with pytest.raises(ValueError):
+        store.enqueue(
+            tenant_id="a", task_id="t", office_id="o", idempotency_key="k",
+            source_ref={}, max_attempts=0,
+        )
+
+
+def test_media_job_retryable_failure_requeues_then_stops(tmp_path):
+    store = MediaJobStore(tmp_path / "jobs.sqlite3", lease_seconds=30)
+    job = store.enqueue(
+        tenant_id="a" * 32, task_id="retry-task", office_id="editing_design",
+        idempotency_key="retry-two", source_ref={"provider": "test", "object_id": "x"},
+        max_attempts=2,
+    )
+    first = store.claim("worker-a", now=100)
+    assert first["job_id"] == job["job_id"]
+    assert store.fail(job["job_id"], "worker-a", "temporary", retryable=True)
+    assert store.get(job["job_id"], "a" * 32)["status"] == "queued"
+    second = store.claim("worker-b", now=101)
+    assert second["attempts"] == 2
+    assert store.fail(job["job_id"], "worker-b", "permanent", retryable=False)
+    assert store.get(job["job_id"], "a" * 32)["status"] == "failed"
+
+
+def test_probe_media_handles_missing_tool_bad_output_and_limits(tmp_path, monkeypatch):
+    source = tmp_path / "input.mp4"
+    source.write_bytes(b"not-real-media")
+    monkeypatch.setattr(media_proxy.shutil, "which", lambda _name: None)
+    with pytest.raises(RuntimeError, match="ffprobe"):
+        media_proxy.probe_media(source)
+    monkeypatch.setattr(media_proxy.shutil, "which", lambda _name: "/fake/ffprobe")
+    monkeypatch.setattr(
+        media_proxy.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 1, "", "invalid media"),
+    )
+    with pytest.raises(ValueError, match="rejected"):
+        media_proxy.probe_media(source)
+    monkeypatch.setattr(
+        media_proxy.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "{bad json", ""),
+    )
+    with pytest.raises(ValueError, match="invalid JSON"):
+        media_proxy.probe_media(source)
+    with pytest.raises(ValueError, match="size limit"):
+        media_proxy.probe_media(source, max_bytes=1)
+
+
+def test_probe_media_rejects_missing_duration_and_duration_over_limit(tmp_path, monkeypatch):
+    source = tmp_path / "input.mp4"
+    source.write_bytes(b"input")
+    monkeypatch.setattr(media_proxy.shutil, "which", lambda _name: "/fake/ffprobe")
+    payload = '{"streams":[{"codec_type":"video","width":10,"height":10}],"format":{"duration":"20"}}'
+    monkeypatch.setattr(
+        media_proxy.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, payload, ""),
+    )
+    with pytest.raises(ValueError, match="duration"):
+        media_proxy.probe_media(source, max_duration=10)
+
+
+def test_media_proxy_rejects_invalid_proxy_and_keyframe_requests(tmp_path, monkeypatch):
+    source = tmp_path / "input.mp4"
+    source.write_bytes(b"input")
+    monkeypatch.setattr(media_proxy, "probe_media", lambda *args, **kwargs: {
+        "has_video": False, "has_audio": True, "duration_seconds": 1,
+    })
+    with pytest.raises(ValueError, match="video stream"):
+        media_proxy.create_proxy(source, tmp_path / "proxy")
+    with pytest.raises(ValueError, match="max_frames"):
+        media_proxy.extract_keyframes(source, tmp_path / "frames", max_frames=0)
+
+
+def test_analysis_and_render_reject_bad_inputs(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    monkeypatch.setattr(media_proxy.shutil, "which", lambda _name: "/fake/ffmpeg")
+    monkeypatch.setattr(
+        media_proxy.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 1, "", "filter failed"),
+    )
+    with pytest.raises(RuntimeError, match="analysis failed"):
+        media_proxy.analyze_luminance(source)
+    with pytest.raises(ValueError, match="new supported"):
+        media_proxy.render_enhanced_video(source, source)
+    with pytest.raises(ValueError, match="new supported"):
+        media_proxy.render_enhanced_video(source, tmp_path / "out.txt")
+    with pytest.raises(ValueError):
+        media_proxy.build_media_manifest(
+            media_id="m", tenant_id="a" * 32,
+            source={"provider": "google_drive", "object_id": "f"},
+            probe={"duration_seconds": 1}, status="unknown",
+        )

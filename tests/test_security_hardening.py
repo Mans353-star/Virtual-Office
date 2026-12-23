@@ -184,7 +184,7 @@ def test_upload_rejects_fake_media_signature(secured_client):
 
 
 
-def test_login_failures_are_shared_and_lock_the_account(secured_client):
+def test_login_failures_are_shared_across_workers_by_client_address(secured_client):
     client, _headers = secured_client
     for _ in range(mintora_security._AUTH_MAX_FAILURES):
         response = client.post(

@@ -17,6 +17,7 @@ def test_registry_has_fourteen_offices_and_approved_office_references():
     assert "FFmpeg Documentation" in prompt
     assert "quality-pytest" in prompt
     assert approved_references("not-an-office") == []
+    assert "awesome-design-md" not in build_reference_prompt("ui_ux")
 
 
 def test_reference_validation_accepts_only_approved_ids():

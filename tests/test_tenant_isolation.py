@@ -314,3 +314,77 @@ def test_customer_can_change_own_password_and_is_logged_out(tenant_environment):
     assert mintora_tenants.authenticate_user(
         mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-new-password-2"
     ) is not None
+
+
+
+def test_tenant_owner_and_admin_member_management_is_scoped(tenant_environment):
+    root = mintora_app.app.test_client()
+    root_headers = _login(root, "admin", "legacy-admin-password")
+    tenant = _create_tenant(root, root_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+
+    owner = mintora_app.app.test_client()
+    owner_headers = _login(owner, "a@example.test", "Customer-A-password-1")
+    created_admin = owner.post(
+        "/api/account/users",
+        json={"email": "manager@example.test", "password": "Manager-password-123", "role": "admin"},
+        headers=owner_headers,
+    )
+    assert created_admin.status_code == 201, created_admin.get_json()
+    created_member = owner.post(
+        "/api/account/users",
+        json={"email": "staff@example.test", "password": "Staff-password-1234", "role": "member"},
+        headers=owner_headers,
+    )
+    assert created_member.status_code == 201, created_member.get_json()
+
+    listed = owner.get("/api/account/users", headers=owner_headers)
+    assert listed.status_code == 200
+    assert {u["email"] for u in listed.get_json()["users"]} == {
+        "a@example.test", "manager@example.test", "staff@example.test"
+    }
+    assert all("password_hash" not in u for u in listed.get_json()["users"])
+
+    manager = mintora_app.app.test_client()
+    manager_headers = _login(manager, "manager@example.test", "Manager-password-123")
+    denied_admin = manager.post(
+        "/api/account/users",
+        json={"email": "another-admin@example.test", "password": "Another-admin-pass-123", "role": "admin"},
+        headers=manager_headers,
+    )
+    assert denied_admin.status_code == 403
+    created_staff = manager.post(
+        "/api/account/users",
+        json={"email": "staff2@example.test", "password": "Staff-two-password-123", "role": "member"},
+        headers=manager_headers,
+    )
+    assert created_staff.status_code == 201
+
+    staff = mintora_app.app.test_client()
+    staff_headers = _login(staff, "staff@example.test", "Staff-password-1234")
+    assert staff.get("/api/account/users", headers=staff_headers).status_code == 403
+
+    member_id = created_member.get_json()["user"]["id"]
+    disabled = manager.patch(
+        f"/api/account/users/{member_id}/status",
+        json={"status": "disabled"}, headers=manager_headers,
+    )
+    assert disabled.status_code == 200
+    assert staff.get("/api/tasks", headers=staff_headers).status_code == 401
+
+    owner_row = next(u for u in listed.get_json()["users"] if u["role"] == "owner")
+    owner_disable = root.patch(
+        f"/api/account/users/{owner_row['id']}/status",
+        json={"status": "disabled"}, headers=root_headers,
+    )
+    assert owner_disable.status_code == 403
+
+    # Another tenant cannot enumerate or manage this tenant's users.
+    other = _create_tenant(root, root_headers, "Customer B", "b@example.test", "Customer-B-password-1")
+    other_client = mintora_app.app.test_client()
+    other_headers = _login(other_client, "b@example.test", "Customer-B-password-1")
+    assert other_client.get("/api/account/users", headers=other_headers).get_json()["users"][0]["email"] == "b@example.test"
+    foreign_change = other_client.patch(
+        f"/api/account/users/{member_id}/status",
+        json={"status": "active"}, headers=other_headers,
+    )
+    assert foreign_change.status_code == 404

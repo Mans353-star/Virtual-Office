@@ -9,7 +9,6 @@ import os
 import re
 import sqlite3
 import uuid
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -200,6 +199,7 @@ def tenant_label(registry_path: str, tenant_id: str) -> str | None:
             "SELECT name FROM tenants WHERE id=? AND status='active'", (tenant_id,)
         ).fetchone()
     return row["name"] if row else None
+
 
 def suspend_tenant(registry_path: str, tenant_id: str) -> None:
     if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):

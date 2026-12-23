@@ -47,7 +47,6 @@ def secured_client(tmp_path):
     mintora_app.OFFICES_CONFIG = old["OFFICES_CONFIG"]
     for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING"):
         mintora_app.app.config[key] = old[key]
-    mintora_app._AUTH_FAILURES.clear()
 
 
 def test_manager_route_uses_deterministic_fallback_when_ai_is_unavailable(secured_client, monkeypatch):

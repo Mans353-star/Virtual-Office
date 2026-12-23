@@ -320,7 +320,7 @@ def test_customer_can_change_own_password_and_is_logged_out(tenant_environment):
 def test_tenant_owner_and_admin_member_management_is_scoped(tenant_environment):
     root = mintora_app.app.test_client()
     root_headers = _login(root, "admin", "legacy-admin-password")
-    tenant = _create_tenant(root, root_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    _create_tenant(root, root_headers, "Customer A", "a@example.test", "Customer-A-password-1")
 
     owner = mintora_app.app.test_client()
     owner_headers = _login(owner, "a@example.test", "Customer-A-password-1")

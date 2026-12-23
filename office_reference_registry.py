@@ -34,8 +34,10 @@ def load_registry(path: str | Path = DEFAULT_REGISTRY) -> dict:
 def approved_references(office_id: str, path: str | Path = DEFAULT_REGISTRY) -> list[dict]:
     registry = load_registry(path)
     office = next((item for item in registry["offices"] if item["office_id"] == office_id), None)
+    if office is None:
+        return []
     office_refs = [
-        dict(item) for item in (office or {}).get("references", [])
+        dict(item) for item in office.get("references", [])
         if item.get("trust_status") == "approved"
     ]
     quality_refs = [

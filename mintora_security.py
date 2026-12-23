@@ -128,6 +128,18 @@ def install_security(app):
 
     @app.after_request
     def _mintora_security_headers(response):
+        content_type = response.headers.get("Content-Type", "")
+        if content_type:
+            pieces = [piece.strip() for piece in content_type.split(";")]
+            normalized = [pieces[0]]
+            charset_seen = False
+            for piece in pieces[1:]:
+                if piece.lower().startswith("charset="):
+                    if charset_seen:
+                        continue
+                    charset_seen = True
+                normalized.append(piece)
+            response.headers["Content-Type"] = "; ".join(normalized)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -136,12 +148,15 @@ def install_security(app):
             if req_path.startswith("/api/"):
                 response.headers["Cache-Control"] = "no-store"
         if response.mimetype == "text/html":
-            response.headers.setdefault(
-                "Content-Security-Policy",
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-                "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
-            )
+            if "/report/view" in req_path:
+                response.headers["Content-Security-Policy"] = "sandbox; default-src 'none';"
+            else:
+                response.headers.setdefault(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+                    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                )
         return response
 
     @app.errorhandler(UnicodeError)

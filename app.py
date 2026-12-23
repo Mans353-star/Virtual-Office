@@ -2207,10 +2207,22 @@ def get_file(which, fid):
         row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (fid,)).fetchone()
     if not row or not os.path.exists(row["path"]):
         return jsonify(error="الملف مش موجود"), 404
-    return send_file(
-        row["path"], mimetype=mime_for(row["ext"]),
-        as_attachment=request.args.get("download") == "1", download_name=row["name"],
+    storage_root = os.path.realpath(UPLOAD_DIR if table == "attachments" else OUTPUT_DIR)
+    storage_path = os.path.realpath(row["path"])
+    try:
+        if os.path.commonpath((storage_root, storage_path)) != storage_root:
+            return jsonify(error="مسار الملف غير صالح"), 404
+    except ValueError:
+        return jsonify(error="مسار الملف غير صالح"), 404
+    active_exts = {"html", "htm", "svg", "js", "css", "py", "sh", "xml"}
+    force_download = request.args.get("download") == "1" or row["ext"].lower() in active_exts
+    response = send_file(
+        storage_path, mimetype=mime_for(row["ext"]),
+        as_attachment=force_download, download_name=row["name"],
     )
+    if row["ext"].lower() in active_exts:
+        response.headers["Content-Security-Policy"] = "sandbox; default-src 'none';"
+    return response
 
 
 # ---------- قراءة الملفات للموديل ----------

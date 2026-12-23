@@ -305,7 +305,9 @@ A feature may be developed with deterministic fixtures and mocked cloud/provider
 - GitHub Actions run #414 verified the direct-routing bypass and scored-QA path: 142 pytest tests passed; aggregate coverage remained above 89%; HTML/JavaScript checks, Python compilation, application integration self-tests, Ruff, and Bandit passed.
 - GitHub Actions run #422 verified the initial critical-approval backend and Google Drive read adapter: 145 pytest tests passed; aggregate coverage was 90.17%; google_drive_adapter.py was 90% and media_worker.py was 84%.
 - Run #439 failed on one test-fixture issue in the critical-QA retry test (the test supplied one monitor result while the retry loop correctly requested three). The fixture was corrected; no production-code failure was identified by that assertion.
-- Run #449 passed pytest and application integration self-tests but failed Ruff on E731 in a test-only lambda; that lint issue was corrected. Run #470 is validating the corrected lint, tenant trial lifecycle, and latest documentation/coverage changes. Its final result must be checked before the latest commits are called verified.
+- Run #449 passed pytest and application integration self-tests but failed Ruff on E731 in a test-only lambda; that lint issue was corrected.
+- Run #470 completed successfully: 154 pytest tests passed; aggregate coverage 87.51%; google_drive_adapter.py 90%, media_worker.py 84%, mintora_tenants.py 80%, and seed_demo_tenants.py 80%; Python compilation, application integration self-tests, Ruff, and Bandit passed.
+- Run #484 completed successfully on the subsequent critical-approval/cloud-write-validation commit: 155 pytest tests passed; aggregate coverage 87.45%; the same module coverage floors were met; HTML/JavaScript checks, compilation, application integration self-tests, Ruff, and Bandit passed. That run's Bandit command did not yet include seed_demo_tenants.py. The workflow was corrected afterward to include it and remove a duplicate compile target; the next CI run must verify that final workflow correction.
 
 Do not treat an earlier successful run as proof of commits added after it.
 

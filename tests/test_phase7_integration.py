@@ -153,7 +153,6 @@ def test_media_job_api_is_tenant_scoped_and_accepts_only_local_files(tmp_path, m
 
 def _run_pipeline_with_fake_agents(tmp_path, monkeypatch, task_id, plan, monitor_results):
     import app as app_module
-    import hashlib
     import office_reference_registry
     import search_index
 

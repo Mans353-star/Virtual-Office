@@ -1,4 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
+import os
 
 import app as mintora_app
 
@@ -138,3 +140,35 @@ def test_legacy_working_task_without_lease_is_recovered(tmp_path, monkeypatch):
         ).fetchone()
     assert row["status"] == "new"
     assert row["stage"] == "failed"
+
+
+def _claim_from_forked_worker(task_id, worker_id, barrier, results):
+    barrier.wait(timeout=10)
+    results.put(mintora_app.claim_task_execution(task_id, worker_id, now=1000))
+
+
+def test_separate_worker_processes_cannot_claim_the_same_task(tmp_path, monkeypatch):
+    if os.name == "nt":
+        return
+    db_path = tmp_path / "runtime.sqlite3"
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(db_path))
+    mintora_app.init_db(str(db_path))
+    with mintora_app.db() as conn:
+        task_id = _insert_task(conn, "process-claim-race", "new", "received")
+
+    context = multiprocessing.get_context("fork")
+    barrier = context.Barrier(2)
+    results = context.Queue()
+    workers = [
+        context.Process(
+            target=_claim_from_forked_worker,
+            args=(task_id, worker_id, barrier, results),
+        )
+        for worker_id in ("process-a", "process-b")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=15)
+    assert all(not worker.is_alive() and worker.exitcode == 0 for worker in workers)
+    assert sorted((results.get(timeout=2), results.get(timeout=2))) == [False, True]

@@ -35,10 +35,12 @@
 
 ### Still open
 - No automatic backup schedule is installed.
+- Tenant uploads and generated outputs are stored as filesystem assets under tenant storage directories; the current backup utility snapshots SQLite databases only. Those files are not yet included in backup/restore, so this is not a complete customer-data backup.
 - No retention/rotation/cleanup policy or off-host copy is implemented.
 - No key escrow, rotation, or recovery procedure has been verified.
 - Staging restore tests are not a full restore drill with a real tenant registry, service restart, application login, and data-integrity comparison.
 - No customer export/deletion workflow or deletion-verification evidence is complete.
+- Asset retention/deletion and consistency between database records and restored upload/output files are also unverified.
 - The backup command and staging restore are operator-run tools today, not unattended operations.
 
 ## 3. Financial safety and usage accounting

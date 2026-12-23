@@ -1,0 +1,188 @@
+"""Tenant isolation and account-boundary regression tests."""
+import os
+import sys
+
+import pytest
+from werkzeug.security import generate_password_hash
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import app as mintora_app  # noqa: E402
+import mintora_tenants  # noqa: E402
+
+
+@pytest.fixture
+def tenant_environment(tmp_path, monkeypatch):
+    old = {
+        "DB_PATH": mintora_app.DB_PATH,
+        "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
+        "UPLOAD_DIR": mintora_app.UPLOAD_DIR,
+        "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
+        "TENANT_DATA_DIR": mintora_app.TENANT_DATA_DIR,
+        "TENANT_REGISTRY_PATH": mintora_app.TENANT_REGISTRY_PATH,
+        "SECRET_KEY": mintora_app.app.config.get("SECRET_KEY"),
+        "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
+        "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
+        "TESTING": mintora_app.app.config.get("TESTING", False),
+    }
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(tmp_path / "legacy.db"))
+    monkeypatch.setattr(mintora_app, "OFFICES_CONFIG", str(tmp_path / "legacy-offices.json"))
+    monkeypatch.setattr(mintora_app, "UPLOAD_DIR", str(tmp_path / "legacy-uploads"))
+    monkeypatch.setattr(mintora_app, "OUTPUT_DIR", str(tmp_path / "legacy-outputs"))
+    monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tmp_path / "tenants"))
+    monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(tmp_path / "registry.sqlite3"))
+    mintora_tenants.init_registry(mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR)
+    mintora_app.app.config.update(
+        SECRET_KEY="tenant-isolation-test-secret",
+        ADMIN_USERNAME="admin",
+        ADMIN_PASSWORD_HASH=generate_password_hash("legacy-admin-password"),
+        TESTING=False,
+    )
+    mintora_app._AUTH_FAILURES.clear()
+    mintora_app.init_db()
+    yield
+    mintora_app._AUTH_FAILURES.clear()
+    for key, value in old.items():
+        if key in ("DB_PATH", "OFFICES_CONFIG", "UPLOAD_DIR", "OUTPUT_DIR",
+                   "TENANT_DATA_DIR", "TENANT_REGISTRY_PATH"):
+            setattr(mintora_app, key, value)
+        elif value is None:
+            mintora_app.app.config.pop(key, None)
+        else:
+            mintora_app.app.config[key] = value
+
+
+def _login(client, username, password):
+    response = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+        headers={"Host": "127.0.0.1"},
+    )
+    assert response.status_code == 200, response.get_json()
+    return {"Host": "127.0.0.1", "X-CSRF-Token": response.get_json()["csrf_token"]}
+
+
+def _create_tenant(admin, headers, name, email, password):
+    response = admin.post(
+        "/api/admin/tenants",
+        json={"name": name, "email": email, "password": password},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()
+
+
+def test_tenant_databases_and_task_ids_are_isolated(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant_a = _create_tenant(admin, admin_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    tenant_b = _create_tenant(admin, admin_headers, "Customer B", "b@example.test", "Customer-B-password-1")
+
+    assert tenant_a["tenant_id"] != tenant_b["tenant_id"]
+    path_a = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_a["tenant_id"]
+    )
+    path_b = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_b["tenant_id"]
+    )
+    assert path_a and path_b and path_a != path_b
+
+    for path, title in ((path_a, "private-task-a"), (path_b, "private-task-b")):
+        with mintora_app.tenant_db_context(path):
+            with mintora_app.db() as conn:
+                conn.execute(
+                    """INSERT INTO tasks(title,description,status,progress,created_at)
+                       VALUES(?, ?, 'new', 0, ?)""",
+                    (title, "tenant boundary test", mintora_app.now_iso()),
+                )
+
+    client_a = mintora_app.app.test_client()
+    headers_a = _login(client_a, "a@example.test", "Customer-A-password-1")
+    client_b = mintora_app.app.test_client()
+    headers_b = _login(client_b, "b@example.test", "Customer-B-password-1")
+
+    tasks_a = client_a.get("/api/tasks", headers=headers_a).get_json()["tasks"]
+    tasks_b = client_b.get("/api/tasks", headers=headers_b).get_json()["tasks"]
+    assert [row["title"] for row in tasks_a] == ["private-task-a"]
+    assert [row["title"] for row in tasks_b] == ["private-task-b"]
+    assert tasks_a[0]["id"] == tasks_b[0]["id"]  # IDs intentionally overlap across isolated databases.
+
+    missing = client_b.get(f"/api/tasks/{tasks_a[0]['id']}/export", headers=headers_b)
+    assert missing.status_code == 404
+
+
+def test_customer_cannot_provision_other_tenants(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    _create_tenant(admin, admin_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+
+    customer = mintora_app.app.test_client()
+    customer_headers = _login(customer, "a@example.test", "Customer-A-password-1")
+    denied = customer.post(
+        "/api/admin/tenants",
+        json={"name": "Unauthorized", "email": "x@example.test", "password": "Unauthorized-pass-1"},
+        headers=customer_headers,
+    )
+    assert denied.status_code == 403
+
+
+def test_tenant_storage_paths_are_separate_and_registry_rejects_path_traversal(tenant_environment):
+    admin = mintora_app.app.test_client()
+    headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(db_path):
+        upload_a = mintora_app.tenant_storage_path("uploads")
+        output_a = mintora_app.tenant_storage_path("outputs")
+    assert upload_a.startswith(os.path.dirname(db_path))
+    assert output_a.startswith(os.path.dirname(db_path))
+    assert mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, "../outside"
+    ) is None
+
+
+def test_account_passwords_and_suspension_are_enforced(tenant_environment):
+    admin = mintora_app.app.test_client()
+    headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    assert mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "wrong-password"
+    ) is None
+    assert mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-password-1"
+    )["tenant_id"] == tenant["tenant_id"]
+    mintora_tenants.suspend_tenant(mintora_app.TENANT_REGISTRY_PATH, tenant["tenant_id"])
+    assert mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-password-1"
+    ) is None
+
+
+def test_background_pipeline_context_is_bound_to_tenant_database(tenant_environment, monkeypatch):
+    admin = mintora_app.app.test_client()
+    headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            cur = conn.execute(
+                """INSERT INTO tasks(title,description,status,progress,created_at)
+                   VALUES('background task','tenant context','new',0,?)""",
+                (mintora_app.now_iso(),),
+            )
+            task_id = cur.lastrowid
+
+    observed = []
+    monkeypatch.setattr(mintora_app, "preflight_pipeline_tokens", lambda _task_id: None)
+    monkeypatch.setattr(
+        mintora_app, "run_pipeline",
+        lambda _task_id, initial_reservation_id=None: observed.append(mintora_app.current_tenant_db_path()),
+    )
+    with mintora_app.tenant_db_context(db_path):
+        assert mintora_app.start_pipeline(task_id, wait=True)
+    assert observed == [db_path]

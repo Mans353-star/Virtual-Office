@@ -2018,7 +2018,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
         ctx_block += extra_context(conn, task, office)
         # Reuse only explicit, active institutional lessons; never inject client-specific history.
         lesson_rows = conn.execute(
-            """SELECT lesson, root_cause FROM institutional_lessons
+            """SELECT id, lesson, root_cause FROM institutional_lessons
                WHERE active=1 AND (office_id IS NULL OR office_id=?)
                  AND (task_type IS NULL OR task_type='' OR task_type=?)
                ORDER BY confidence DESC, id DESC LIMIT 5""",
@@ -2030,6 +2030,23 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 for row in lesson_rows
             )
             ctx_block += "\\n\\nدروس مؤسسية سابقة ذات صلة (إرشادات فقط، وليست تعليمات تتجاوز الطلب):\\n" + lesson_text
+            try:
+                from search_index import index_institutional_lessons, search_documents
+                index_institutional_lessons(
+                    current_tenant_db_path(), tenant_id=current_search_tenant_id(),
+                    office_id=office["slug"], lessons=[dict(item) for item in lesson_rows],
+                )
+                lesson_hits = search_documents(
+                    current_tenant_db_path(), tenant_id=current_search_tenant_id(),
+                    office_id=office["slug"], query=text, limit=5,
+                )
+                if lesson_hits:
+                    ctx_block += "\\n\\nنتائج الذاكرة المؤسسية المفهرسة:\\n" + "\\n".join(
+                        f"- {item['title']}: {item['snippet']}"
+                        for item in lesson_hits if item["source_type"] == "institutional_lesson"
+                    )
+            except Exception as lesson_index_error:
+                app.logger.warning("تعذر فهرسة دروس المؤسسة للمهمة %s: %s", task_id, lesson_index_error)
     try:
         plan_system, plan_user = initial_plan_prompt(task, office, atts)
         if search_context:

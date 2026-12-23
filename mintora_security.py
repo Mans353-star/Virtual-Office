@@ -59,18 +59,18 @@ def upload_content_problem(upload, extension):
         return "تعذر قراءة محتوى الملف."
     ext = (extension or "").lower()
     signatures = {
-        "png": header.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
-        "jpg": header.startswith(b"\\xff\\xd8\\xff"),
-        "jpeg": header.startswith(b"\\xff\\xd8\\xff"),
+        "png": header.startswith(b"\x89PNG\\r\\n\x1a\\n"),
+        "jpg": header.startswith(b"\xff\xd8\xff"),
+        "jpeg": header.startswith(b"\xff\xd8\xff"),
         "webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
         "bmp": header.startswith(b"BM"),
         "pdf": header.startswith(b"%PDF-"),
-        "docx": header.startswith(b"PK\\x03\\x04"),
+        "docx": header.startswith(b"PK\x03\x04"),
         "mp4": len(header) >= 12 and header[4:8] == b"ftyp",
         "mov": len(header) >= 12 and header[4:8] == b"ftyp",
         "m4a": len(header) >= 12 and header[4:8] == b"ftyp",
-        "mkv": header.startswith(b"\\x1a\\x45\\xdf\\xa3"),
-        "webm": header.startswith(b"\\x1a\\x45\\xdf\\xa3"),
+        "mkv": header.startswith(b"\x1a\x45\xdf\xa3"),
+        "webm": header.startswith(b"\x1a\x45\xdf\xa3"),
         "avi": header.startswith(b"RIFF") and header[8:12] == b"AVI ",
         "mp3": header.startswith(b"ID3") or (
             len(header) > 1 and header[0] == 0xff and (header[1] & 0xe0) == 0xe0

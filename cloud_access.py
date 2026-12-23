@@ -105,7 +105,8 @@ def _audit(conn: sqlite3.Connection, grant: sqlite3.Row | dict, action: str,
         (
             grant["grant_id"], grant["tenant_id"], grant["task_id"],
             grant["office_id"], grant["agent_id"], grant["provider"],
-            grant["object_id"], grant["permission"], grant.get("approval_id"),
+            grant["object_id"], grant["permission"],
+            grant["approval_id"] if "approval_id" in grant.keys() else None,
             action, outcome, str(detail)[:500], _stamp(),
         ),
     )
@@ -225,13 +226,13 @@ def _is_public_address(value: str) -> bool:
 
 def validate_signed_url(url: str, allowed_hosts: set[str] | None = None) -> dict:
     """Resolve and pin a public HTTPS destination; callers must not follow redirects."""
+    if not isinstance(url, str) or not url or len(url) > 16384:
+        raise ValueError("External URL is missing or too long")
     try:
         parsed = urlsplit(url)
         port = parsed.port
     except ValueError as exc:
         raise ValueError("Malformed external URL") from exc
-    if not isinstance(url, str) or len(url) > 16384:
-        raise ValueError("External URL is missing or too long")
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         raise ValueError("Only HTTPS URLs with a hostname are accepted")
     if parsed.username or parsed.password or parsed.fragment:

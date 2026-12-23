@@ -2,13 +2,7 @@ name: Mintora V6 Quality Gate
 
 on:
   push:
-    branches:
-      - Mintora_Full_Stack_V6
-      - phase1-stabilization
   pull_request:
-    branches:
-      - Mintora_Full_Stack_V6
-      - phase1-stabilization
   workflow_dispatch:
 
 permissions:
@@ -64,12 +58,12 @@ jobs:
           print(f"HTML parsed; {len(scripts)} inline scripts passed Node syntax; required UI IDs present.")
           PY
       - name: Compile Python sources
-        run: python -m compileall -q app.py quality_gate.py run_checks.py tests
+        run: python -m compileall -q app.py mintora_security.py quality_gate.py run_checks.py tests
       - name: Run unit tests
         run: python -m pytest -q
       - name: Run application integration self-tests
         run: python app.py --test
       - name: Run Ruff
-        run: python -m ruff check --config ruff.toml app.py quality_gate.py run_checks.py tests
+        run: python -m ruff check --config ruff.toml app.py mintora_security.py quality_gate.py run_checks.py tests
       - name: Run Bandit high-severity scan
-        run: python -m bandit -q -lll app.py quality_gate.py run_checks.py
+        run: python -m bandit -q -lll app.py mintora_security.py quality_gate.py run_checks.py

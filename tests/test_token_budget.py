@@ -248,6 +248,10 @@ def test_recovery_releases_pending_but_keeps_submitted_reservations(budget_clien
     with mintora_app.db() as conn:
         office_id = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()["id"]
         task_id = mintora_app.create_task_row(conn, "interrupted budget test", office_id, stage="planning")
+        orphan_task_id = mintora_app.create_task_row(conn, "orphaned preflight test", office_id, stage="routed")
+    orphan_pending_id = mintora_app.reserve_ai_tokens(
+        orphan_task_id, "manager", "test-model", "system", "user", None, 1000
+    )
     pending_id = mintora_app.reserve_ai_tokens(
         task_id, "manager", "test-model", "system", "user", None, 1000
     )
@@ -267,6 +271,11 @@ def test_recovery_releases_pending_but_keeps_submitted_reservations(budget_clien
         task = conn.execute("SELECT stage, status FROM tasks WHERE id=?", (task_id,)).fetchone()
     assert states[pending_id] == "released"
     assert states[submitted_id] == "submitted"
+    with mintora_app.db() as conn:
+        orphan_state = conn.execute(
+            "SELECT state FROM ai_token_reservations WHERE id=?", (orphan_pending_id,)
+        ).fetchone()["state"]
+    assert orphan_state == "released"
     assert task["stage"] == "failed"
     assert task["status"] == "new"
 

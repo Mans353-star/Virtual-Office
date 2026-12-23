@@ -87,11 +87,16 @@ def validate_environment(values: dict, project_dir: Path = PROJECT_DIR):
 def main() -> int:
     env_path = PROJECT_DIR / ".env"
     file_values = dotenv_values(env_path) if env_path.is_file() else {}
-    values = {key: os.environ.get(key) or file_values.get(key) or "" for key in (
+    keys = (
         "MINTORA_ENV", "MINTORA_ADMIN_PASSWORD_HASH", "MINTORA_SESSION_SECRET",
         "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
         "MINTORA_TASK_LEASE_SECONDS", "MINTORA_TENANT_DATA_DIR",
-    )}
+    )
+    # Match load_dotenv(override=False): even an explicitly empty shell variable wins.
+    values = {
+        key: (os.environ[key] if key in os.environ else file_values.get(key) or "")
+        for key in keys
+    }
     errors, warnings, configured = validate_environment(values)
 
     print(f"Project: {PROJECT_DIR}")

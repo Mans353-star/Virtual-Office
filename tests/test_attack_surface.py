@@ -11,6 +11,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app as mintora_app  # noqa: E402
+import mintora_security  # noqa: E402
 
 
 _PUBLIC_API_PATHS = {"/api/auth/login", "/api/auth/session"}
@@ -55,6 +56,8 @@ def _rule_url(rule):
 
 @pytest.fixture
 def api_client(tmp_path):
+    original_rate_limit_db = mintora_security.RATE_LIMIT_DB
+    mintora_security.RATE_LIMIT_DB = str(tmp_path / "rate-limits.sqlite3")
     original_paths = {
         "DB_PATH": mintora_app.DB_PATH,
         "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
@@ -75,13 +78,13 @@ def api_client(tmp_path):
         ADMIN_PASSWORD_HASH=generate_password_hash("attack-surface-test-password"),
         TESTING=False,
     )
-    mintora_app._AUTH_FAILURES.clear()
 
     try:
         mintora_app.init_db()
         with mintora_app.app.test_client() as client:
             yield client
     finally:
+        mintora_security.RATE_LIMIT_DB = original_rate_limit_db
         for name, value in original_paths.items():
             setattr(mintora_app, name, value)
         for key in config_keys:

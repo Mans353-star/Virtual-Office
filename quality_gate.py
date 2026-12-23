@@ -118,7 +118,7 @@ def run_project_checks(project_dir: str = PROJECT_DIR) -> GateReport:
     report = GateReport()
     targets = [
         os.path.join(project_dir, f)
-        for f in ("app.py", "mintora_security.py", "quality_gate.py", "run_checks.py", "tests")
+        for f in ("app.py", "mintora_security.py", "mintora_tenants.py", "wsgi.py", "quality_gate.py", "run_checks.py", "tests")
     ]
 
     missing = _missing_tool("ruff")

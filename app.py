@@ -1934,6 +1934,16 @@ RUNNING = set()
 RUN_LOCK = threading.Lock()
 
 
+def claim_task_execution(task_id):
+    """Atomically claim a task in SQLite so separate workers cannot start it twice."""
+    with db() as conn:
+        cursor = conn.execute(
+            "UPDATE tasks SET status='working' WHERE id=? AND status!='working'",
+            (int(task_id),),
+        )
+        return cursor.rowcount == 1
+
+
 def start_pipeline(task_id, wait=False, admission=None):
     with RUN_LOCK:
         if task_id in RUNNING:
@@ -1941,18 +1951,23 @@ def start_pipeline(task_id, wait=False, admission=None):
         RUNNING.add(task_id)
 
     try:
+        if not claim_task_execution(task_id):
+            with RUN_LOCK:
+                RUNNING.discard(task_id)
+            return False
         initial_reservation_id = preflight_pipeline_tokens(task_id)
         if admission is not None:
             admission["reservation_id"] = initial_reservation_id
-    except AIError as e:
+    except Exception as e:
         if admission is not None:
             admission["error"] = e
         try:
             with db() as conn:
                 conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (task_id,))
-                log_event(conn, task_id, "ai_budget_rejected", "مدير النظام", str(e))
+                log_event(conn, task_id, "ai_budget_rejected", "مدير النظام", str(e)[:300])
+            release_pending_ai_reservations(task_id)
         except sqlite3.Error:
-            app.logger.exception("تعذر تسجيل رفض ميزانية الذكاء الاصطناعي للمهمة %s", task_id)
+            app.logger.exception("تعذر تسجيل رفض تشغيل المهمة %s", task_id)
         with RUN_LOCK:
             RUNNING.discard(task_id)
         return False
@@ -1985,7 +2000,9 @@ def recover_interrupted():
     """لو السيرفر اتقفل وسط تنفيذ، نعلّم المهمة كفاشلة عشان تقدر تعيد تشغيلها."""
     with db() as conn:
         marks = ",".join("?" * len(ACTIVE_STAGES))
-        for r in conn.execute(f"SELECT id FROM tasks WHERE stage IN ({marks})", ACTIVE_STAGES).fetchall():
+        for r in conn.execute(
+            f"SELECT id FROM tasks WHERE status='working' OR stage IN ({marks})", ACTIVE_STAGES
+        ).fetchall():
             conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (r["id"],))
             log_event(conn, r["id"], "pipeline_failed", "مدير النظام", "السيرفر اتقفل أثناء التنفيذ. اضغط تشغيل الفريق لإعادة المحاولة.")
         # A pending reservation is guaranteed not to have been submitted. Legacy rows

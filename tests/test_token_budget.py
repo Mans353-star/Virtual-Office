@@ -346,7 +346,7 @@ def test_sqlite_task_claim_prevents_duplicate_worker_start(budget_client):
     assert row["status"] == "working"
 
 
-def test_legacy_reservations_migrate_as_charged_not_refunded(budget_client, tmp_path, monkeypatch):
+def test_legacy_reservations_migrate_as_charged_not_refunded(budget_client, tmp_path):
     legacy_path = tmp_path / "legacy-budget.db"
     with sqlite3.connect(legacy_path) as conn:
         conn.execute(
@@ -364,10 +364,14 @@ def test_legacy_reservations_migrate_as_charged_not_refunded(budget_client, tmp_
                 reserved_tokens, media_bytes, created_at)
                VALUES ('2026-12-23', 91, 'manager', 100, 100, 200, 0, '2026-12-23T00:00:00Z')"""
         )
-    monkeypatch.setattr(mintora_app, "DB_PATH", str(legacy_path))
-    mintora_app.init_db()
-    with mintora_app.db() as conn:
-        row = conn.execute(
-            "SELECT state FROM ai_token_reservations WHERE task_id=91"
-        ).fetchone()
-    assert row["state"] == "charged"
+    original_db_path = mintora_app.DB_PATH
+    mintora_app.DB_PATH = str(legacy_path)
+    try:
+        mintora_app.init_db()
+        with mintora_app.db() as conn:
+            row = conn.execute(
+                "SELECT state FROM ai_token_reservations WHERE task_id=91"
+            ).fetchone()
+        assert row["state"] == "charged"
+    finally:
+        mintora_app.DB_PATH = original_db_path

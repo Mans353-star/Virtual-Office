@@ -96,8 +96,8 @@ def consume_rate_limit(scope, identity, limit, window_seconds=60):
         return False
 
 
-def login_is_blocked(username):
-    key = _rate_bucket("login-account", str(username or "").strip())
+def login_is_blocked(address):
+    key = _rate_bucket("login-address", str(address or "unknown").strip())
     try:
         _ensure_rate_db()
         with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
@@ -111,8 +111,8 @@ def login_is_blocked(username):
         return True
 
 
-def record_login_failure(username):
-    key = _rate_bucket("login-account", str(username or "").strip())
+def record_login_failure(address):
+    key = _rate_bucket("login-address", str(address or "unknown").strip())
     now = time.time()
     try:
         _ensure_rate_db()
@@ -145,8 +145,8 @@ def record_login_failure(username):
     return True
 
 
-def clear_login_failures(username):
-    key = _rate_bucket("login-account", str(username or "").strip())
+def clear_login_failures(address):
+    key = _rate_bucket("login-address", str(address or "unknown").strip())
     try:
         _ensure_rate_db()
         with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:

@@ -166,11 +166,11 @@ def test_worker_heartbeat_and_lost_lease_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(media_worker.threading, "Event", FakeEvent)
     monkeypatch.setattr(media_worker.threading, "Thread", InlineThread)
     heartbeat_calls = []
-    original_heartbeat = store.heartbeat
+    original_heartbeat = worker.store.heartbeat
     def tracked_heartbeat(job_id, worker_id, now=None):
         heartbeat_calls.append(job_id)
         return original_heartbeat(job_id, worker_id, now)
-    monkeypatch.setattr(store, "heartbeat", tracked_heartbeat)
+    monkeypatch.setattr(worker.store, "heartbeat", tracked_heartbeat)
     result = worker.run_once("worker")
     assert result["status"] == "ready"
     assert heartbeat_calls == [job["job_id"]]
@@ -181,7 +181,7 @@ def test_worker_heartbeat_and_lost_lease_paths(tmp_path, monkeypatch):
             "provider": "local_file", "object_id": "uploads/input.mp4",
         },
     )
-    monkeypatch.setattr(store, "complete", lambda *_args: False)
+    monkeypatch.setattr(worker.store, "complete", lambda *_args: False)
     result = worker.run_once("worker")
     assert result["job_id"] == second["job_id"]
     assert result["status"] == "failed"

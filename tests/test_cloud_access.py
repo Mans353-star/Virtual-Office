@@ -237,3 +237,16 @@ def test_download_requires_mime_allowlist_and_enforces_declared_size(tmp_path, m
             allowed_hosts={"cdn.example.test"},
             allowed_content_types={"application/octet-stream"},
         )
+
+
+def test_provider_host_wildcard_is_suffix_scoped(monkeypatch):
+    _public_dns(monkeypatch)
+    assert cloud_access.validate_signed_url(
+        "https://abc.googleusercontent.com/file",
+        allowed_hosts={"*.googleusercontent.com"},
+    )["host"] == "abc.googleusercontent.com"
+    with pytest.raises(ValueError):
+        cloud_access.validate_signed_url(
+            "https://googleusercontent.com/file",
+            allowed_hosts={"*.googleusercontent.com"},
+        )

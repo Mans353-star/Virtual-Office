@@ -2672,6 +2672,65 @@ def create_institutional_lesson():
     return jsonify(ok=True, lesson_id=lesson_id), 201
 
 
+@app.route("/api/media/jobs", methods=["POST"])
+def create_media_job():
+    data = request.get_json(silent=True) or {}
+    try:
+        task_id = int(data.get("task_id"))
+    except (TypeError, ValueError):
+        return jsonify(error="task_id غير صالح."), 400
+    source_ref = data.get("source_ref")
+    if not isinstance(source_ref, dict) or source_ref.get("provider") != "local_file":
+        return jsonify(error="النسخة الحالية تقبل ملفات محلية داخل مساحة العميل فقط."), 400
+    with db() as conn:
+        task_row = conn.execute(
+            """SELECT t.id,o.slug FROM tasks t
+               JOIN offices o ON o.id=t.desk_id WHERE t.id=?""",
+            (task_id,),
+        ).fetchone()
+    if not task_row or task_row["slug"] != "editing_design":
+        return jsonify(error="المهمة غير موجودة أو ليست تابعة لمكتب المونتاج."), 404
+    try:
+        from media_proxy import MediaJobStore
+        from media_worker import resolve_local_source
+        tenant_root = os.path.dirname(tenant_storage_path("uploads"))
+        resolve_local_source(source_ref, tenant_root)
+        store = MediaJobStore(current_tenant_db_path())
+        job = store.enqueue(
+            tenant_id=current_search_tenant_id(), task_id=str(task_id),
+            office_id=task_row["slug"],
+            idempotency_key=str(data.get("idempotency_key") or
+                                f"{task_id}:{source_ref.get('object_id', '')}")[:160],
+            source_ref=source_ref,
+        )
+        return jsonify(job_id=job["job_id"], status=job["status"]), 202
+    except (ValueError, PermissionError) as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception as exc:
+        app.logger.exception("تعذر إنشاء مهمة معالجة الميديا")
+        return jsonify(error="تعذر إنشاء مهمة الميديا.", detail=type(exc).__name__), 503
+
+
+@app.route("/api/media/jobs/<job_id>", methods=["GET"])
+def get_media_job(job_id):
+    try:
+        from media_proxy import MediaJobStore
+        job = MediaJobStore(current_tenant_db_path()).get(
+            job_id, current_search_tenant_id()
+        )
+    except Exception as exc:
+        app.logger.exception("تعذر قراءة حالة مهمة الميديا")
+        return jsonify(error="تعذر قراءة حالة الميديا.", detail=type(exc).__name__), 503
+    if not job:
+        return jsonify(error="مهمة الميديا غير موجودة."), 404
+    if job.get("manifest_json"):
+        job["manifest"] = json.loads(job.pop("manifest_json"))
+    else:
+        job.pop("manifest_json", None)
+    job.pop("source_ref_json", None)
+    return jsonify(job=job)
+
+
 @app.route("/api/search", methods=["GET"])
 def search_current_tenant():
     query = str(request.args.get("q") or "").strip()[:2000]

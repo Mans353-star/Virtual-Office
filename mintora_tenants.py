@@ -165,7 +165,7 @@ def activate_first_package(
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """SELECT status,created_at,first_package_activation_at,
-                      trial_expires_at,trial_status
+                      trial_expires_at,trial_status,first_paid_at
                FROM tenants WHERE id=?""",
             (tenant_id,),
         ).fetchone()
@@ -181,7 +181,10 @@ def activate_first_package(
             }
         created_at = _as_utc(row["created_at"])
         activation_text = activation.isoformat(timespec="seconds")
-        if activation > created_at + timedelta(days=14):
+        if row["first_paid_at"]:
+            trial_status = "converted"
+            expires_text = None
+        elif activation > created_at + timedelta(days=14):
             trial_status = "ineligible"
             expires_text = None
         else:

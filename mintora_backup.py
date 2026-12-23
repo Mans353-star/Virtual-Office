@@ -395,6 +395,12 @@ def main(argv=None) -> int:
     restore = sub.add_parser("restore-staging")
     restore.add_argument("--file", required=True)
     restore.add_argument("--tenant-id", required=True)
+    verify_assets = sub.add_parser("verify-assets")
+    verify_assets.add_argument("--file", required=True)
+    verify_assets.add_argument("--tenant-id", required=True)
+    restore_assets = sub.add_parser("restore-assets-staging")
+    restore_assets.add_argument("--file", required=True)
+    restore_assets.add_argument("--tenant-id", required=True)
     args = parser.parse_args(argv)
 
     key = os.environ.get("MINTORA_BACKUP_ENCRYPTION_KEY", "").strip()
@@ -423,6 +429,7 @@ def main(argv=None) -> int:
                         tenant_ids = [row[0] for row in conn.execute("SELECT id FROM tenants ORDER BY created_at")]
                 if legacy_db.is_file():
                     targets.append(("legacy", legacy_db))
+                    asset_roots.append(("legacy", legacy_db.parent))
                 targets.extend(
                     (tenant_id, registered_tenant_db_path(registry, data_dir, tenant_id))
                     for tenant_id in tenant_ids
@@ -442,6 +449,14 @@ def main(argv=None) -> int:
         if args.command == "restore-staging":
             restored = restore_to_staging(args.file, args.tenant_id, staging_root, key)
             print(f"RESTORE_STAGING_OK tenant={args.tenant_id} path={restored}")
+            return 0
+        if args.command == "verify-assets":
+            details = verify_assets_backup(args.file, args.tenant_id, key)
+            print(f"ASSET_VERIFY_OK tenant={details['tenant_id']} entries={len(details['entries'])}")
+            return 0
+        if args.command == "restore-assets-staging":
+            restored = restore_assets_to_staging(args.file, args.tenant_id, staging_root, key)
+            print(f"ASSET_RESTORE_STAGING_OK tenant={args.tenant_id} path={restored}")
             return 0
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"BACKUP_ERROR: {exc}", file=os.sys.stderr)

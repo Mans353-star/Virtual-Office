@@ -220,16 +220,19 @@ Phase 7 is not complete until:
 - AI Router behavior passes routing, QA, human-approval, and fallback tests.
 - Required security scans pass and no critical isolation issue remains open.
 
-## 13. Decisions still requiring confirmation before implementation
+## 13. External decisions and operational inputs still open
 
-- Whether the cloud integration starts with Google Drive only or supports S3/R2 in the first release.
-- Whether customers grant read-only access exclusively, or whether a separate approved write-back workflow is required for edited deliverables.
-- Exact token allowances, monetary budgets, per-tenant limits, and platform-wide provider spend ceiling.
-- Trial package definitions, price, and the meaning of first package activation.
-- The approved list of references for each of the 14 offices.
-- Which transcription provider/model is permitted and where audio may be processed.
-- Temporary media retention duration, storage region, and deletion verification policy.
-- Whether the expected first deployment is single-host or multi-host.
+The owner-confirmed architecture decisions are recorded in Section 14. The following still need external information or a later product decision before the corresponding live feature is enabled:
+
+- Payment processor and merchant account selection, followed by sandbox credentials and verified webhook configuration.
+- Approved model/provider accounts, model versions, pricing snapshots, and an owner-approved platform emergency spend circuit-breaker threshold. Customer daily/monthly caps remain optional and customer-controlled; prepaid balance checks are mandatory.
+- The reviewed/approved reference set for each of the 14 offices; candidate references must remain untrusted until reviewed.
+- Approved transcription provider/model, data-processing location, and consent/retention policy.
+- Temporary media retention duration, storage region, deletion-verification policy, and off-host backup retention.
+- Actual Linux host, domain, TLS termination, trusted-proxy policy, and service-manager configuration.
+- WhatsApp Meta app, phone-number identity, access token, callback URL, verification token, and signing secret.
+- Authoritative Expo/React Native source repository and revision before native builds.
+- Independent penetration-test scope and isolated test environment.
 
 
 ## 14. Confirmed deployment and commercial design decisions
@@ -292,7 +295,7 @@ A feature may be developed with deterministic fixtures and mocked cloud/provider
 
 - **Dynamic agent routing:** the Manager planning response now carries routing_confidence. A simple/low task with confidence >= 0.85 uses the Manager/router plus one executor; a deterministic 15% task-ID sample also invokes the monitor for light QA. Other tasks retain the full multi-agent path.
 - **Scored QA:** medium/complex tasks use a 100-point rubric (accuracy 25, completeness 25, constraints 20, clarity 15, security/data safety 15), with configurable min_score, revision attempts, and root-cause capture. File deliverables are blocked unless both QA and manager approval pass.
-- **FFmpeg final pass:** every edited video deliverable from the editing office is passed through a final FFmpeg enhancement/verification step before saving. It applies bounded luminance correction, audio loudness normalization, and stabilization when the FFmpeg filter is available. Requested visual effects remain task/preset driven; this is not a blanket filter chain.
+- **FFmpeg final pass:** every edited video deliverable from the editing office is passed through a final FFmpeg enhancement/verification step before saving. It measures average luminance and applies bounded brightness/contrast correction, normalizes audio loudness when audio exists, and currently applies the conservative deshake filter whenever that FFmpeg filter is available. Requested visual effects remain task/preset driven. Automatic shake detection, deeper color/noise analysis, and adaptive selection of motion effects are still open; do not describe the current implementation as detecting shake before stabilization.
 - **Media queue/API:** POST /api/media/jobs and GET /api/media/jobs/<job_id> provide tenant-scoped local-file job enqueue/status. The standalone media_worker CLI processes queued jobs. The HTTP enqueue route intentionally rejects arbitrary URLs and non-local providers until cloud grants and a provider resolver are connected.
 - **Google Drive read adapter:** a file-ID-based read adapter exists and accepts an injected token provider and grant validator. It does not implement the OAuth consent callback, encrypted refresh-token vault, or Google Drive upload/write API.
 - **Search:** /api/search queries the current tenant database and exact office scope. The AI pipeline indexes approved office references before retrieval, approved task results after publication, and institutional lessons when present. Media worker indexes manifest metadata and supplied transcript segments.
@@ -307,7 +310,7 @@ A feature may be developed with deterministic fixtures and mocked cloud/provider
 - Run #439 failed on one test-fixture issue in the critical-QA retry test (the test supplied one monitor result while the retry loop correctly requested three). The fixture was corrected; no production-code failure was identified by that assertion.
 - Run #449 passed pytest and application integration self-tests but failed Ruff on E731 in a test-only lambda; that lint issue was corrected.
 - Run #470 completed successfully: 154 pytest tests passed; aggregate coverage 87.51%; google_drive_adapter.py 90%, media_worker.py 84%, mintora_tenants.py 80%, and seed_demo_tenants.py 80%; Python compilation, application integration self-tests, Ruff, and Bandit passed.
-- Run #484 completed successfully on the subsequent critical-approval/cloud-write-validation commit: 155 pytest tests passed; aggregate coverage 87.45%; the same module coverage floors were met; HTML/JavaScript checks, compilation, application integration self-tests, Ruff, and Bandit passed. That run's Bandit command did not yet include seed_demo_tenants.py. The workflow was corrected afterward to include it and remove a duplicate compile target; the next CI run must verify that final workflow correction.
+- Run #484 completed successfully: 155 pytest tests passed; aggregate coverage 87.45%; cloud_access.py 87%, media_proxy.py 90%, search_index.py 98%, google_drive_adapter.py 90%, media_worker.py 84%, mintora_tenants.py 80%, and seed_demo_tenants.py 80%. HTML/JavaScript checks, compilation, application integration self-tests, Ruff, and Bandit passed. The run included seed_demo_tenants.py in the Bandit command. A duplicate compile target was removed from the workflow afterward; the next CI run must verify the cleaned workflow revision.
 
 Do not treat an earlier successful run as proof of commits added after it.
 

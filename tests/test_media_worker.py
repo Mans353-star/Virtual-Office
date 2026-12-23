@@ -32,6 +32,7 @@ def test_local_source_resolver_is_tenant_confined(tmp_path):
         resolve_local_source(
             {"provider": "local_file", "object_id": str(source)}, root
         )
+    (tmp_path / "outside.mp4").write_bytes(b"outside")
     with pytest.raises(ValueError, match="escaped"):
         resolve_local_source(
             {"provider": "local_file", "object_id": "../outside.mp4"}, root

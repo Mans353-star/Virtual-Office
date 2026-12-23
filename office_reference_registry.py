@@ -148,3 +148,37 @@ def record_reference_usage(
             datetime.now(timezone.utc).isoformat(timespec="seconds"),
         ),
     )
+
+
+
+def evaluate_reference_gate(
+    conn: sqlite3.Connection, *, task_id: int, office_id: int,
+    office_slug: str, complexity: str, path: str | Path = DEFAULT_REGISTRY,
+) -> dict:
+    """Require at least one approved reference for medium/complex work when available."""
+    level = str(complexity or "").strip().lower()
+    if level not in ("medium", "complex", "high"):
+        return {"required": False, "passed": True, "reason": "simple_task"}
+    approved = approved_references(office_slug, path)
+    if not approved:
+        return {"required": False, "passed": True, "reason": "no_approved_reference_configured"}
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='office_reference_usage'"
+    ).fetchone()
+    if not table:
+        return {"required": True, "passed": False, "reason": "reference_usage_missing"}
+    rows = conn.execute(
+        """SELECT agent_role,status,reference_ids_json FROM office_reference_usage
+           WHERE task_id=? AND office_id=?""",
+        (int(task_id), int(office_id)),
+    ).fetchall()
+    relevant = [row for row in rows if row["agent_role"] in ("analyst", "research", "executor", "monitor", "reporter")]
+    if any(row["status"] == "invalid" for row in relevant):
+        return {"required": True, "passed": False, "reason": "unapproved_reference_claimed"}
+    used = [
+        row for row in relevant
+        if row["status"] == "used" and json.loads(row["reference_ids_json"] or "[]")
+    ]
+    if not used:
+        return {"required": True, "passed": False, "reason": "approved_reference_not_recorded"}
+    return {"required": True, "passed": True, "reason": "approved_reference_recorded"}

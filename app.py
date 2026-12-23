@@ -2200,7 +2200,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                            else "لم تجتز المهمة فحص الجودة؛ يلزم تدخل ومراجعة.",
             }
             verdict = {"approved": passed, "notes": "Direct routing bypass" if passed else root_cause}
-            approved = passed
+            manager_approved = passed
         else:
             analysis, models["analyst"] = pipeline_agent_step(
                 task_id, office, "analyst", "analysis", 20,
@@ -2304,7 +2304,17 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nدرجة الجودة: {score}/100\nملاحظات المراقب: {issues}",
                 profile, parse=need("approved"), handoff_from="communicator",
             )
-            approved = _as_bool(verdict.get("approved")) and passed and not critical_required
+            manager_approved = _as_bool(verdict.get("approved")) and passed
+        approved = manager_approved and not critical_required
+        human_gate_pending = critical_required and manager_approved
+        if critical_required and not passed:
+            critical_gate_status = "blocked_by_qa"
+        elif critical_required and not manager_approved:
+            critical_gate_status = "blocked_by_manager"
+        elif human_gate_pending:
+            critical_gate_status = "pending_human"
+        else:
+            critical_gate_status = "not_required"
         now = now_iso()
         structured = {
             "title": str(report["title"]),
@@ -2322,10 +2332,10 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 "sample_percent": sample_percent if simple_route else None,
                 "agents_used": list(models.keys()),
             },
-            "manager": {"approved": approved, "notes": str(verdict.get("notes", ""))},
+            "manager": {"approved": manager_approved, "notes": str(verdict.get("notes", ""))},
             "critical_gate": {
                 "required": critical_required,
-                "status": "pending_human" if critical_required else "not_required",
+                "status": critical_gate_status,
                 "reason": critical_reason,
             },
             "profile": profile,
@@ -2335,7 +2345,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
             "published_at": now,
         }
         markdown = render_markdown(task, structured)
-        if critical_required:
+        if human_gate_pending:
             with db() as approval_conn:
                 approval_conn.execute(
                     """INSERT INTO human_approvals
@@ -2373,8 +2383,10 @@ def run_pipeline(task_id, initial_reservation_id=None):
                    stage=?, published_at=?, approved=? WHERE id=?""",
                 (
                     markdown, json.dumps(structured, ensure_ascii=False), models.get("executor"),
-                    "awaiting_human_approval" if critical_required else "published",
-                    now, None if critical_required else (1 if approved else 0), task_id,
+                    "awaiting_human_approval" if human_gate_pending else (
+                        "published" if approved else ("qa_failed" if not passed else "manager_rejected")
+                    ),
+                    now, None if human_gate_pending else (1 if approved else 0), task_id,
                 ),
             )
             conn.execute(

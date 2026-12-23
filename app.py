@@ -2275,13 +2275,19 @@ def run_pipeline(task_id, initial_reservation_id=None):
             "published_at": now,
         }
         markdown = render_markdown(task, structured)
-        if atts:
+        if atts and approved and passed:
             try:
                 build_deliverables(task_id, task, office, structured, markdown, draft_output, atts, profile)
             except Exception as e:
                 app.logger.exception("فشل تسليم الملفات")
                 with db() as conn:
                     log_event(conn, task_id, "deliverable_failed", "منسق التواصل", str(e)[:300])
+        elif atts:
+            with db() as conn:
+                log_event(
+                    conn, task_id, "deliverable_blocked_by_qa",
+                    "بوابة الجودة", "تم منع تسليم الملفات لأن المهمة لم تحصل على الاعتماد الكامل.",
+                )
         with db() as conn:
             conn.execute(
                 """UPDATE tasks SET result=?, result_json=?, result_model=?, status='done', progress=100,

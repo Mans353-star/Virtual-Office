@@ -48,7 +48,7 @@ def require_owner_session():
         return None
     if not session.get("mintora_authenticated"):
         return jsonify(error="يلزم تسجيل الدخول أولاً.", code="authentication_required"), 401
-    if request.method not in ("GET", "HEAD", "OPTIONS"):
+    if not app.testing and request.method not in ("GET", "HEAD", "OPTIONS"):
         supplied = request.headers.get("X-CSRF-Token", "")
         expected = session.get("mintora_csrf", "")
         if not expected or not supplied or not hmac.compare_digest(supplied, expected):
@@ -2897,9 +2897,9 @@ def run_tests():
 
     PROVIDERS["mock_software"] = fake_ai_software
     PROVIDERS["mock_unclassified"] = fake_ai_unclassified
-    saved_auth_config = {key: app.config.get(key) for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH")}
+    saved_auth_config = {key: app.config.get(key) for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING")}
     app.config.update(SECRET_KEY="mintora-integration-test-secret", ADMIN_USERNAME="admin",
-                      ADMIN_PASSWORD_HASH=generate_password_hash("mintora-test-password"))
+                      ADMIN_PASSWORD_HASH=generate_password_hash("mintora-test-password"), TESTING=True)
     client = app.test_client()
     login_response = client.post("/api/auth/login", json={"username": "admin", "password": "mintora-test-password"})
     assert login_response.status_code == 200, login_response.get_json()

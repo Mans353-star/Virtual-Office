@@ -64,6 +64,13 @@ def test_grant_expiry_scope_and_write_gate(tmp_path):
             agent_id="a", provider="google_drive", object_id="f",
             permission="write",
         )
+    write_grant = cloud_access.issue_access_grant(
+        db, tenant_id="a" * 32, task_id="t", office_id="o",
+        agent_id="a", provider="google_drive", object_id="deliverable",
+        permission="write", approval_id="human-approval-001",
+    )
+    assert write_grant["revocable"] is True
+    assert write_grant["approval_id"] == "human-approval-001"
     grant = cloud_access.issue_access_grant(
         db, tenant_id="a" * 32, task_id="t", office_id="o",
         agent_id="a", provider="google_drive", object_id="f",
@@ -144,7 +151,8 @@ def test_download_signed_url_uses_pinned_connection_and_size_limit(tmp_path, mon
     monkeypatch.setattr(cloud_access, "_PinnedHTTPSConnection", Connection)
     result = cloud_access.download_signed_url(
         "https://cdn.example.test/video.mp4?token=secret", tmp_path,
-        max_bytes=20, allowed_content_types={"video/mp4"},
+        max_bytes=20, allowed_hosts={"cdn.example.test"},
+        allowed_content_types={"video/mp4"},
     )
     assert calls["address"] == "93.184.216.34"
     assert calls["request"][0] == "GET"
@@ -173,7 +181,10 @@ def test_download_rejects_redirect_and_cleans_partial_file(tmp_path, monkeypatch
             pass
     monkeypatch.setattr(cloud_access, "_PinnedHTTPSConnection", Connection)
     with pytest.raises(ValueError, match="HTTP 302"):
-        cloud_access.download_signed_url("https://cdn.example.test/file", tmp_path)
+        cloud_access.download_signed_url(
+            "https://cdn.example.test/file", tmp_path,
+            allowed_hosts={"cdn.example.test"}, allowed_content_types={"video/mp4"},
+        )
 
 
 def test_temporary_cleanup_is_confined_and_refuses_symlinks(tmp_path):

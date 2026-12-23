@@ -276,6 +276,50 @@ def init_db(db_path=None):
                 created_at TEXT NOT NULL
             )"""
         )
+        # Evaluation flywheel: quality evidence, owner feedback, and reusable lessons.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS quality_evaluations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL UNIQUE,
+                office_id INTEGER,
+                task_type TEXT,
+                complexity TEXT,
+                score INTEGER NOT NULL DEFAULT 0,
+                passed INTEGER NOT NULL DEFAULT 0,
+                hallucination_flag INTEGER NOT NULL DEFAULT 0,
+                critical_error INTEGER NOT NULL DEFAULT 0,
+                issues TEXT,
+                revision_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(task_id) REFERENCES tasks(id)
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS task_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+                accepted INTEGER NOT NULL,
+                notes TEXT,
+                root_cause TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(task_id) REFERENCES tasks(id)
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS institutional_lessons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                office_id INTEGER,
+                task_type TEXT,
+                lesson TEXT NOT NULL,
+                root_cause TEXT,
+                source_task_id INTEGER,
+                confidence REAL NOT NULL DEFAULT 0.5,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(source_task_id) REFERENCES tasks(id)
+            )"""
+        )
         for table, col, typ in (
             ("tasks", "result_json", "TEXT"), ("tasks", "stage", "TEXT"),
             ("tasks", "published_at", "TEXT"), ("tasks", "approved", "INTEGER"),
@@ -859,10 +903,31 @@ def manager_route():
         if not isinstance(e, AIError):
             app.logger.exception("فشل الاتصال بالذكاء الاصطناعي")
         msg = str(e) if isinstance(e, AIError) else "تعذر الاتصال: " + type(e).__name__
+        # Deterministic fallback: route only when one office has a clear keyword match.
+        normalized_task = normalize_text(task)
+        ranked = []
+        for desk in desks:
+            normalized_specialty = normalize_text(desk.get("specialty", "") + " " + desk.get("slug", "").replace("_", " "))
+            tokens = [t for t in re.split(r"[^a-z0-9\\u0600-\\u06ff]+", normalized_specialty) if len(t) >= 3]
+            score = sum(1 for token in set(tokens) if token in normalized_task)
+            if score:
+                ranked.append((score, int(desk["id"]), desk))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        if ranked and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]):
+            chosen_desk = ranked[0][2]
+            with db() as conn:
+                assign_task(conn, task_id, int(chosen_desk["id"]), "توجيه احتياطي حتمي بعد تعذر مدير الذكاء الاصطناعي")
+                log_event(conn, task_id, "routing_fallback", "مدير النظام",
+                          f"تم اختيار {chosen_desk['specialty']} بمطابقة كلمات واضحة؛ سبب fallback: {msg[:250]}")
+            started = bool(AUTO_RUN and start_pipeline(task_id))
+            return jsonify(desk_id=int(chosen_desk["id"]), unclassified=False,
+                           matched_specialty=chosen_desk["specialty"], reason="توجيه احتياطي حتمي",
+                           routing_mode="deterministic_fallback", task_id=task_id, auto_run=started)
         with db() as conn:
-            conn.execute("UPDATE tasks SET stage='failed' WHERE id=?", (task_id,))
-            log_event(conn, task_id, "routing_failed", "مدير النظام", msg)
-        return jsonify(error=msg, task_id=task_id), 502
+            log_event(conn, task_id, "routing_fallback_escalated", "مدير النظام",
+                      "تعذر التخطيط ولم توجد مطابقة حتمية وحيدة. " + msg[:250])
+        return escalate_unclassified(task_id, task, requested_specialty or "تخصص غير محسوم",
+                                     "تعذر مدير الذكاء الاصطناعي ولم تكن المطابقة الحتمية مؤكدة.", None)
 
     try:
         raw_id = result.get("desk_id")
@@ -1525,6 +1590,19 @@ def run_pipeline(task_id):
                    stage='published', published_at=?, approved=? WHERE id=?""",
                 (markdown, json.dumps(structured, ensure_ascii=False), models.get("executor"), now, 1 if approved else 0, task_id),
             )
+            conn.execute(
+                """INSERT INTO quality_evaluations
+                   (task_id, office_id, task_type, complexity, score, passed, hallucination_flag,
+                    critical_error, issues, revision_count, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(task_id) DO UPDATE SET office_id=excluded.office_id,
+                    task_type=excluded.task_type, complexity=excluded.complexity, score=excluded.score,
+                    passed=excluded.passed, hallucination_flag=excluded.hallucination_flag,
+                    critical_error=excluded.critical_error, issues=excluded.issues,
+                    revision_count=excluded.revision_count, created_at=excluded.created_at""",
+                (task_id, office["id"], profile.get("type"), profile.get("complexity"), score,
+                 1 if passed else 0, 0, 0, str(issues)[:2000], revisions, now),
+            )
             log_event(
                 conn, task_id, "published", "مدير النظام",
                 "المدير اعتمد النتيجة" if approved else "اتنشرت النتيجة بملاحظات من مدير المكتب",
@@ -1744,6 +1822,111 @@ def task_log(task_id):
     with db() as conn:
         rows = conn.execute("SELECT * FROM task_log WHERE task_id=? ORDER BY id ASC", (task_id,)).fetchall()
     return jsonify(events=[dict(r) for r in rows])
+
+
+# ===================== Evaluation Flywheel APIs =====================
+@app.route("/api/tasks/<int:task_id>/feedback", methods=["POST"])
+def submit_task_feedback(task_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        rating = int(data.get("rating"))
+    except (TypeError, ValueError):
+        return jsonify(error="التقييم لازم يكون من 1 إلى 5"), 400
+    if rating < 1 or rating > 5:
+        return jsonify(error="التقييم لازم يكون من 1 إلى 5"), 400
+    accepted = data.get("accepted")
+    if not isinstance(accepted, bool):
+        return jsonify(error="حقل accepted لازم يكون true أو false"), 400
+    notes = str(data.get("notes") or "").strip()[:2000]
+    root_cause = str(data.get("root_cause") or "").strip()[:1000]
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone():
+            return jsonify(error="المهمة مش موجودة"), 404
+        cur = conn.execute(
+            """INSERT INTO task_feedback (task_id, rating, accepted, notes, root_cause, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (task_id, rating, 1 if accepted else 0, notes, root_cause, now_iso()),
+        )
+        log_event(conn, task_id, "owner_feedback", "صاحب النظام",
+                  f"تقييم {rating}/5 | accepted={accepted} | {root_cause[:250]}")
+        feedback_id = cur.lastrowid
+    return jsonify(ok=True, feedback_id=feedback_id), 201
+
+
+@app.route("/api/learning/lessons", methods=["GET"])
+def list_institutional_lessons():
+    office_id = request.args.get("office_id", type=int)
+    limit = min(max(request.args.get("limit", 50, type=int), 1), 200)
+    with db() as conn:
+        if office_id:
+            rows = conn.execute(
+                """SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
+                          confidence, created_at FROM institutional_lessons
+                   WHERE active=1 AND office_id=? ORDER BY confidence DESC, id DESC LIMIT ?""",
+                (office_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
+                          confidence, created_at FROM institutional_lessons
+                   WHERE active=1 ORDER BY confidence DESC, id DESC LIMIT ?""", (limit,)
+            ).fetchall()
+    return jsonify(lessons=[dict(r) for r in rows])
+
+
+@app.route("/api/learning/lessons", methods=["POST"])
+def create_institutional_lesson():
+    data = request.get_json(silent=True) or {}
+    lesson = str(data.get("lesson") or "").strip()
+    if not lesson:
+        return jsonify(error="نص الدرس مطلوب"), 400
+    lesson = lesson[:2000]
+    root_cause = str(data.get("root_cause") or "").strip()[:1000]
+    task_type = str(data.get("task_type") or "").strip()[:40]
+    office_id = data.get("office_id")
+    source_task_id = data.get("source_task_id")
+    try:
+        office_id = int(office_id) if office_id is not None else None
+        source_task_id = int(source_task_id) if source_task_id is not None else None
+        confidence = float(data.get("confidence", 0.5))
+    except (TypeError, ValueError):
+        return jsonify(error="قيم رقمية غير صالحة"), 400
+    if not 0 <= confidence <= 1:
+        return jsonify(error="confidence لازم تكون بين 0 و1"), 400
+    with db() as conn:
+        if office_id is not None and not check_office_exists(conn, desk_id=office_id):
+            return jsonify(error="المكتب غير موجود"), 404
+        if source_task_id is not None and not conn.execute(
+            "SELECT 1 FROM tasks WHERE id=?", (source_task_id,)
+        ).fetchone():
+            return jsonify(error="المهمة المصدر غير موجودة"), 404
+        cur = conn.execute(
+            """INSERT INTO institutional_lessons
+               (office_id, task_type, lesson, root_cause, source_task_id, confidence, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (office_id, task_type, lesson, root_cause, source_task_id, confidence, now_iso()),
+        )
+        lesson_id = cur.lastrowid
+    return jsonify(ok=True, lesson_id=lesson_id), 201
+
+
+@app.route("/api/learning/summary", methods=["GET"])
+def learning_summary():
+    with db() as conn:
+        totals = conn.execute(
+            """SELECT COUNT(*) AS evaluations,
+                      AVG(score) AS average_score,
+                      SUM(CASE WHEN passed=1 THEN 1 ELSE 0 END) AS passed,
+                      SUM(CASE WHEN critical_error=1 THEN 1 ELSE 0 END) AS critical_errors,
+                      SUM(hallucination_flag) AS hallucination_flags
+               FROM quality_evaluations"""
+        ).fetchone()
+        feedback = conn.execute(
+            """SELECT COUNT(*) AS count, AVG(rating) AS average_rating,
+                      SUM(CASE WHEN accepted=1 THEN 1 ELSE 0 END) AS accepted
+               FROM task_feedback"""
+        ).fetchone()
+    return jsonify(evaluations=dict(totals), feedback=dict(feedback))
 
 
 # ===================== المهام =====================

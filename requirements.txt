@@ -17,3 +17,6 @@ python-docx
 
 # Load local .env settings before application startup
 python-dotenv
+
+# Encrypted tenant backup and restore
+cryptography

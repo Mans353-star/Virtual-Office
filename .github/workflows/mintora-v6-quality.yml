@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - Mintora_Full_Stack_V6
+      - phase1-stabilization
   pull_request:
     branches:
       - Mintora_Full_Stack_V6
+      - phase1-stabilization
   workflow_dispatch:
 
 permissions:

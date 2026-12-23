@@ -402,3 +402,13 @@ The Gmail account privacy implementation is separate from Google Cloud storage c
 - Both quick and manual sends require an explicit confirmation flag in the API and a browser confirmation prompt. Send events are audited without storing message bodies.
 - Inbox list operations request message metadata first; the full body is retrieved only when a user opens a message.
 - No real Gmail account was connected in CI. Google OAuth consent-screen review, restricted-scope verification, token refresh against Google, message read, and actual send/reply sandbox verification remain external/live acceptance gates.
+
+
+## 22. Approved-reference QA enforcement (2026-12-24)
+
+- `office_reference_registry.evaluate_reference_gate` evaluates reference-use audit rows for each task.
+- Medium/complex tasks fail closed when the office has approved references but none of the analyst/research/executor/monitor/reporter roles records at least one approved reference actually used.
+- Any unapproved/candidate reference claim by those roles fails the reference gate.
+- Simple tasks bypass this mandatory reference gate, consistent with the lightweight QA rule.
+- Offices with no approved references configured are not falsely reported as having passed a source review; the gate is marked not required until approved sources are reviewed and added.
+- `app.py` now incorporates the reference gate into final task approval and deliverable eligibility, and records a task-log event on failure.

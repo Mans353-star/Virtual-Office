@@ -3952,6 +3952,13 @@ def run_tests():
     """اختبار: التوجيه، الوكلاء السبعة، التصعيد للـ HR، اختيار الموديل، التبديل التلقائي، السجل، والتصدير."""
     global DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR
     original = (DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR)
+    budget_env = {
+        key: os.environ.get(key)
+        for key in ("MINTORA_TOKEN_AGENT_LIMIT",)
+    }
+    # The integration test intentionally replays several complete agent runs.
+    # Keep its synthetic token budget separate from production defaults.
+    os.environ["MINTORA_TOKEN_AGENT_LIMIT"] = "250000"
     work = tempfile.mkdtemp()
     test_db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_office_temp.db")
     if os.path.exists(test_db):
@@ -4276,6 +4283,11 @@ def run_tests():
         PROVIDERS.pop("mock_software", None)
         PROVIDERS.pop("mock_unclassified", None)
         DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR = original
+        for key, value in budget_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         for key, value in saved_auth_config.items():
             if value is None:
                 app.config.pop(key, None)

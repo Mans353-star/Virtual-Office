@@ -64,6 +64,6 @@ jobs:
       - name: Run application integration self-tests
         run: python app.py --test
       - name: Run Ruff
-        run: python -m ruff check --config ruff.toml app.py mintora_security.py quality_gate.py run_checks.py tests
+        run: python -m ruff check --config ruff.toml app.py mintora_security.py mintora_tenants.py quality_gate.py run_checks.py tests
       - name: Run Bandit high-severity scan
-        run: python -m bandit -q -lll app.py mintora_security.py quality_gate.py run_checks.py
+        run: python -m bandit -q -lll app.py mintora_security.py mintora_tenants.py quality_gate.py run_checks.py

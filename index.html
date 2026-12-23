@@ -184,6 +184,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       <div class="panel">
         <h3 style="margin-top:0">حسابات Gmail والخصوصية</h3>
         <p class="hint">كل حساب بريد يكون منفصلًا. الحساب الخاص لا يظهر إلا لمالكه، والحساب المشترك لا يظهر إلا للمستخدمين الذين يمنحهم المالك صلاحية صريحة. تبديل الحساب يغيّر الحساب النشط لهذه الجلسة فقط.</p>
+        <div style="margin:10px 0"><button class="primary" id="gmailConnectBtn" type="button">＋ ربط حساب Gmail</button></div>
         <div id="gmailAccountsPanel" class="hint">جاري تحميل حسابات البريد...</div>
         <p class="hint">ربط Google OAuth الفعلي يحتاج إعداد تطبيق Google وموافقة الصلاحيات؛ لن نعرض أي حساب قبل ربطه ومنح المستخدم حق الوصول إليه.</p>
       </div>
@@ -745,6 +746,14 @@ $("loginForm").addEventListener("submit", async e => {
     await loadAll();
   }catch(err){ notify(err.message); }
   finally{ if(button) button.disabled = false; }
+});
+
+$("gmailConnectBtn").addEventListener("click", async () => {
+  try{
+    const data = await api("/api/gmail/oauth/start", {method:"POST", body:"{}"});
+    if(!data.authorization_url) throw new Error("لم يتم استلام رابط موافقة Google.");
+    window.location.assign(data.authorization_url);
+  }catch(error){ notify(error.message); }
 });
 
 $("gmailAccountsPanel").addEventListener("click", async event => {

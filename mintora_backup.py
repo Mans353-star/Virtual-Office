@@ -205,11 +205,12 @@ def backup_assets(
     tenant_id = _validate_tenant_id(tenant_id)
     source_root = _asset_root(tenant_id, tenant_root)
     root = Path(backup_root).resolve()
-    target_dir = root / tenant_id
+    target_dir = root / tenant_id / "assets"
     _secure_directory(root)
+    _secure_directory(root / tenant_id)
     _secure_directory(target_dir)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    target = target_dir / f"{tenant_id}_{stamp}_{uuid.uuid4().hex[:8]}.assets.tar.fernet"
+    target = target_dir / f"{tenant_id}_{stamp}_{uuid.uuid4().hex[:8]}.tar.fernet"
 
     with tempfile.TemporaryDirectory(prefix="mintora-assets-") as tmp:
         archive_path = Path(tmp) / "assets.tar"
@@ -284,7 +285,7 @@ def _read_asset_archive(backup_file: str | Path, tenant_id: str, encryption_key:
             if member.name == "_mintora_assets_manifest.json":
                 continue
             pure = Path(member.name)
-            if pure.is_absolute() or ".." in pure.parts or not pure.parts:
+            if "\\" in member.name or "\x00" in member.name or pure.is_absolute() or ".." in pure.parts or not pure.parts:
                 raise ValueError("Asset archive contains an unsafe path")
             if pure.parts[0] not in allowed:
                 raise ValueError("Asset archive contains a path outside tenant asset folders")
@@ -404,12 +405,15 @@ def main(argv=None) -> int:
     try:
         if args.command == "backup":
             targets = []
+            asset_roots = []
             if args.legacy:
                 targets.append(("legacy", legacy_db))
+                asset_roots.append(("legacy", legacy_db.parent))
             elif args.registry:
                 targets.append(("registry", registry))
             elif args.tenant_id:
                 targets.append((args.tenant_id, registered_tenant_db_path(registry, data_dir, args.tenant_id)))
+                asset_roots.append((args.tenant_id, data_dir / args.tenant_id))
             else:
                 registry_backup = backup_database("registry", registry, backup_root, key)
                 print(f"BACKUP_OK tenant=registry file={registry_backup}")
@@ -423,9 +427,13 @@ def main(argv=None) -> int:
                     (tenant_id, registered_tenant_db_path(registry, data_dir, tenant_id))
                     for tenant_id in tenant_ids
                 )
+                asset_roots.extend((tenant_id, data_dir / tenant_id) for tenant_id in tenant_ids)
             for tenant_id, db_path in targets:
                 created = backup_database(tenant_id, db_path, backup_root, key)
                 print(f"BACKUP_OK tenant={tenant_id} file={created}")
+            for tenant_id, tenant_root in asset_roots:
+                created = backup_assets(tenant_id, tenant_root, backup_root, key)
+                print(f"ASSET_BACKUP_OK tenant={tenant_id} file={created}")
             return 0
         if args.command == "verify":
             details = verify_backup(args.file, args.tenant_id, key)

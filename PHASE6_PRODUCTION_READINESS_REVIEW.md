@@ -1,85 +1,134 @@
-# MINTORA — Phase 6 Initial Review: Production Readiness and Integrations
+# MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Review basis:** Current repository and the supplied MINTORA master README/archive.  
-**Status:** Phase 6 review started. No deployment, external service connection, customer data migration, or production activation was performed.
+**Reviewed revision:** `d83c7c0d1dc92d9b492e29e6a0b0eaa2500e1b9e`  
+**Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
 
-## Phase 6 goal
+## 1. Runtime topology and task recovery
 
-Prepare a verifiable release gate for production operations without weakening tenant isolation or exposing customer data. This phase is not a claim that the product is production-ready.
+### Implemented and verified
+- `wsgi.py` is a production WSGI entry point and calls `initialize_runtime()`.
+- Task execution uses an atomic SQLite lease claim, a worker ID, lease expiry, and a heartbeat thread.
+- Separate worker processes cannot claim the same task concurrently in the regression test.
+- Startup recovery preserves a task with a live lease and recovers stale/expired leases.
+- Stale-task recovery releases only pending token reservations associated with the stale task.
+- The runtime lease test suite covers atomic claims, ownership-only heartbeat/release, stale recovery, live-worker preservation, legacy working tasks, and separate processes.
 
-## Inventory confirmed from the available project materials
+### Still open
+- Recovery currently changes a stale task to `status='new'` and `stage='failed'`, then tells the user to press Run again. It does **not** automatically enqueue/restart that task.
+- The task pipeline is still started from application code using a background thread. A WSGI worker restart can terminate that thread; a durable external worker/queue or a persistent dispatcher with tested idempotency is still required for unattended recovery.
+- The process-level `RUNNING` set is not shared across workers; correctness relies on the SQLite lease. This is acceptable as a local optimization, not a distributed queue.
+- Multi-process lease tests are not a substitute for a deployment-level test with the actual WSGI server, process count, filesystem, and SQLite locking behavior.
+- Define and enforce the supported topology (single host, shared local tenant storage, worker count, and backup location) before enabling multiple production workers.
 
-- The current active web/backend repository contains the Flask application, HTML interface, security helpers, tenant registry, and automated tests.
-- The uploaded master README/archive documents the intended Expo/React Native mobile client, SecureStore abstraction, WhatsApp workflow, and multiple AI providers.
-- The supplied archive explicitly reports that a complete mobile source tree was not present in the archive reviewed. No Android/iOS build can be claimed from those files.
-- Existing phase-5 tenant isolation and basic account lifecycle controls have passed the latest repository CI run (70 pytest tests, integration self-tests, Ruff, Bandit, Python compilation, HTML/JS syntax checks).
-- The current app startup recovery path is invoked through `python app.py`; this does not establish safe multi-worker WSGI recovery.
-- AI provider, WhatsApp transport, and payment-provider live E2E evidence is not present.
+## 2. Tenant backups, restore, and deletion
 
-## Phase 6 workstreams and acceptance criteria
+### Implemented and verified
+- `mintora_backup.py` creates SQLite online snapshots using `sqlite3.Connection.backup`, so the SQLite backup API handles the active database/WAL state.
+- Backup files are encrypted with Fernet; backup and staging directories are restricted where the operating system permits.
+- Backup metadata includes tenant identity and creation time; verification rejects a mismatched tenant identifier or wrong/tampered key.
+- Restore writes to a new tenant-specific staging directory and does not overwrite the live database.
+- Tests cover WAL-aware snapshot consistency, isolated staging restore, wrong-key rejection, wrong-tenant rejection, and invalid tenant identifiers.
+- `cryptography` is now declared in runtime requirements, installed in CI, included in compile/lint/security checks, and checked by environment preflight.
+- Production preflight now requires a valid `MINTORA_BACKUP_ENCRYPTION_KEY`; development preflight warns if it is absent. `.env.example` documents key generation without including a real key.
 
-### 1. Production runtime and task recovery — high priority
-- Define supported deployment topology (single process vs WSGI/multiple workers).
-- Introduce a durable lease/heartbeat and stale-worker recovery model before enabling multiple workers.
-- Prove two workers cannot execute the same tenant task simultaneously.
-- Prove recovery does not mark a live worker's task failed.
-- Verify shared tenant storage and SQLite locking assumptions; otherwise document and enforce single-host/single-writer constraints.
+### Still open
+- No automatic backup schedule is installed.
+- No retention/rotation/cleanup policy or off-host copy is implemented.
+- No key escrow, rotation, or recovery procedure has been verified.
+- Staging restore tests are not a full restore drill with a real tenant registry, service restart, application login, and data-integrity comparison.
+- No customer export/deletion workflow or deletion-verification evidence is complete.
+- The backup command and staging restore are operator-run tools today, not unattended operations.
 
-### 2. Backups, restore, and deletion — high priority
-- Implement consistent per-tenant SQLite backups using SQLite's backup API, including WAL-aware handling.
-- Define encryption at rest and key management before backups leave the host.
-- Add restore into an isolated staging path and verify tenant identity/data boundaries.
-- Define retention, customer export, deletion, and deletion verification.
-- Acceptance requires an actual restore drill, not merely a successful backup command.
+## 3. Financial safety and usage accounting
 
-### 3. Financial safety — high priority before charging customers
-- Add a central, tenant-attributed usage/charge ledger.
-- Enforce a platform-wide provider spend ceiling in addition to per-tenant reservations.
-- Define idempotent charge/refund/reconciliation semantics and immutable audit evidence.
-- Keep payment integration disabled until provider callbacks, signature checks, replay prevention, and reconciliation tests pass.
+### Implemented and verified
+- Per-tenant databases hold token reservations and resource usage.
+- Reservations are created before provider submission and have explicit pending/submitted/charged/released transitions.
+- Per-tenant limits exist for daily, task, agent, and call token reservations, plus media-byte limits.
+- Pending reservations are released after a proven unsent/stale attempt; submitted attempts are not silently refunded.
 
-### 4. Security perimeter — high priority
-- SSRF controls for every server-side URL fetch or import path.
-- Malware/content scanning and stricter file handling for uploads.
-- Distributed rate limiting or an explicitly enforced single-process limitation.
-- WhatsApp webhook signature verification, timestamp/replay checks, and delivery callback validation.
-- Verify TLS, trusted proxy configuration, secure cookies, and allowed hosts in the actual deployment topology.
-- Complete RBAC/IDOR/BOLA review across every tenant-owned API route.
-- Independent penetration test and dependency audit.
+### Still open — blocks billing
+- This is a token reservation/usage control, not a financial ledger.
+- There is no central cross-tenant provider-cost ledger or platform-wide provider spend ceiling.
+- Provider-specific monetary pricing, exchange/price versioning, idempotent charge/refund, reconciliation, and immutable billing audit records are not complete.
+- No payment provider integration or sandbox checkout/webhook/reconciliation E2E has been verified.
+- Do not enable customer billing or live payment collection.
 
-### 5. Live integrations — gated
-- AI providers: live test timeouts, retries, fallback, usage attribution, and failure recovery using non-customer test credentials.
-- WhatsApp: signed webhook E2E, customer approval state transitions, duplicate delivery, retries, and opt-out behavior.
-- Payments: sandbox-only checkout/webhook/reconciliation tests before any live mode.
-- No live credentials or real customer transactions should be used during early test runs.
+## 4. Security perimeter
 
-### 6. Mobile application — blocked by source availability
-- Obtain the actual Expo/React Native source tree and identify the authoritative branch/revision.
-- Verify the Web storage adapter and native SecureStore adapter against the real source.
-- Run TypeScript checks, Expo Web build, Android build, iOS build where available, and device-level auth/session tests.
-- Do not create a substitute mobile app from the web interface.
+### Implemented and verified
+- Request hardening includes host allowlisting, origin checks for API mutations, bounded numeric route IDs, JSON size/type checks, security headers, and per-process write throttling.
+- Uploads are restricted to supported extensions and common file signatures are checked; DOCX ZIP structure is checked.
+- Stored file paths are confined to the tenant's upload/output directories before download.
+- Session cookies are HttpOnly and SameSite=Lax; Secure is enabled in production.
+- Production requires a strong session secret.
 
-## Easy items already closed in the preceding phase
+### Still open
+- Rate-limit state is in process memory, not shared across WSGI workers or hosts. Login failure counters are also process-local; multi-worker brute-force protection is not complete.
+- Upload signature checks are not malware scanning or sandboxing. The current upload limit is 500 MB; decompression-bomb and hostile-document handling need a dedicated review.
+- No WhatsApp webhook route/transport with signature, timestamp, and replay protection is present in the reviewed backend.
+- TLS termination, trusted proxy count/headers, and production host configuration have not been verified against an actual deployment.
+- The reviewed application code does not expose a general arbitrary-URL fetch/import endpoint; SSRF controls must be re-evaluated if such a feature or integration is introduced. This is not a claim that the entire attack surface has passed an independent SSRF audit.
+- Phase-5 fine-grained RBAC and full IDOR/BOLA review across every tenant-owned endpoint remain open.
+- No independent penetration test or full dependency/security audit has been completed.
 
-- Super-admin tenant list and suspend/reactivate controls.
-- Password reset by super-admin with global session revocation for the affected user.
-- Customer self-service password change with current-password verification and mandatory reauthentication.
-- Basic tenant team management with owner/admin/member boundaries and session revocation when a member is disabled.
-- Regression coverage for these paths.
+## 5. Live integrations
 
-## First implementation order for Phase 6
+- Current CI uses mocked provider responses for integration/self-tests; it does not prove live provider credentials, quotas, retries, billing attribution, or real network behavior.
+- No live AI-provider E2E was completed in this review.
+- WhatsApp integration and signed webhook E2E are not implemented/verified in the reviewed backend.
+- Payment integration and sandbox E2E are not implemented/verified.
+- Real credentials and customer data were not used.
 
-1. Establish and test the actual deployment topology and single-/multi-worker constraints.
-2. Add a safe per-tenant backup/restore utility and automated isolated restore tests.
-3. Add a tenant-attributed central usage ledger and global spend ceiling before billing/payment work.
-4. Close the remaining SSRF/upload/webhook/RBAC perimeter findings.
-5. Run provider and WhatsApp sandbox E2E.
-6. Resume mobile build work only after the authoritative mobile source is supplied.
+## 6. Mobile application
+
+- The supplied archive did not contain an authoritative Expo/React Native source tree.
+- No replacement mobile app will be generated from the web frontend.
+- Android/iOS builds and native SecureStore tests remain blocked until the actual mobile source and its authoritative revision are supplied.
+
+## 7. Environment and imports
+
+- `app.py` imports `mintora_env` before reading application configuration. That module loads the project `.env` file with `override=False`, so host/shell environment variables take precedence.
+- `wsgi.py` imports `app` and then calls `initialize_runtime()`. The import is ordinary Python module loading; it is not a remote fetch.
+- A previous CI failure was caused by the missing declared/install-time `cryptography` package while backup tests imported `cryptography.fernet`. The dependency is now explicit in `requirements.txt` and CI.
+- `env_check.py` now validates the backup encryption dependency/key before startup; it never prints the secret value.
+
+## 8. Latest CI evidence
+
+- GitHub Actions run **#181** completed successfully on the reviewed revision.
+- **83 pytest tests passed.**
+- Python compilation passed, including `mintora_backup.py`.
+- HTML parsing and inline JavaScript syntax checks passed.
+- Ruff passed.
+- Bandit high-severity scan passed and now includes `mintora_backup.py`.
+- Application integration self-tests completed and printed their success marker. Their logs include simulated provider failures/quota fallback and an unavailable optional Pandoc conversion path; these are not live provider E2E tests.
+- CI success proves the checks above on GitHub Actions' Linux runner. It does not prove Windows/local-machine behavior, production hosting, live integrations, or production readiness.
+
+## 9. Remaining work order
+
+1. Build and test durable task dispatch/recovery so stale tasks can resume automatically without duplicate provider charges or duplicate outputs.
+2. Add scheduled tenant backups, retention, off-host storage, key recovery/rotation, and a full restore drill.
+3. Add the central tenant-attributed financial ledger and global provider spend ceiling; keep billing disabled until reconciliation tests pass.
+4. Complete distributed authentication/API rate limiting, upload malware scanning, proxy/TLS deployment verification, and the full RBAC/IDOR/BOLA audit.
+5. Implement and sandbox-test WhatsApp and payment integrations only when the required provider configuration and test accounts are available; run live AI-provider tests with non-customer credentials.
+6. Obtain the authoritative mobile source before any mobile build work.
+
+## 10. Local-first release target after Phase 6
+
+GitHub Actions is a code/test gate; it is not the production host for this Flask backend. After the remaining gates are closed, prepare a local package with:
+- the source and pinned dependencies;
+- a validated local `.env` that is never committed;
+- tenant registry, tenant databases, uploads, outputs, and backup paths outside public/static folders;
+- a supported local process manager/worker topology;
+- scheduled backup and log rotation;
+- preflight, migration, smoke-test, backup/restore, and shutdown commands.
+
+The final local runbook must be generated from the exact tested revision and the user's actual operating system. Do not treat a successful GitHub CI run as proof that the application is already running online.
 
 ## Explicit non-claims
 
-- No production deployment has been made.
-- No real customer onboarding, payment, or live outbound messaging has been enabled.
-- No independent penetration test, backup restore drill, or live provider E2E has been completed.
-- `main` remains untouched; all work remains on the security branch.
+- Phase 6 is not complete.
+- The system is not approved for production or billing.
+- No merge, deployment, live customer onboarding, payment, or outbound messaging was performed.
+- `main` was not modified.

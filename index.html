@@ -193,6 +193,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       <div class="panel">
         <h3 style="margin-top:0">الرسالة والرد</h3>
         <div id="gmailMessagePreview" class="hint">اختر رسالة لعرضها.</div>
+        <div class="field"><label for="gmailReplyTo">عنوان المستلم</label><input id="gmailReplyTo" type="email" placeholder="recipient@example.com"></div>
         <div class="field"><label for="gmailReplyBody">نص الرد</label><textarea id="gmailReplyBody" rows="5" maxlength="50000" placeholder="اكتب الرد أو عدّل النص المقترح..."></textarea></div>
         <div class="actions">
           <button class="primary" id="gmailManualSendBtn" type="button">إرسال رد يدوي بعد التأكيد</button>
@@ -845,6 +846,7 @@ $("gmailInboxList").addEventListener("click", async event => {
     const data = await api(`/api/gmail/messages/${encodeURIComponent(button.dataset.gmailMessage)}`);
     gmailCurrentMessage = data.message;
     $("gmailMessagePreview").innerHTML = `<strong>${esc(data.message.subject || "(بدون عنوان)")}</strong><div class="pct" dir="ltr">${esc(data.message.from || "")}</div><p>${esc(data.message.body_text || data.message.snippet || "")}</p>`;
+    $("gmailReplyTo").value = data.message.from || "";
     $("gmailReplyBody").value = "";
   }catch(error){ notify(error.message); }
 });
@@ -857,7 +859,7 @@ async function sendGmailReply(quickReply){
   if(!confirm(quickReply ? "تأكيد إرسال الرد السريع إلى هذا العنوان؟" : "تأكيد إرسال الرد اليدوي؟")) return;
   try{
     await api(`/api/gmail/messages/${encodeURIComponent(gmailCurrentMessage.id)}/reply`, {
-      method:"POST", body:JSON.stringify({body, quick_reply:quickReply, confirmed:true})
+      method:"POST", body:JSON.stringify({to:$("gmailReplyTo").value.trim(), body, quick_reply:quickReply, confirmed:true})
     });
     notify("تم إرسال الرد.");
     $("gmailReplyBody").value = "";

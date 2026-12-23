@@ -261,6 +261,8 @@ def test_superadmin_can_list_suspend_and_reactivate_tenants(tenant_environment):
         json={"status": "active"}, headers=admin_headers,
     )
     assert resumed.status_code == 200
+    # A cookie issued before suspension must not become valid again after reactivation.
+    assert customer.get("/api/tasks", headers=customer_headers).status_code == 401
     fresh_customer = mintora_app.app.test_client()
     fresh_headers = _login(fresh_customer, "a@example.test", "Customer-A-password-1")
     assert fresh_customer.get("/api/tasks", headers=fresh_headers).status_code == 200

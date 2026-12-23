@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from html import escape as html_escape
 from urllib.parse import quote
+from email.utils import parseaddr
 import sqlite3
 from datetime import datetime, timedelta, timezone
 import hmac
@@ -482,6 +483,18 @@ def _active_gmail_client():
         return None, None
 
 
+@app.route("/api/gmail/active", methods=["GET"])
+def gmail_active_account():
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(active_account=None), 403
+    with db() as conn:
+        active = get_active_connection(conn, user_id=user_id, session_state=session)
+    response = jsonify(active_account=active)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/api/gmail/messages", methods=["GET"])
 def gmail_list_messages():
     client, active = _active_gmail_client()
@@ -533,10 +546,11 @@ def gmail_reply_message(message_id):
         return jsonify(error="حساب Gmail النشط غير متاح للإرسال.", code="gmail_send_not_authorized"), 409
     try:
         original = client.get_message(message_id)
-        recipient = str(data.get("to") or original["from"]).strip()
+        recipient = parseaddr(str(data.get("to") or original["from"]).strip())[1].lower()
         quick_reply = data.get("quick_reply") is True
+        if not recipient:
+            return jsonify(error="عنوان المستلم غير صالح."), 400
         if quick_reply:
-            user_id = session.get("tenant_user_id")
             with db() as conn:
                 allowed = is_quick_reply_allowed(
                     conn, connection_id=active["id"], email=recipient,

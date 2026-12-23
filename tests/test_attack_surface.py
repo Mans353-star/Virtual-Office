@@ -92,8 +92,7 @@ def api_client(tmp_path):
                 mintora_app.app.config[key] = original_config[key]
             else:
                 mintora_app.app.config.pop(key, None)
-        mintora_app._AUTH_FAILURES.clear()
-
+    
 
 def test_all_registered_private_api_routes_require_authentication(api_client):
     for rule in _api_rules():

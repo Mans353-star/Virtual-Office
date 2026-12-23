@@ -149,11 +149,23 @@ def test_worker_heartbeat_and_lost_lease_paths(tmp_path, monkeypatch):
         "path": str(tmp_path / "proxy.mp4"), "size_bytes": 5,
     })
     monkeypatch.setattr(media_worker, "extract_keyframes", lambda *_args: [])
-    waits = {"count": 0}
-    def fake_wait(_event, _timeout=None):
-        waits["count"] += 1
-        return waits["count"] > 1
-    monkeypatch.setattr(threading.Event, "wait", fake_wait)
+    class FakeEvent:
+        def __init__(self):
+            self.calls = 0
+        def wait(self, _timeout=None):
+            self.calls += 1
+            return self.calls > 1
+        def set(self):
+            return None
+    class InlineThread:
+        def __init__(self, target, daemon=False):
+            self.target = target
+        def start(self):
+            self.target()
+        def join(self, timeout=None):
+            return None
+    monkeypatch.setattr(media_worker.threading, "Event", FakeEvent)
+    monkeypatch.setattr(media_worker.threading, "Thread", InlineThread)
     heartbeat_calls = []
     original_heartbeat = store.heartbeat
     def tracked_heartbeat(job_id, worker_id, now=None):

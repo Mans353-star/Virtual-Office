@@ -47,6 +47,7 @@ def budget_client(tmp_path, monkeypatch):
             headers={"Host": "127.0.0.1"},
         )
         assert login.status_code == 200
+        client._mintora_test_csrf = login.get_json()["csrf_token"]
         yield client
     for name, value in original_paths.items():
         setattr(mintora_app, name, value)
@@ -67,7 +68,7 @@ def test_insufficient_daily_tokens_reject_before_provider_call(budget_client, mo
         return '{"desk_id": 1, "unclassified": false, "reason": "test"}'
 
     monkeypatch.setitem(mintora_app.PROVIDERS, "budget_test", provider)
-    csrf = budget_client.get("/api/auth/session").get_json()["csrf_token"]
+    csrf = budget_client._mintora_test_csrf
     response = budget_client.post(
         "/api/manager/route",
         json={"task": "route this task", "provider": "budget_test"},
@@ -94,7 +95,7 @@ def test_task_run_preflights_budget_before_starting_async_work(budget_client, mo
         office = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()
         conn.execute("UPDATE offices SET provider='gemini' WHERE id=?", (office["id"],))
         task_id = mintora_app.create_task_row(conn, "small test task", office["id"], stage="routed")
-    csrf = budget_client.get("/api/auth/session").get_json()["csrf_token"]
+    csrf = budget_client._mintora_test_csrf
     response = budget_client.post(
         f"/api/tasks/{task_id}/run",
         json={},

@@ -222,6 +222,18 @@ def _is_public_address(value: str) -> bool:
     )
 
 
+def _host_is_allowed(host: str, allowed_hosts: set[str]) -> bool:
+    for item in allowed_hosts:
+        candidate = item.lower().rstrip(".")
+        if candidate.startswith("*."):
+            suffix = candidate[1:]
+            if host.endswith(suffix) and host != suffix[1:]:
+                return True
+        elif host == candidate:
+            return True
+    return False
+
+
 def validate_signed_url(url: str, allowed_hosts: set[str] | None = None) -> dict:
     """Resolve and pin a public HTTPS destination; callers must not follow redirects."""
     if not isinstance(url, str) or not url or len(url) > 16384:
@@ -240,7 +252,7 @@ def validate_signed_url(url: str, allowed_hosts: set[str] | None = None) -> dict
     host = parsed.hostname.rstrip(".").lower()
     if not allowed_hosts:
         raise ValueError("An explicit provider host allowlist is required")
-    if host not in {h.lower().rstrip(".") for h in allowed_hosts}:
+    if not _host_is_allowed(host, allowed_hosts):
         raise ValueError("External host is not allowlisted")
     try:
         literal = ipaddress.ip_address(host)

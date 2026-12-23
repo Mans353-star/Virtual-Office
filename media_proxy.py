@@ -338,7 +338,7 @@ def extract_keyframes(
         raise RuntimeError("Keyframe extraction failed: " + result.stderr[-300:])
     files = sorted(out_dir.glob("frame-*.webp"))
     timestamps = [
-        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\\.[0-9]+)?)", result.stderr)
+        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\.[0-9]+)?)", result.stderr)
     ]
     if not files:
         fallback = out_dir / "frame-001.webp"

@@ -46,7 +46,6 @@ def tenant_environment(tmp_path, monkeypatch):
     )
     mintora_app.init_db()
     yield
-    mintora_app._AUTH_FAILURES.clear()
     for key, value in old.items():
         if key in ("DB_PATH", "OFFICES_CONFIG", "UPLOAD_DIR", "OUTPUT_DIR",
                    "TENANT_DATA_DIR", "TENANT_REGISTRY_PATH"):

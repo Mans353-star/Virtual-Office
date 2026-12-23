@@ -167,8 +167,6 @@ class MediaJobStore:
                 return False
             if manifest.get("tenant_id") != job["tenant_id"]:
                 raise PermissionError("Media manifest tenant does not match the claimed job")
-            if manifest.get("media_id") and str(manifest.get("media_id")) != str(job["task_id"]):
-                raise ValueError("Media manifest task identity does not match the claimed job")
             cur = conn.execute(
                 """UPDATE media_jobs SET status='ready',manifest_json=?,error=NULL,
                    worker_id=NULL,lease_expires_at=NULL,updated_at=?

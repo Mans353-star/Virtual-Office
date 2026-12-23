@@ -30,9 +30,12 @@ def clean_label(value, limit=200):
 def _clean_json(value, key=""):
     if isinstance(value, float) and not math.isfinite(value):
         return None
+    string_fields = {"task", "provider", "description", "text", "specialty", "status", "slug", "username"}
+    if key in string_fields and value is not None and not isinstance(value, str):
+        value = str(value)
     if isinstance(value, str):
         value = value.encode("utf-8", "replace").decode("utf-8")
-        if key in {"task", "provider", "description", "text", "specialty", "status", "slug", "username"}:
+        if key in string_fields:
             value = clean_label(value, MAX_TEXT_CHARS if key in {"task", "description", "text"} else 200)
         return value
     if isinstance(value, list):

@@ -1,7 +1,7 @@
 # MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Latest branch revision at this review:** `14f70f0564138c2fcdfacb5e3f69703c4daf945f` (asset-backup implementation and regression tests; CI verification pending at document update)  
+**Latest branch revision at this review:** `e424b120d0357c8c7b10a0c9d0744b68ce9086f5` (asset-backup implementation, tests, and external approval checklist)  
 **Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
 
 ## 1. Runtime topology and task recovery
@@ -109,7 +109,7 @@
 
 - GitHub Actions run **#220** completed successfully on branch head `5d9a05f1df1200426bb1887966aa19faa0874d14` (workflow `Mintora V6 Quality Gate`, event `pull_request`).
 - GitHub Actions run #229 completed successfully on commit `f2a99ddb63e1373f4563c5d3d9d12085e60268a4`; **89 pytest tests passed** in 20.80 seconds, including encrypted tenant asset backup and isolated restore tests. Ruff and Bandit passed.
-- Follow-up CI runs #232/#233 for CLI asset verification/staging-restore additions on commit `14f70f0564138c2fcdfacb5e3f69703c4daf945f` were still running when this document was updated; their result must be verified before treating those final additions as CI-proven.
+- GitHub Actions run #236 completed successfully on commit `e424b120d0357c8c7b10a0c9d0744b68ce9086f5`; **89 pytest tests passed** in 19.12 seconds. HTML and both inline JavaScript checks, Python compilation, application integration self-tests, Ruff, and Bandit high-severity scan all passed. The CI integration self-test intentionally simulates provider quota/availability failures; it does not prove live provider access. Pandoc was unavailable on the runner, so PDF-to-Word conversion remains unverified.
 - Python compilation, HTML parsing, both inline JavaScript syntax checks, application integration self-tests, Ruff, and Bandit high-severity scan all completed successfully.
 - The self-test deliberately logged simulated provider quota/availability failures and fallback exhaustion. The optional PDF-to-Word path logged that Pandoc was unavailable; this does not establish a successful Pandoc conversion.
 - GitHub Actions emitted deprecation warnings for Node 20-based GitHub Actions and Node's `punycode` / legacy `url.parse()` APIs. These did not fail run #220, but should be addressed in CI maintenance.

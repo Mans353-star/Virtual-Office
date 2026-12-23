@@ -122,7 +122,6 @@ def test_local_resolver_rejects_symlink_and_directory(tmp_path):
 
 
 def test_worker_heartbeat_and_lost_lease_paths(tmp_path, monkeypatch):
-    import threading
     import media_worker
 
     tenant_id = "c" * 32

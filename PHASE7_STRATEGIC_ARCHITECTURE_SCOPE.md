@@ -333,4 +333,4 @@ Do not treat an earlier successful run as proof of commits added after it.
 
 ### Release decision
 
-Phase 7 is **not complete**. The local implementation foundation is in place, but Google Drive live OAuth, cloud write/backup, external media processing, transcription, critical human approval, trial/billing, and the remaining search/reference QA gates are still open. Continue only on mintora-security-audit-hardening; do not merge, deploy, touch main, or enable live customer data/billing without explicit authorization and the required verification evidence.
+Phase 7 is **not complete**. The local implementation foundation is in place, but Google Drive live OAuth and customer write-back, object-storage off-site backup, external media processing, transcription, front-end critical-approval workflow, trial/package integration, billing, and the remaining search/reference QA gates are still open. Continue only on mintora-security-audit-hardening; do not merge, deploy, touch main, or enable live customer data/billing without explicit authorization and the required verification evidence.

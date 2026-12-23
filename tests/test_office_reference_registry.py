@@ -4,7 +4,7 @@ import pytest
 
 from office_reference_registry import (
     approved_references, build_reference_prompt, load_registry,
-    index_office_references, record_reference_usage, validate_reference_ids,
+    index_office_references, record_reference_usage, validate_reference_ids, evaluate_reference_gate,
 )
 
 
@@ -97,3 +97,50 @@ def test_approved_references_are_indexed_for_exact_office(tmp_path):
         db, tenant_id="b" * 32, office_id="editing_design",
         query="FFmpeg",
     ) == []
+
+
+
+def test_reference_gate_requires_approved_reference_for_medium_and_complex_tasks():
+    import sqlite3
+
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        record_reference_usage(
+            conn, task_id=21, office_id=4, office_slug="editing_design",
+            agent_role="executor", reference_ids=[], status="missing",
+        )
+        missing = evaluate_reference_gate(
+            conn, task_id=21, office_id=4, office_slug="editing_design", complexity="medium",
+        )
+        assert missing == {
+            "required": True, "passed": False, "reason": "approved_reference_not_recorded",
+        }
+        record_reference_usage(
+            conn, task_id=22, office_id=4, office_slug="editing_design",
+            agent_role="executor", reference_ids=["ffmpeg-docs"], status="used",
+        )
+        used = evaluate_reference_gate(
+            conn, task_id=22, office_id=4, office_slug="editing_design", complexity="complex",
+        )
+        assert used["required"] is True and used["passed"] is True
+        simple = evaluate_reference_gate(
+            conn, task_id=21, office_id=4, office_slug="editing_design", complexity="simple",
+        )
+        assert simple["required"] is False and simple["passed"] is True
+
+
+def test_reference_gate_rejects_unapproved_reference_claims():
+    import sqlite3
+
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        record_reference_usage(
+            conn, task_id=23, office_id=7, office_slug="ui_ux",
+            agent_role="research", reference_ids=["awesome-design-md"], status="invalid",
+        )
+        result = evaluate_reference_gate(
+            conn, task_id=23, office_id=7, office_slug="ui_ux", complexity="medium",
+        )
+        assert result["required"] is True
+        assert result["passed"] is False
+        assert result["reason"] == "unapproved_reference_claimed"

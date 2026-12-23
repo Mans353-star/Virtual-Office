@@ -17,7 +17,7 @@ import hmac
 from secrets import token_hex, token_urlsafe
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session
-from mintora_security import install_security
+from mintora_security import install_security, upload_content_problem
 
 app = Flask(__name__)
 install_security(app)
@@ -2176,6 +2176,10 @@ def upload_files():
         kind = file_kind(ext)
         if not name or not kind:
             errors.append(f"{name or 'ملف'}: الصيغة غير مدعومة")
+            continue
+        content_problem = upload_content_problem(f, ext)
+        if content_problem:
+            errors.append(f"{name}: {content_problem}")
             continue
         path = os.path.join(UPLOAD_DIR, uuid.uuid4().hex + "." + ext)
         f.save(path)

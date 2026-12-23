@@ -206,3 +206,61 @@ def suspend_tenant(registry_path: str, tenant_id: str) -> None:
         return
     with _connect(registry_path) as conn:
         conn.execute("UPDATE tenants SET status='suspended' WHERE id=?", (tenant_id,))
+
+
+
+def list_tenants(registry_path: str) -> list[dict]:
+    with _connect(registry_path) as conn:
+        rows = conn.execute(
+            """SELECT t.id,t.name,t.status,t.created_at,
+                      COUNT(u.id) AS user_count
+               FROM tenants t LEFT JOIN tenant_users u ON u.tenant_id=t.id
+               GROUP BY t.id ORDER BY t.created_at DESC"""
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def set_tenant_status(registry_path: str, tenant_id: str, status: str) -> bool:
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        return False
+    if status not in ("active", "suspended"):
+        raise ValueError("Tenant status must be active or suspended")
+    with _connect(registry_path) as conn:
+        cur = conn.execute("UPDATE tenants SET status=? WHERE id=?", (status, tenant_id))
+    return cur.rowcount == 1
+
+
+def reset_user_password(registry_path: str, tenant_id: str, user_id: str, new_password: str) -> bool:
+    new_password = str(new_password or "")
+    if len(new_password) < 12 or len(new_password) > 256:
+        raise ValueError("Password must contain 12 to 256 characters")
+    if not all(isinstance(value, str) and _TENANT_ID_RE.fullmatch(value) for value in (tenant_id, user_id)):
+        return False
+    with _connect(registry_path) as conn:
+        cur = conn.execute(
+            """UPDATE tenant_users SET password_hash=?,token_version=token_version+1
+               WHERE id=? AND tenant_id=? AND status='active'""",
+            (generate_password_hash(new_password), user_id, tenant_id),
+        )
+    return cur.rowcount == 1
+
+
+def change_user_password(registry_path: str, tenant_id: str, user_id: str,
+                         current_password: str, new_password: str) -> bool:
+    new_password = str(new_password or "")
+    if len(new_password) < 12 or len(new_password) > 256:
+        raise ValueError("Password must contain 12 to 256 characters")
+    with _connect(registry_path) as conn:
+        row = conn.execute(
+            """SELECT password_hash FROM tenant_users
+               WHERE id=? AND tenant_id=? AND status='active'""",
+            (user_id, tenant_id),
+        ).fetchone()
+        if not row or not check_password_hash(row["password_hash"], str(current_password or "")):
+            return False
+        conn.execute(
+            """UPDATE tenant_users SET password_hash=?,token_version=token_version+1
+               WHERE id=? AND tenant_id=? AND status='active'""",
+            (generate_password_hash(new_password), user_id, tenant_id),
+        )
+    return True

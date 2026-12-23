@@ -2,6 +2,7 @@
 import io
 import os
 import sys
+import threading
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -179,13 +180,17 @@ def test_background_pipeline_context_is_bound_to_tenant_database(tenant_environm
             task_id = cur.lastrowid
 
     observed = []
+    finished = threading.Event()
     monkeypatch.setattr(mintora_app, "preflight_pipeline_tokens", lambda _task_id: None)
-    monkeypatch.setattr(
-        mintora_app, "run_pipeline",
-        lambda _task_id, initial_reservation_id=None: observed.append(mintora_app.current_tenant_db_path()),
-    )
+
+    def fake_run(_task_id, initial_reservation_id=None):
+        observed.append(mintora_app.current_tenant_db_path())
+
+    monkeypatch.setattr(mintora_app, "run_pipeline", fake_run)
+    monkeypatch.setattr(mintora_app, "release_pending_ai_reservations", lambda _task_id=None: finished.set())
     with mintora_app.tenant_db_context(db_path):
-        assert mintora_app.start_pipeline(task_id, wait=True)
+        assert mintora_app.start_pipeline(task_id, wait=False)
+    assert finished.wait(5), "background pipeline did not finish"
     assert observed == [db_path]
 
 

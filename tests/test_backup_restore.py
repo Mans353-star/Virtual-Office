@@ -84,6 +84,10 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     tenant_dir.mkdir(parents=True)
     tenant_db = tenant_dir / "office.db"
     _create_source(tenant_db)
+    (tenant_dir / "uploads").mkdir()
+    (tenant_dir / "uploads" / "customer-video.mp4").write_bytes(b"tenant-private-video")
+    (tenant_dir / "outputs").mkdir()
+    (tenant_dir / "outputs" / "render.mp4").write_bytes(b"tenant-output")
     registry = data_dir / "registry.sqlite3"
     with sqlite3.connect(registry) as conn:
         conn.execute(
@@ -103,10 +107,18 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     assert main(["backup", "--all"]) == 0
     registry_files = list((backup_root / "registry").glob("*.fernet"))
     tenant_files = list((backup_root / tenant_id).glob("*.fernet"))
+    asset_files = list((backup_root / tenant_id / "assets").glob("*.fernet"))
     assert len(registry_files) == 1
     assert len(tenant_files) == 1
+    assert len(asset_files) == 1
     assert verify_backup(registry_files[0], "registry", key)["tenant_id"] == "registry"
     assert verify_backup(tenant_files[0], tenant_id, key)["tenant_id"] == tenant_id
+    assert verify_assets_backup(asset_files[0], tenant_id, key)["tenant_id"] == tenant_id
+    restored_assets = restore_assets_to_staging(
+        asset_files[0], tenant_id, tmp_path / "asset-staging", key
+    )
+    assert (restored_assets / "uploads" / "customer-video.mp4").read_bytes() == b"tenant-private-video"
+    assert (restored_assets / "outputs" / "render.mp4").read_bytes() == b"tenant-output"
 
 
 

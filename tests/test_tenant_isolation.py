@@ -379,7 +379,7 @@ def test_tenant_owner_and_admin_member_management_is_scoped(tenant_environment):
     assert owner_disable.status_code == 403
 
     # Another tenant cannot enumerate or manage this tenant's users.
-    other = _create_tenant(root, root_headers, "Customer B", "b@example.test", "Customer-B-password-1")
+    _create_tenant(root, root_headers, "Customer B", "b@example.test", "Customer-B-password-1")
     other_client = mintora_app.app.test_client()
     other_headers = _login(other_client, "b@example.test", "Customer-B-password-1")
     assert other_client.get("/api/account/users", headers=other_headers).get_json()["users"][0]["email"] == "b@example.test"

@@ -40,15 +40,24 @@ class LocalStorageBackend:
 
     def _path(self, tenant_id: str, object_key: str) -> Path:
         key = _validate(tenant_id, object_key)
-        target = (self.root / key).resolve()
+        raw_target = self.root / key
+        current = self.root
+        for part in key.split("/"):
+            current = current / part
+            if current.is_symlink():
+                raise ValueError("Symlinks are not allowed in storage paths")
+        target = raw_target.resolve()
         if self.root not in target.parents:
             raise ValueError("Storage path escaped root")
         return target
 
     def upload(self, tenant_id: str, object_key: str, source_path: str | Path) -> str:
         import shutil
-        source = Path(source_path).resolve(strict=True)
-        if not source.is_file() or source.is_symlink():
+        raw_source = Path(source_path)
+        if raw_source.is_symlink():
+            raise ValueError("Source must not be a symlink")
+        source = raw_source.resolve(strict=True)
+        if not source.is_file():
             raise ValueError("Source must be a regular file")
         target = self._path(tenant_id, object_key)
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -93,8 +102,11 @@ class GoogleCloudStorageBackend:
         return f"{self.prefix}/{_validate(tenant_id, object_key)}"
 
     def upload(self, tenant_id: str, object_key: str, source_path: str | Path) -> str:
-        source = Path(source_path).resolve(strict=True)
-        if not source.is_file() or source.is_symlink():
+        raw_source = Path(source_path)
+        if raw_source.is_symlink():
+            raise ValueError("Source must not be a symlink")
+        source = raw_source.resolve(strict=True)
+        if not source.is_file():
             raise ValueError("Source must be a regular file")
         blob_name = self._blob_name(tenant_id, object_key)
         blob = self.bucket.blob(blob_name)

@@ -1,0 +1,22 @@
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local Mintora runtime data (never commit customer data or credentials)
+office.db
+office.db-*
+test_office_temp.db
+uploads/
+outputs/
+offices_config.json
+
+# Python and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

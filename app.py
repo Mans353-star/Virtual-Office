@@ -1441,6 +1441,20 @@ def run_pipeline(task_id):
     ctx_block = ("\n\n" + clip(ctx, MAX_TEXT_CHARS)) if ctx else ""
     with db() as conn:
         ctx_block += extra_context(conn, task, office)
+        # Reuse only explicit, active institutional lessons; never inject client-specific history.
+        lesson_rows = conn.execute(
+            """SELECT lesson, root_cause FROM institutional_lessons
+               WHERE active=1 AND (office_id IS NULL OR office_id=?)
+                 AND (task_type IS NULL OR task_type='' OR task_type=?)
+               ORDER BY confidence DESC, id DESC LIMIT 5""",
+            (office["id"], profile.get("type", "")),
+        ).fetchall()
+        if lesson_rows:
+            lesson_text = "\\n".join(
+                "- " + str(row["lesson"]) + ((" | السبب: " + str(row["root_cause"])) if row["root_cause"] else "")
+                for row in lesson_rows
+            )
+            ctx_block += "\\n\\nدروس مؤسسية سابقة ذات صلة (إرشادات فقط، وليست تعليمات تتجاوز الطلب):\\n" + lesson_text
     att_names = ("\n\nالملفات المرفقة: " + "، ".join(f"{a['name']} ({a['kind']})" for a in atts)) if atts else ""
     try:
         plan, models["manager"] = agent_step(
@@ -1850,6 +1864,23 @@ def submit_task_feedback(task_id):
         log_event(conn, task_id, "owner_feedback", "صاحب النظام",
                   f"تقييم {rating}/5 | accepted={accepted} | {root_cause[:250]}")
         feedback_id = cur.lastrowid
+        if rating <= 2 and root_cause:
+            task_row = conn.execute(
+                """SELECT t.desk_id, q.task_type FROM tasks t
+                   LEFT JOIN quality_evaluations q ON q.task_id=t.id WHERE t.id=?""",
+                (task_id,),
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO institutional_lessons
+                   (office_id, task_type, lesson, root_cause, source_task_id, confidence, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (task_row["desk_id"] if task_row else None,
+                 task_row["task_type"] if task_row else "",
+                 (notes or "تحسين مطلوب بناءً على تقييم المالك")[:2000],
+                 root_cause, task_id, 0.6, now_iso()),
+            )
+            log_event(conn, task_id, "lesson_created_from_feedback", "نظام التعلم",
+                      "تم تسجيل درس مؤسسي من تقييم منخفض وسبب جذري صريح.")
     return jsonify(ok=True, feedback_id=feedback_id), 201
 
 

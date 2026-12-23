@@ -191,3 +191,26 @@ def rebuild_index(db_path: str | Path) -> int:
             [(row["doc_id"], row["title"], row["body"]) for row in rows],
         )
     return len(rows)
+
+
+
+def index_institutional_lessons(
+    db_path: str | Path, *, tenant_id: str, office_id: str, lessons: list[dict],
+) -> int:
+    indexed = 0
+    for lesson in lessons:
+        lesson_id = str(lesson.get("id") or "")
+        text = str(lesson.get("lesson") or "").strip()
+        if not lesson_id or not text:
+            continue
+        root_cause = str(lesson.get("root_cause") or "").strip()
+        index_document(
+            db_path, doc_id=f"institutional-lesson:{office_id}:{lesson_id}",
+            tenant_id=tenant_id, office_id=office_id,
+            source_type="institutional_lesson", source_id=lesson_id,
+            title="درس مؤسسي معتمد",
+            body=(text + (" السبب الجذري: " + root_cause if root_cause else ""))[:200000],
+            lifecycle="approved",
+        )
+        indexed += 1
+    return indexed

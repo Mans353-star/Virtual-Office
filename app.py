@@ -22,7 +22,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context
 from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
-    validate_user_session, active_tenant_db_paths, suspend_tenant,\n    list_tenants, set_tenant_status, reset_user_password, change_user_password,
+    validate_user_session, active_tenant_db_paths, suspend_tenant,
+    list_tenants, set_tenant_status, reset_user_password, change_user_password,
 )
 from mintora_security import install_security, upload_content_problem
 

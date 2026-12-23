@@ -56,6 +56,7 @@ def init_access_db(db_path: str | Path) -> None:
                 object_id TEXT NOT NULL,
                 permission TEXT NOT NULL CHECK(permission IN ('read','write')),
                 token_hash TEXT NOT NULL,
+                approval_id TEXT,
                 expires_at TEXT NOT NULL,
                 revoked_at TEXT,
                 created_at TEXT NOT NULL
@@ -72,6 +73,7 @@ def init_access_db(db_path: str | Path) -> None:
                 provider TEXT NOT NULL,
                 object_id TEXT NOT NULL,
                 permission TEXT NOT NULL,
+                approval_id TEXT,
                 action TEXT NOT NULL,
                 outcome TEXT NOT NULL,
                 detail TEXT NOT NULL DEFAULT '',
@@ -81,6 +83,12 @@ def init_access_db(db_path: str | Path) -> None:
                 ON cloud_access_audit(tenant_id, created_at);
             """
         )
+        grant_columns = {row[1] for row in conn.execute("PRAGMA table_info(cloud_access_grants)")}
+        if "approval_id" not in grant_columns:
+            conn.execute("ALTER TABLE cloud_access_grants ADD COLUMN approval_id TEXT")
+        audit_columns = {row[1] for row in conn.execute("PRAGMA table_info(cloud_access_audit)")}
+        if "approval_id" not in audit_columns:
+            conn.execute("ALTER TABLE cloud_access_audit ADD COLUMN approval_id TEXT")
     try:
         os.chmod(Path(db_path), 0o600)
     except OSError:
@@ -92,13 +100,13 @@ def _audit(conn: sqlite3.Connection, grant: sqlite3.Row | dict, action: str,
     conn.execute(
         """INSERT INTO cloud_access_audit
            (grant_id,tenant_id,task_id,office_id,agent_id,provider,object_id,
-            permission,action,outcome,detail,created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            permission,approval_id,action,outcome,detail,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             grant["grant_id"], grant["tenant_id"], grant["task_id"],
             grant["office_id"], grant["agent_id"], grant["provider"],
-            grant["object_id"], grant["permission"], action, outcome,
-            str(detail)[:500], _stamp(),
+            grant["object_id"], grant["permission"], grant.get("approval_id"),
+            action, outcome, str(detail)[:500], _stamp(),
         ),
     )
 
@@ -113,6 +121,7 @@ def issue_access_grant(
     provider: str,
     object_id: str,
     permission: str = "read",
+    approval_id: str | None = None,
     expires_in_seconds: int = 300,
 ) -> dict:
     """Issue a one-time opaque token; only its SHA-256 digest is persisted."""
@@ -123,8 +132,8 @@ def issue_access_grant(
         raise ValueError("Permission must be read or write")
     if provider not in ("google_drive", "s3", "r2", "signed_url"):
         raise ValueError("Unsupported cloud provider")
-    if permission == "write":
-        raise PermissionError("Write grants require a separate human approval workflow")
+    if permission == "write" and not (isinstance(approval_id, str) and approval_id.strip()):
+        raise PermissionError("Write grants require a verified human approval ID")
     if not 30 <= int(expires_in_seconds) <= 3600:
         raise ValueError("Grant lifetime must be between 30 and 3600 seconds")
     token = secrets.token_urlsafe(32)
@@ -134,18 +143,19 @@ def issue_access_grant(
         "grant_id": grant_id, "tenant_id": tenant_id, "task_id": task_id,
         "office_id": office_id, "agent_id": agent_id, "provider": provider,
         "object_id": object_id, "permission": permission,
+        "approval_id": approval_id, "revocable": True,
     }
     init_access_db(db_path)
     with _connect(db_path) as conn:
         conn.execute(
             """INSERT INTO cloud_access_grants
                (grant_id,tenant_id,task_id,office_id,agent_id,provider,object_id,
-                permission,token_hash,expires_at,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                permission,token_hash,approval_id,expires_at,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 grant_id, tenant_id, task_id, office_id, agent_id, provider,
                 object_id, permission, hashlib.sha256(token.encode()).hexdigest(),
-                _stamp(expires), _stamp(),
+                approval_id, _stamp(expires), _stamp(),
             ),
         )
         _audit(conn, row, "grant_issued", "success")
@@ -220,6 +230,8 @@ def validate_signed_url(url: str, allowed_hosts: set[str] | None = None) -> dict
         port = parsed.port
     except ValueError as exc:
         raise ValueError("Malformed external URL") from exc
+    if not isinstance(url, str) or len(url) > 16384:
+        raise ValueError("External URL is missing or too long")
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         raise ValueError("Only HTTPS URLs with a hostname are accepted")
     if parsed.username or parsed.password or parsed.fragment:
@@ -227,7 +239,9 @@ def validate_signed_url(url: str, allowed_hosts: set[str] | None = None) -> dict
     if port not in (None, 443):
         raise ValueError("Only the standard HTTPS port is allowed")
     host = parsed.hostname.rstrip(".").lower()
-    if allowed_hosts is not None and host not in {h.lower().rstrip(".") for h in allowed_hosts}:
+    if not allowed_hosts:
+        raise ValueError("An explicit provider host allowlist is required")
+    if host not in {h.lower().rstrip(".") for h in allowed_hosts}:
         raise ValueError("External host is not allowlisted")
     try:
         literal = ipaddress.ip_address(host)
@@ -263,6 +277,10 @@ def download_signed_url(
     allowed_content_types: set[str] | None = None,
 ) -> dict:
     """Download one object without redirects, proxy inheritance, or unpinned DNS."""
+    if max_bytes <= 0 or timeout <= 0:
+        raise ValueError("Download size and timeout limits must be positive")
+    if not allowed_content_types:
+        raise ValueError("An explicit MIME type allowlist is required")
     validated = validate_signed_url(url, allowed_hosts)
     root = Path(temp_root).resolve()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -279,7 +297,7 @@ def download_signed_url(
         if response.status != 200:
             raise ValueError(f"External download returned HTTP {response.status}")
         content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
-        if allowed_content_types and content_type not in allowed_content_types:
+        if content_type not in {item.lower() for item in allowed_content_types}:
             raise ValueError("External object content type is not allowed")
         declared = response.getheader("Content-Length")
         if declared and int(declared) > max_bytes:

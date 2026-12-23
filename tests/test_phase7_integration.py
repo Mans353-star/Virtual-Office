@@ -371,13 +371,14 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
     assert approved.get_json()["status"] == "approved"
     with sqlite3.connect(db_path) as conn:
         task = conn.execute(
-            "SELECT approved,stage FROM tasks WHERE id=?", (task_id,)
+            "SELECT approved,stage,published_at FROM tasks WHERE id=?", (task_id,)
         ).fetchone()
         approval = conn.execute(
             "SELECT status,approver_id,approver_role FROM human_approvals WHERE task_id=?",
             (task_id,),
         ).fetchone()
-    assert task == (1, "human_approved")
+    assert task[0:2] == (1, "human_approved")
+    assert task[2] is not None
     assert approval == ("approved", "platform-admin", "superadmin")
 
 

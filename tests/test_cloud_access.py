@@ -205,3 +205,35 @@ def test_temporary_cleanup_is_confined_and_refuses_symlinks(tmp_path):
         pytest.skip("Symlink creation unavailable")
     with pytest.raises(ValueError, match="symbolic link"):
         cloud_access.cleanup_temporary_file(link, root)
+
+
+def test_download_requires_mime_allowlist_and_enforces_declared_size(tmp_path, monkeypatch):
+    _public_dns(monkeypatch)
+    with pytest.raises(ValueError, match="MIME"):
+        cloud_access.download_signed_url(
+            "https://cdn.example.test/file", tmp_path,
+            allowed_hosts={"cdn.example.test"},
+        )
+
+    class Response:
+        status = 200
+        def getheader(self, name, default=None):
+            return {"Content-Type": "application/octet-stream", "Content-Length": "999"}.get(name, default)
+        def read(self, size=-1):
+            return b""
+    class Connection:
+        def __init__(self, *args):
+            pass
+        def request(self, *args, **kwargs):
+            pass
+        def getresponse(self):
+            return Response()
+        def close(self):
+            pass
+    monkeypatch.setattr(cloud_access, "_PinnedHTTPSConnection", Connection)
+    with pytest.raises(ValueError, match="size limit"):
+        cloud_access.download_signed_url(
+            "https://cdn.example.test/file", tmp_path, max_bytes=10,
+            allowed_hosts={"cdn.example.test"},
+            allowed_content_types={"application/octet-stream"},
+        )

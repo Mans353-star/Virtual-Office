@@ -62,8 +62,6 @@ def secured_client(tmp_path):
     mintora_app.OUTPUT_DIR = old["OUTPUT_DIR"]
     for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING"):
         mintora_app.app.config[key] = old[key]
-    mintora_security._RATE.clear()
-    mintora_app._AUTH_FAILURES.clear()
 
 
 def test_numeric_route_ids_reject_overflow_and_non_ascii_digits(secured_client):

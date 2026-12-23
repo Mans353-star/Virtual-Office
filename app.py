@@ -3230,6 +3230,24 @@ def create_institutional_lesson():
     return jsonify(ok=True, lesson_id=lesson_id), 201
 
 
+@app.route("/api/human-approvals", methods=["GET"])
+def list_human_approvals():
+    if session.get("tenant_role") not in ("owner", "superadmin"):
+        return jsonify(error="عرض قرارات الاعتماد متاح لمالك الحساب أو مدير المنصة فقط."), 403
+    status = request.args.get("status", "pending")
+    if status not in ("pending", "approved", "rejected"):
+        return jsonify(error="حالة اعتماد غير صالحة."), 400
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT h.task_id,h.scope,h.reason,h.status,h.requester_id,h.created_at,
+                      t.title,t.description,t.stage
+               FROM human_approvals h JOIN tasks t ON t.id=h.task_id
+               WHERE h.status=? ORDER BY h.id DESC LIMIT 100""",
+            (status,),
+        ).fetchall()
+    return jsonify(approvals=[dict(row) for row in rows])
+
+
 @app.route("/api/tasks/<int:task_id>/human-approval", methods=["GET"])
 def get_task_human_approval(task_id):
     if session.get("tenant_role") not in ("owner", "superadmin"):

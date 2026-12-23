@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Callable
@@ -49,7 +50,14 @@ def seed_demo_tenants(
             continue
         password = password_factory()
         tenant = provision_tenant(registry_path, data_dir, name, email, password)
-        initialize_tenant_db(tenant["db_path"])
+        try:
+            initialize_tenant_db(tenant["db_path"])
+        except Exception:
+            with sqlite3.connect(registry_path) as conn:
+                conn.execute("DELETE FROM tenant_users WHERE tenant_id=?", (tenant["tenant_id"],))
+                conn.execute("DELETE FROM tenants WHERE id=?", (tenant["tenant_id"],))
+            shutil.rmtree(Path(tenant["db_path"]).parent, ignore_errors=True)
+            raise
         created.append({
             "tenant_id": tenant["tenant_id"],
             "name": name,

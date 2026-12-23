@@ -25,9 +25,8 @@ def _valid_id(value: str) -> bool:
 
 def init_gmail_access_schema(conn: sqlite3.Connection) -> None:
     """Create tenant-local Gmail metadata/ACL tables; no cross-tenant registry."""
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS gmail_connections (
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS gmail_connections (
             id TEXT PRIMARY KEY,
             owner_user_id TEXT NOT NULL,
             provider_subject TEXT NOT NULL,
@@ -41,19 +40,27 @@ def init_gmail_access_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             UNIQUE(provider_subject)
-        );
-        CREATE INDEX IF NOT EXISTS idx_gmail_connections_owner
-            ON gmail_connections(owner_user_id, status);
-        CREATE TABLE IF NOT EXISTS gmail_connection_access (
+        )"""
+    )
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS idx_gmail_connections_owner
+           ON gmail_connections(owner_user_id, status)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS gmail_connection_access (
             connection_id TEXT NOT NULL REFERENCES gmail_connections(id) ON DELETE CASCADE,
             user_id TEXT NOT NULL,
             granted_by TEXT NOT NULL,
             created_at TEXT NOT NULL,
             PRIMARY KEY(connection_id, user_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_gmail_access_user
-            ON gmail_connection_access(user_id, connection_id);
-        CREATE TABLE IF NOT EXISTS gmail_access_audit (
+        )"""
+    )
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS idx_gmail_access_user
+           ON gmail_connection_access(user_id, connection_id)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS gmail_access_audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             connection_id TEXT NOT NULL,
             actor_user_id TEXT NOT NULL,
@@ -61,8 +68,7 @@ def init_gmail_access_schema(conn: sqlite3.Connection) -> None:
             target_user_id TEXT,
             detail TEXT,
             created_at TEXT NOT NULL
-        );
-        """
+        )"""
     )
 
 

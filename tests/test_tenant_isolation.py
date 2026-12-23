@@ -453,3 +453,54 @@ def test_gmail_private_account_is_hidden_and_switching_is_server_authorized(tena
     assert member_client.post(
         f"/api/gmail/accounts/{connection_id}/activate", json={}, headers=member_headers
     ).status_code == 404
+
+
+def test_gmail_oauth_routes_bind_state_and_persist_private_connection(
+    tenant_environment, monkeypatch,
+):
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("GOOGLE_OAUTH_REDIRECT_URI", "https://mintora.test/api/gmail/oauth/callback")
+    monkeypatch.setenv("MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY", "test-fernet-key")
+
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "OAuth Privacy", "oauth-owner@example.test", "OAuth-Owner-password-1")
+    owner = mintora_app.app.test_client()
+    headers = _login(owner, "oauth-owner@example.test", "OAuth-Owner-password-1")
+
+    start = owner.post("/api/gmail/oauth/start", json={}, headers=headers)
+    assert start.status_code == 200
+    authorization = start.get_json()["authorization_url"]
+    state = parse_qs(urlparse(authorization).query)["state"][0]
+    challenge = parse_qs(urlparse(authorization).query)["code_challenge"][0]
+    assert state and challenge
+
+    monkeypatch.setattr(
+        mintora_app, "exchange_authorization_code",
+        lambda **_kwargs: {"access_token": "short-lived-access", "refresh_token": "long-lived-refresh"},
+    )
+    monkeypatch.setattr(
+        mintora_app, "fetch_google_identity",
+        lambda _token: {"sub": "google-oauth-subject", "email": "mailbox@example.test"},
+    )
+    monkeypatch.setattr(mintora_app, "encrypt_refresh_token", lambda _token: b"encrypted-refresh-token")
+
+    callback = owner.get(
+        "/api/gmail/oauth/callback",
+        query_string={"code": "one-time-code", "state": state},
+        headers={"Host": "127.0.0.1"},
+    )
+    assert callback.status_code == 303
+    assert callback.headers["Location"] == "/?gmail=connected"
+    accounts = owner.get("/api/gmail/accounts", headers=headers)
+    assert [row["email"] for row in accounts.get_json()["accounts"]] == ["mailbox@example.test"]
+
+    replay = owner.get(
+        "/api/gmail/oauth/callback",
+        query_string={"code": "replayed-code", "state": state},
+        headers={"Host": "127.0.0.1"},
+    )
+    assert replay.status_code == 400

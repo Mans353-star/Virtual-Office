@@ -355,13 +355,18 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
         f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
     )
     assert denied.status_code == 403
+    assert client.get(f"/api/tasks/{task_id}/human-approval").status_code == 403
     with client.session_transaction() as session:
         session["tenant_role"] = "superadmin"
         session["username"] = "platform-admin"
+    pending = client.get(f"/api/tasks/{task_id}/human-approval")
+    assert pending.status_code == 200
+    assert pending.get_json()["approval"]["status"] == "pending"
     approved = client.post(
         f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
     )
     assert approved.status_code == 200
+    assert client.get(f"/api/tasks/{task_id}/human-approval").get_json()["approval"]["status"] == "approved"
     assert approved.get_json()["status"] == "approved"
     with sqlite3.connect(db_path) as conn:
         task = conn.execute(

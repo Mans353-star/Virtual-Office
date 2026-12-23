@@ -317,7 +317,8 @@ def test_critical_task_cannot_use_direct_bypass_or_auto_approve(tmp_path, monkey
     ]
     assert rendered["critical_gate"]["required"] is True
     assert rendered["critical_gate"]["status"] == "pending_human"
-    assert rendered["manager"]["approved"] is False
+    assert rendered["manager"]["approved"] is True
+    assert rendered["approved"] is False
 
 
 def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypatch):

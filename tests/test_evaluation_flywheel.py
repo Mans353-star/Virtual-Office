@@ -78,6 +78,22 @@ def test_feedback_and_learning_summary_are_persisted(secured_client):
     assert summary["feedback"]["accepted"] == 1
 
 
+def test_low_rating_with_root_cause_creates_reusable_lesson(secured_client):
+    client, headers = secured_client
+    with mintora_app.db() as conn:
+        task_id = mintora_app.create_task_row(conn, "مهمة فشلت بسبب غياب الاختبار")
+        office = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()
+        conn.execute("UPDATE tasks SET desk_id=? WHERE id=?", (office["id"], task_id))
+    response = client.post(
+        f"/api/tasks/{task_id}/feedback",
+        json={"rating": 1, "accepted": False, "notes": "أضف اختبار انحدار", "root_cause": "لم يتم اختبار المسار"},
+        headers=headers,
+    )
+    assert response.status_code == 201
+    lessons = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()["lessons"]
+    assert any(item["source_task_id"] == task_id for item in lessons)
+
+
 def test_institutional_lesson_validates_office_and_confidence(secured_client):
     client, headers = secured_client
     with mintora_app.db() as conn:

@@ -20,7 +20,7 @@ def _request(path: str, *, access_token: str, method: str = "GET", payload: dict
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = Request(API_ROOT + path, data=data, headers=headers, method=method)
-    with (opener or urlopen)(request, timeout=20) as response:
+    with (opener or urlopen)(request, 20) as response:
         raw = response.read(2 * 1024 * 1024 + 1)
     if len(raw) > 2 * 1024 * 1024:
         raise ValueError("Gmail API response is too large")

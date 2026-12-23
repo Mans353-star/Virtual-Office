@@ -4,7 +4,7 @@ import pytest
 
 from office_reference_registry import (
     approved_references, build_reference_prompt, load_registry,
-    record_reference_usage, validate_reference_ids,
+    index_office_references, record_reference_usage, validate_reference_ids,
 )
 
 
@@ -13,7 +13,9 @@ def test_registry_has_fourteen_offices_and_approved_office_references():
     assert len(registry["offices"]) == 14
     references = approved_references("editing_design")
     assert any(item["reference_id"] == "ffmpeg-docs" for item in references)
-    assert "FFmpeg Documentation" in build_reference_prompt("editing_design")
+    prompt = build_reference_prompt("editing_design")
+    assert "FFmpeg Documentation" in prompt
+    assert "quality-pytest" in prompt
     assert approved_references("not-an-office") == []
 
 
@@ -71,3 +73,21 @@ def test_reference_usage_audit_records_reference_ids(tmp_path):
     assert row[1] == "editing_design"
     assert json.loads(row[2]) == ["ffmpeg-docs"]
     assert row[3] == "used"
+
+
+def test_approved_references_are_indexed_for_exact_office(tmp_path):
+    from search_index import search_documents
+    db = tmp_path / "tenant.sqlite3"
+    count = index_office_references(
+        db, tenant_id="a" * 32, office_id="editing_design",
+    )
+    assert count == 3
+    hits = search_documents(
+        db, tenant_id="a" * 32, office_id="editing_design",
+        query="FFmpeg filters",
+    )
+    assert hits and hits[0]["source_type"] == "office_reference"
+    assert search_documents(
+        db, tenant_id="b" * 32, office_id="editing_design",
+        query="FFmpeg",
+    ) == []

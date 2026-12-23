@@ -282,3 +282,94 @@ def test_medium_task_requires_full_qa_minimum_score_before_approval(tmp_path, mo
     assert rendered["quality"]["passed"] is True
     assert rendered["quality"]["root_cause"] == "بيانات غير مكتملة"
     assert rendered["routing"]["direct_bypass"] is False
+
+
+def test_critical_human_approval_detection_requires_explicit_flag_or_sensitive_action():
+    assert mintora_app.critical_human_approval_required(
+        "تحليل سوق عادي", {},
+    ) == (False, "")
+    assert mintora_app.critical_human_approval_required(
+        "نفّذ حذفاً نهائياً للملفات", {},
+    )[0] is True
+    required, reason = mintora_app.critical_human_approval_required(
+        "مهمة عادية", {
+            "requires_human_approval": True, "critical_reason": "قرار مالي",
+        },
+    )
+    assert required is True
+    assert reason == "قرار مالي"
+
+
+def test_critical_task_cannot_use_direct_bypass_or_auto_approve(tmp_path, monkeypatch):
+    plan = {
+        "type": "quick", "complexity": "simple", "routing_confidence": 0.99,
+        "requires_human_approval": True, "critical_reason": "نشر خارجي",
+        "min_score": 80, "brief": {},
+    }
+    result, roles, rendered = _run_pipeline_with_fake_agents(
+        tmp_path, monkeypatch, 1901, plan,
+        [{"passed": True, "score": 95, "issues": "", "root_cause": ""}],
+    )
+    assert result == (True, "")
+    assert [role for role, _stage in roles] == [
+        "manager", "analyst", "research", "executor",
+        "monitor", "reporter", "communicator", "manager",
+    ]
+    assert rendered["critical_gate"]["required"] is True
+    assert rendered["critical_gate"]["status"] == "pending_human"
+    assert rendered["manager"]["approved"] is False
+
+
+def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_path = tmp_path / "approvals.sqlite3"
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(db_path))
+    monkeypatch.setattr(mintora_app, "current_tenant_db_path", lambda: str(db_path))
+    monkeypatch.setitem(mintora_app.app.config, "TESTING", True)
+    mintora_app.init_db(str(db_path))
+    with sqlite3.connect(db_path) as conn:
+        office_id = conn.execute(
+            "SELECT id FROM offices WHERE slug='editing_design'"
+        ).fetchone()[0]
+        cursor = conn.execute(
+            """INSERT INTO tasks (desk_id,title,description,status,created_at)
+               VALUES (?,?,?,?,?)""",
+            (office_id, "قرار حساس", "نشر خارجي", "done", "2026-12-24T00:00:00+00:00"),
+        )
+        task_id = cursor.lastrowid
+        conn.execute(
+            """INSERT INTO human_approvals
+               (task_id,scope,reason,status,created_at)
+               VALUES(?,?,?,'pending',?)""",
+            (task_id, f"task:{task_id}:office:editing_design",
+             "نشر خارجي", "2026-12-24T00:00:00+00:00"),
+        )
+    client = mintora_app.app.test_client()
+    with client.session_transaction() as session:
+        session["mintora_authenticated"] = True
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "member"
+        session["username"] = "member-1"
+    denied = client.post(
+        f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
+    )
+    assert denied.status_code == 403
+    with client.session_transaction() as session:
+        session["tenant_role"] = "superadmin"
+        session["username"] = "platform-admin"
+    approved = client.post(
+        f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
+    )
+    assert approved.status_code == 200
+    assert approved.get_json()["status"] == "approved"
+    with sqlite3.connect(db_path) as conn:
+        task = conn.execute(
+            "SELECT approved,stage FROM tasks WHERE id=?", (task_id,)
+        ).fetchone()
+        approval = conn.execute(
+            "SELECT status,approver_id,approver_role FROM human_approvals WHERE task_id=?",
+            (task_id,),
+        ).fetchone()
+    assert task == (1, "human_approved")
+    assert approval == ("approved", "platform-admin", "superadmin")

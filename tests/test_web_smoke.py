@@ -37,7 +37,6 @@ def client(tmp_path):
             mintora_app.app.config.pop(key, None)
         else:
             mintora_app.app.config[key] = value
-    mintora_app._AUTH_FAILURES.clear()
 
 
 def login(client):

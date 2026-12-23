@@ -62,7 +62,7 @@ jobs:
           print(f"HTML parsed; {len(scripts)} inline scripts passed Node syntax; required UI IDs present.")
           PY
       - name: Compile Python sources
-        run: python -m compileall -q app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py tests
+        run: python -m compileall -q app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py seed_demo_tenants.py tests
       - name: Run unit tests and Phase 7 module coverage
         run: python -m pytest -q --cov=cloud_access --cov=media_proxy --cov=search_index --cov=office_reference_registry --cov=media_worker --cov=google_drive_adapter --cov=seed_demo_tenants --cov-report=term-missing --cov-fail-under=80
       - name: Run application integration self-tests

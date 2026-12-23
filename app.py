@@ -2128,7 +2128,9 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     profile, parse=need("passed", "score"), handoff_from="executor",
                 )
                 score = _as_score(mon.get("score"))
-                root_cause = str(mon.get("root_cause", "")).strip()
+                reported_root_cause = str(mon.get("root_cause", "")).strip()
+                if reported_root_cause:
+                    root_cause = reported_root_cause
                 issues = str(mon.get("issues", ""))
                 passed = _as_bool(mon.get("passed")) and score >= min_score
             else:

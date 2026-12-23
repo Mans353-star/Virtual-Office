@@ -182,6 +182,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     </section>
     <section id="settings" class="page">
       <div class="panel">
+        <h3 style="margin-top:0">حسابات Gmail والخصوصية</h3>
+        <p class="hint">كل حساب بريد يكون منفصلًا. الحساب الخاص لا يظهر إلا لمالكه، والحساب المشترك لا يظهر إلا للمستخدمين الذين يمنحهم المالك صلاحية صريحة. تبديل الحساب يغيّر الحساب النشط لهذه الجلسة فقط.</p>
+        <div id="gmailAccountsPanel" class="hint">جاري تحميل حسابات البريد...</div>
+        <p class="hint">ربط Google OAuth الفعلي يحتاج إعداد تطبيق Google وموافقة الصلاحيات؛ لن نعرض أي حساب قبل ربطه ومنح المستخدم حق الوصول إليه.</p>
+      </div>
+      <div class="panel">
         <h3 style="margin-top:0">المظهر والشعار</h3>
         <p class="hint">اختار هوية MINTORA اللي تناسبك. الشعار والألوان بيتبدّلوا مع بعض وبيتحفظوا على جهازك.</p>
         <div class="themes">
@@ -290,6 +296,29 @@ async function api(path, options = {}){
   return data;
 }
 
+async function loadGmailAccounts(){
+  const panel = $("gmailAccountsPanel");
+  if(!panel) return;
+  try{
+    const data = await api("/api/gmail/accounts");
+    const accounts = data.accounts || [];
+    if(!accounts.length){
+      panel.innerHTML = '<div class="empty">لا توجد حسابات Gmail متصلة ومتاحة لهذا المستخدم. الحسابات المخفية لا تُرسل من الخادم أصلًا.</div>';
+      return;
+    }
+    panel.innerHTML = accounts.map(account => `
+      <div class="row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><strong dir="ltr">${esc(account.email)}</strong><div class="pct">${account.visibility === "private" ? "خاص — المالك فقط" : "مشترك — بصلاحيات صريحة"}</div></div>
+        <div class="actions">
+          <button class="secondary" data-gmail-activate="${esc(account.id)}">تبديل إلى هذا الحساب</button>
+          ${account.is_owner ? `<button class="secondary" data-gmail-visibility="${esc(account.id)}" data-next-visibility="${account.visibility === "private" ? "shared" : "private"}">${account.visibility === "private" ? "إتاحة بموافقة منفصلة" : "إخفاء الحساب"}</button>` : ""}
+        </div>
+      </div>`).join("");
+  }catch(error){
+    panel.textContent = error.message || "تعذر تحميل حسابات Gmail.";
+  }
+}
+
 async function loadAll(){
   try{
     const [o, t, rv, hr, m, lg, tl, fl, sk] = await Promise.all([
@@ -316,6 +345,7 @@ async function loadAll(){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
   }
   renderAll();
+  await loadGmailAccounts();
 }
 
 function renderAll(){
@@ -715,6 +745,22 @@ $("loginForm").addEventListener("submit", async e => {
     await loadAll();
   }catch(err){ notify(err.message); }
   finally{ if(button) button.disabled = false; }
+});
+
+$("gmailAccountsPanel").addEventListener("click", async event => {
+  const activate = event.target.closest("[data-gmail-activate]");
+  const visibility = event.target.closest("[data-gmail-visibility]");
+  try{
+    if(activate){
+      await api(`/api/gmail/accounts/${encodeURIComponent(activate.dataset.gmailActivate)}/activate`, {method:"POST", body:"{}"});
+      notify("تم تبديل حساب Gmail النشط لهذه الجلسة.");
+    }else if(visibility){
+      const next = visibility.dataset.nextVisibility;
+      await api(`/api/gmail/accounts/${encodeURIComponent(visibility.dataset.gmailVisibility)}/visibility`, {method:"PATCH", body:JSON.stringify({visibility:next})});
+      notify(next === "private" ? "تم إخفاء الحساب عن بقية المستخدمين." : "تم تفعيل وضع المشاركة؛ يلزم منح كل مستخدم صلاحية منفصلة.");
+    }
+    await loadGmailAccounts();
+  }catch(error){ notify(error.message); }
 });
 
 $("logoutBtn").addEventListener("click", async () => {

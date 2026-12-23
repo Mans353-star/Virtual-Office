@@ -24,11 +24,13 @@ def test_scoped_grant_lifecycle_and_audit(tmp_path):
     assert "token" in grant
     assert cloud_access.validate_access_grant(
         db, token=grant["token"], tenant_id="a" * 32,
-        task_id="task-a", object_id="file-123",
+        task_id="task-a", office_id="editing_design", agent_id="editor",
+        object_id="file-123",
     )
     assert not cloud_access.validate_access_grant(
         db, token=grant["token"], tenant_id="b" * 32,
-        task_id="task-a", object_id="file-123",
+        task_id="task-a", office_id="editing_design", agent_id="editor",
+        object_id="file-123",
     )
     assert cloud_access.revoke_access_grant(
         db, grant_id=grant["grant_id"], tenant_id="a" * 32
@@ -68,7 +70,8 @@ def test_grant_expiry_scope_and_write_gate(tmp_path):
             (grant["grant_id"],),
         )
     assert not cloud_access.validate_access_grant(
-        db, token=grant["token"], tenant_id="a" * 32, task_id="t", object_id="f"
+        db, token=grant["token"], tenant_id="a" * 32, task_id="t",
+        office_id="o", agent_id="a", object_id="f"
     )
     with pytest.raises(ValueError):
         cloud_access.issue_access_grant(

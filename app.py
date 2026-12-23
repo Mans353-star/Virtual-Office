@@ -3688,6 +3688,30 @@ def build_deliverables(task_id, task, office, structured, markdown, draft, atts,
                     apply_image(a["path"], out_path, clean, tx)
                 else:
                     apply_media(kind, a["path"], out_path, clean)
+                    if kind == "video":
+                        enhanced_path = out_path + ".enhanced.mp4"
+                        try:
+                            from media_proxy import render_enhanced_video
+                            enhancement = render_enhanced_video(
+                                out_path, enhanced_path, stabilize_motion=True,
+                            )
+                            os.replace(enhanced_path, out_path)
+                            with db() as enhancement_conn:
+                                log_event(
+                                    enhancement_conn, task_id, "media_enhanced",
+                                    "بوابة جودة المونتاج",
+                                    json.dumps({
+                                        "profile": enhancement["profile"]["profile_id"],
+                                        "quality": enhancement["quality"],
+                                        "size_bytes": enhancement["size_bytes"],
+                                    }, ensure_ascii=False),
+                                )
+                        except Exception:
+                            if os.path.exists(enhanced_path):
+                                os.remove(enhanced_path)
+                            if os.path.exists(out_path):
+                                os.remove(out_path)
+                            raise
                 save_output(task_id, f"{stem}-معدّل.{tx}", tx, kind, out_path, a["name"])
         except Exception as e:
             app.logger.exception("فشل تسليم ملف")

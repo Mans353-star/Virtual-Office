@@ -107,6 +107,7 @@ def test_every_editing_office_video_output_passes_final_enhancement_gate(tmp_pat
 
 
 def test_media_job_api_is_tenant_scoped_and_accepts_only_local_files(tmp_path, monkeypatch):
+    monkeypatch.setitem(mintora_app.app.config, "TESTING", True)
     db_path = tmp_path / "tenant.sqlite3"
     tenant_root = tmp_path / "tenant"
     uploads = tenant_root / "uploads"

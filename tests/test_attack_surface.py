@@ -27,6 +27,8 @@ def _api_rules():
 
 
 def _rule_url(rule):
+    if not rule.arguments:
+        return rule.rule
     values = dict(rule.defaults or {})
     for name in rule.arguments:
         if name in values:

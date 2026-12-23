@@ -630,11 +630,18 @@ def transition_ai_reservation(reservation_id, new_state, expected_state="pending
         return True
 
 
-def release_pending_ai_reservations(task_id, cancelled=False):
+def release_pending_ai_reservations(task_id, cancelled=False, conn=None):
+    """Release only pending reservations; submitted attempts remain charged/uncertain."""
     target = "cancelled" if cancelled else "released"
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with db() as conn:
+    if conn is not None:
         cursor = conn.execute(
+            "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE task_id=? AND state='pending'",
+            (target, now, int(task_id)),
+        )
+        return cursor.rowcount
+    with db() as connection:
+        cursor = connection.execute(
             "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE task_id=? AND state='pending'",
             (target, now, int(task_id)),
         )
@@ -1982,7 +1989,7 @@ def recover_interrupted():
         marks = ",".join("?" * len(ACTIVE_STAGES))
         for r in conn.execute(f"SELECT id FROM tasks WHERE stage IN ({marks})", ACTIVE_STAGES).fetchall():
             conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (r["id"],))
-            release_pending_ai_reservations(r["id"])
+            release_pending_ai_reservations(r["id"], conn=conn)
             log_event(conn, r["id"], "pipeline_failed", "مدير النظام", "السيرفر اتقفل أثناء التنفيذ. اضغط تشغيل الفريق لإعادة المحاولة.")
 
 

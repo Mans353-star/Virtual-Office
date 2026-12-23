@@ -1,4 +1,5 @@
 """Regression coverage for request-hardening protections added after the red-team review."""
+import io
 import os
 import sys
 
@@ -163,3 +164,14 @@ def test_active_uploaded_content_is_downloaded_and_storage_path_is_confined(secu
     rejected = client.get(f"/api/files/attachment/{outside_id}", headers=headers)
     assert rejected.status_code == 404
 
+
+def test_upload_rejects_fake_media_signature(secured_client):
+    client, headers = secured_client
+    response = client.post(
+        "/api/upload",
+        data={"files": (io.BytesIO(b"<script>alert(1)</script>"), "fake.png")},
+        headers=headers,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert not (response.get_json() or {}).get("files")

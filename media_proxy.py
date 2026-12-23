@@ -326,22 +326,22 @@ def extract_keyframes(
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     out_dir = root / ("frames-" + uuid.uuid4().hex)
     out_dir.mkdir(mode=0o700)
-    pattern = out_dir / "frame-%03d.webp"
+    pattern = out_dir / "frame-%03d.jpg"
     result = subprocess.run(
         [binary, "-hide_banner", "-loglevel", "error", "-i", str(source),
          "-vf", "select='gt(scene,0.30)',showinfo,scale=640:-2", "-fps_mode", "vfr",
-         "-frames:v", str(int(max_frames)), str(pattern)],
+         "-frames:v", str(int(max_frames)), "-q:v", "4", "-threads", "1", str(pattern)],
         capture_output=True, text=True, timeout=300, check=False,
     )
     if result.returncode:
         shutil.rmtree(out_dir, ignore_errors=True)
         raise RuntimeError("Keyframe extraction failed: " + result.stderr[-300:])
-    files = sorted(out_dir.glob("frame-*.webp"))
+    files = sorted(out_dir.glob("frame-*.jpg"))
     timestamps = [
         float(value) for value in re.findall(r"pts_time:([0-9]+(?:\.[0-9]+)?)", result.stderr)
     ]
     if not files:
-        fallback = out_dir / "frame-001.webp"
+        fallback = out_dir / "frame-001.jpg"
         fallback_result = subprocess.run(
             [binary, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
              "-frames:v", "1", str(fallback)],

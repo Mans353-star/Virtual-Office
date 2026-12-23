@@ -3409,35 +3409,40 @@ def _concat_silence_segments(kind, src, dst, keep, has_audio):
     segments = [(max(0.0, float(a)), max(0.0, float(b))) for a, b in keep[:80] if float(b) > float(a)]
     if not segments:
         raise RuntimeError("مفيش مقاطع صالحة بعد تحليل السكتات")
-    with tempfile.TemporaryDirectory(prefix="mintora-media-") as td:
-        intermediate = os.path.join(td, "silence-trimmed.mp4" if kind == "video" else "silence-trimmed.wav")
-        graph, inputs = [], []
-        if kind == "video":
-            for i, (start, end) in enumerate(segments):
-                graph.append(f"[0:v:0]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{i}]")
-                inputs.append(f"[v{i}]")
-                if has_audio:
-                    graph.append(f"[0:a:0]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]")
-                    inputs.append(f"[a{i}]")
-            concat = f"concat=n={len(segments)}:v=1:a={1 if has_audio else 0}"
-            graph.append("".join(inputs) + concat + ("[vout][aout]" if has_audio else "[vout]"))
-            argv = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
-                    "-filter_complex", ";".join(graph), "-map", "[vout]",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+    temp_dir = tempfile.TemporaryDirectory(prefix="mintora-media-")
+    td = temp_dir.name
+    intermediate = os.path.join(td, "silence-trimmed.mp4" if kind == "video" else "silence-trimmed.wav")
+    graph, inputs = [], []
+    if kind == "video":
+        for i, (start, end) in enumerate(segments):
+            graph.append(f"[0:v:0]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{i}]")
+            inputs.append(f"[v{i}]")
             if has_audio:
-                argv += ["-map", "[aout]", "-c:a", "aac"]
-            argv += ["-movflags", "+faststart", intermediate]
-        else:
-            for i, (start, end) in enumerate(segments):
                 graph.append(f"[0:a:0]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]")
                 inputs.append(f"[a{i}]")
-            graph.append("".join(inputs) + f"concat=n={len(segments)}:v=0:a=1[aout]")
-            argv = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
-                    "-filter_complex", ";".join(graph), "-map", "[aout]", "-c:a", "pcm_s16le", intermediate]
+        concat = f"concat=n={len(segments)}:v=1:a={1 if has_audio else 0}"
+        graph.append("".join(inputs) + concat + ("[vout][aout]" if has_audio else "[vout]"))
+        argv = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+                "-filter_complex", ";".join(graph), "-map", "[vout]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+        if has_audio:
+            argv += ["-map", "[aout]", "-c:a", "aac"]
+        argv += ["-movflags", "+faststart", intermediate]
+    else:
+        for i, (start, end) in enumerate(segments):
+            graph.append(f"[0:a:0]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]")
+            inputs.append(f"[a{i}]")
+        graph.append("".join(inputs) + f"concat=n={len(segments)}:v=0:a=1[aout]")
+        argv = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+                "-filter_complex", ";".join(graph), "-map", "[aout]", "-c:a", "pcm_s16le", intermediate]
+    try:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=MEDIA_TIMEOUT)
         if result.returncode != 0:
             raise RuntimeError("FFmpeg فشل أثناء دمج مقاطع الصوت/الصورة: " + result.stderr[-300:])
-        return intermediate, td
+        return intermediate, temp_dir
+    except Exception:
+        temp_dir.cleanup()
+        raise
 
 
 def apply_media(kind, src, dst, ops):

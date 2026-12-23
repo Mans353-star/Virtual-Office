@@ -390,7 +390,11 @@ def test_critical_task_with_failed_qa_is_blocked_before_human_approval(tmp_path,
     }
     result, _roles, rendered = _run_pipeline_with_fake_agents(
         tmp_path, monkeypatch, 1902, plan,
-        [{"passed": False, "score": 55, "issues": "مخاطر غير محلولة", "root_cause": "بيانات ناقصة"}],
+        [
+            {"passed": False, "score": 55, "issues": "مخاطر غير محلولة", "root_cause": "بيانات ناقصة"},
+            {"passed": False, "score": 60, "issues": "ما زالت المخاطر قائمة", "root_cause": "بيانات ناقصة"},
+            {"passed": False, "score": 58, "issues": "لم يتحقق حد الجودة", "root_cause": "بيانات ناقصة"},
+        ],
     )
     assert result == (True, "")
     assert rendered["quality"]["passed"] is False

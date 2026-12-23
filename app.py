@@ -17,8 +17,10 @@ import hmac
 from secrets import token_hex, token_urlsafe
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session
+from mintora_security import install_security
 
 app = Flask(__name__)
+install_security(app)
 _is_production = os.environ.get("MINTORA_ENV", "").strip().lower() == "production"
 _session_secret = os.environ.get("MINTORA_SESSION_SECRET", "").strip()
 if _is_production and len(_session_secret) < 32:

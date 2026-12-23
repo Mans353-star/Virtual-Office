@@ -59,7 +59,7 @@ def upload_content_problem(upload, extension):
         return "تعذر قراءة محتوى الملف."
     ext = (extension or "").lower()
     signatures = {
-        "png": header.startswith(b"\x89PNG\\r\\n\x1a\\n"),
+        "png": header.startswith(b"\x89PNG\r\n\x1a\n"),
         "jpg": header.startswith(b"\xff\xd8\xff"),
         "jpeg": header.startswith(b"\xff\xd8\xff"),
         "webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",

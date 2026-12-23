@@ -117,8 +117,8 @@ def test_download_signed_url_uses_pinned_connection_and_size_limit(tmp_path, mon
         status = 200
         def __init__(self):
             self.chunks = [b"video-data", b""]
-        def getheader(self, name):
-            return {"Content-Type": "video/mp4", "Content-Length": "10"}.get(name)
+        def getheader(self, name, default=None):
+            return {"Content-Type": "video/mp4", "Content-Length": "10"}.get(name, default)
         def read(self, size=-1):
             return self.chunks.pop(0)
 

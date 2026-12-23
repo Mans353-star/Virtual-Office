@@ -18,7 +18,7 @@ import uuid
 import mintora_env
 from cryptography.fernet import Fernet, InvalidToken
 
-TENANT_ID_RE = re.compile(r"^(?:legacy|[a-f0-9]{32})$")
+TENANT_ID_RE = re.compile(r"^(?:legacy|registry|[a-f0-9]{32})$")
 META_TABLE = "_mintora_backup_meta"
 
 
@@ -159,7 +159,7 @@ def restore_to_staging(
     _secure_directory(tenant_root)
     destination_dir = tenant_root / f"restore-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     _secure_directory(destination_dir)
-    destination = destination_dir / "office.db"
+    destination = destination_dir / ("registry.sqlite3" if expected_tenant_id == "registry" else "office.db")
     try:
         with tempfile.TemporaryDirectory(prefix="mintora-restore-") as tmp:
             snapshot = _decrypt_to_temp(backup_file, encryption_key, tmp)
@@ -180,6 +180,8 @@ def restore_to_staging(
 
 def registered_tenant_db_path(registry_path: str | Path, data_dir: str | Path, tenant_id: str) -> Path:
     tenant_id = _validate_tenant_id(tenant_id)
+    if tenant_id == "registry":
+        raise ValueError("The registry database is not a tenant; use the --registry backup option")
     root = Path(data_dir).resolve()
     with sqlite3.connect(str(registry_path), timeout=15) as conn:
         row = conn.execute("SELECT db_path FROM tenants WHERE id=?", (tenant_id,)).fetchone()
@@ -203,13 +205,14 @@ def _default_paths():
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Encrypted tenant SQLite backup and staging restore")
+    parser = argparse.ArgumentParser(description="Encrypted tenant and registry SQLite backup and staging restore")
     sub = parser.add_subparsers(dest="command", required=True)
     backup = sub.add_parser("backup")
     selection = backup.add_mutually_exclusive_group(required=True)
     selection.add_argument("--all", action="store_true")
     selection.add_argument("--tenant-id")
     selection.add_argument("--legacy", action="store_true")
+    selection.add_argument("--registry", action="store_true")
     verify = sub.add_parser("verify")
     verify.add_argument("--file", required=True)
     verify.add_argument("--tenant-id", required=True)
@@ -228,11 +231,17 @@ def main(argv=None) -> int:
             targets = []
             if args.legacy:
                 targets.append(("legacy", legacy_db))
+            elif args.registry:
+                targets.append(("registry", registry))
             elif args.tenant_id:
                 targets.append((args.tenant_id, registered_tenant_db_path(registry, data_dir, args.tenant_id)))
             else:
-                with sqlite3.connect(str(registry), timeout=15) as conn:
-                    tenant_ids = [row[0] for row in conn.execute("SELECT id FROM tenants ORDER BY created_at")]
+                registry_backup = backup_database("registry", registry, backup_root, key)
+                print(f"BACKUP_OK tenant=registry file={registry_backup}")
+                with tempfile.TemporaryDirectory(prefix="mintora-registry-list-") as tmp:
+                    registry_snapshot = _decrypt_to_temp(registry_backup, key, tmp)
+                    with sqlite3.connect(str(registry_snapshot), timeout=15) as conn:
+                        tenant_ids = [row[0] for row in conn.execute("SELECT id FROM tenants ORDER BY created_at")]
                 if legacy_db.is_file():
                     targets.append(("legacy", legacy_db))
                 targets.extend(

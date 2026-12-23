@@ -14,3 +14,6 @@ pillow
 python-docx
 
 # أدوات خارجية (مش pip): pandoc وffmpeg لو عايز تحويل الملفات والفيديو
+
+# Load local .env settings before application startup
+python-dotenv

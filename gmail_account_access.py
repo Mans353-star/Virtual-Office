@@ -70,6 +70,15 @@ def init_gmail_access_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL
         )"""
     )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS gmail_quick_reply_allowlist (
+            connection_id TEXT NOT NULL REFERENCES gmail_connections(id) ON DELETE CASCADE,
+            email TEXT NOT NULL COLLATE NOCASE,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(connection_id,email)
+        )"""
+    )
 
 
 def _audit(conn, connection_id, actor_user_id, action, target_user_id=None, detail=None):
@@ -252,3 +261,72 @@ def revoke_connection(
     conn.execute("DELETE FROM gmail_connection_access WHERE connection_id=?", (connection_id,))
     _audit(conn, connection_id, actor_user_id, "connection_revoked")
     return True
+
+
+
+def get_connection_ciphertext(
+    conn: sqlite3.Connection, *, connection_id: str, user_id: str,
+) -> bytes | None:
+    """Return encrypted refresh-token bytes only after rechecking the current user's ACL."""
+    if not _valid_id(connection_id) or not can_access_connection(conn, connection_id, user_id):
+        return None
+    row = conn.execute(
+        "SELECT refresh_token_ciphertext FROM gmail_connections WHERE id=? AND status='active'",
+        (connection_id,),
+    ).fetchone()
+    return bytes(row["refresh_token_ciphertext"]) if row else None
+
+
+def set_quick_reply_allowed(
+    conn: sqlite3.Connection, *, connection_id: str, owner_user_id: str,
+    email: str, allowed: bool,
+) -> bool:
+    address = str(email or "").strip().lower()
+    if not _valid_id(connection_id) or len(address) > 320 or "@" not in address or any(ch in address for ch in "\\r\\n"):
+        raise ValueError("Invalid email address")
+    row = conn.execute(
+        "SELECT owner_user_id,status FROM gmail_connections WHERE id=?", (connection_id,)
+    ).fetchone()
+    if not row or row["status"] != "active" or row["owner_user_id"] != owner_user_id:
+        return False
+    if allowed:
+        conn.execute(
+            """INSERT INTO gmail_quick_reply_allowlist(connection_id,email,created_by,created_at)
+               VALUES(?,?,?,?) ON CONFLICT(connection_id,email) DO NOTHING""",
+            (connection_id, address, owner_user_id, _now()),
+        )
+        _audit(conn, connection_id, owner_user_id, "quick_reply_allowed", detail=address)
+    else:
+        conn.execute(
+            "DELETE FROM gmail_quick_reply_allowlist WHERE connection_id=? AND email=?",
+            (connection_id, address),
+        )
+        _audit(conn, connection_id, owner_user_id, "quick_reply_removed", detail=address)
+    return True
+
+
+def list_quick_reply_allowlist(
+    conn: sqlite3.Connection, *, connection_id: str, owner_user_id: str,
+) -> list[str] | None:
+    row = conn.execute(
+        "SELECT 1 FROM gmail_connections WHERE id=? AND owner_user_id=? AND status='active'",
+        (connection_id, owner_user_id),
+    ).fetchone()
+    if not row:
+        return None
+    return [
+        item["email"] for item in conn.execute(
+            "SELECT email FROM gmail_quick_reply_allowlist WHERE connection_id=? ORDER BY email",
+            (connection_id,),
+        ).fetchall()
+    ]
+
+
+def is_quick_reply_allowed(
+    conn: sqlite3.Connection, *, connection_id: str, email: str,
+) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM gmail_quick_reply_allowlist WHERE connection_id=? AND email=? COLLATE NOCASE",
+        (connection_id, str(email or "").strip()),
+    ).fetchone()
+    return row is not None

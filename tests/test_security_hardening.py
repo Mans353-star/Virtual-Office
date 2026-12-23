@@ -133,3 +133,32 @@ def test_json_cleaner_coerces_wrong_scalar_types_and_strips_label_controls():
     assert "\n" not in cleaned["specialty"]
     assert "\u202e" not in cleaned["specialty"]
     assert "\u200b" not in cleaned["specialty"]
+
+def test_active_uploaded_content_is_downloaded_and_storage_path_is_confined(secured_client, tmp_path):
+    client, headers = secured_client
+    active_file = tmp_path / "sample.html"
+    active_file.write_text("<script>alert(1)</script>", encoding="utf-8")
+    with mintora_app.db() as conn:
+        cur = conn.execute(
+            "INSERT INTO attachments (task_id, name, ext, kind, path, size, created_at) "
+            "VALUES (NULL, ?, ?, ?, ?, ?, ?)",
+            ("sample.html", "html", "text", str(active_file), active_file.stat().st_size, mintora_app.now_iso()),
+        )
+        file_id = cur.lastrowid
+    response = client.get(f"/api/files/attachment/{file_id}", headers=headers)
+    assert response.status_code == 200
+    assert "attachment" in response.headers.get("Content-Disposition", "").lower()
+    assert "sandbox" in response.headers.get("Content-Security-Policy", "")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private", encoding="utf-8")
+    with mintora_app.db() as conn:
+        cur = conn.execute(
+            "INSERT INTO attachments (task_id, name, ext, kind, path, size, created_at) "
+            "VALUES (NULL, ?, ?, ?, ?, ?, ?)",
+            ("outside.txt", "txt", "text", str(outside), outside.stat().st_size, mintora_app.now_iso()),
+        )
+        outside_id = cur.lastrowid
+    rejected = client.get(f"/api/files/attachment/{outside_id}", headers=headers)
+    assert rejected.status_code == 404
+

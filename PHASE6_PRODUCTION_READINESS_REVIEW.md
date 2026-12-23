@@ -1,7 +1,7 @@
 # MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Reviewed code revision:** `88ba2c304ae17b921fe7d7237f31eb442da583dc`  
+**Latest branch revision at this review:** `5d9a05f1df1200426bb1887966aa19faa0874d14` (documentation-only follow-up after the reviewed runtime implementation)  
 **Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
 
 ## 1. Runtime topology and task recovery
@@ -16,6 +16,7 @@
 
 ### Still open
 - Recovery currently changes a stale task to `status='new'` and `stage='failed'`, then tells the user to press Run again. It does **not** automatically enqueue/restart that task.
+- `run_pipeline()` currently resets the task to `planning`, clears prior result fields, and starts the pipeline from the beginning. Automatically retrying a stale task without durable per-step checkpoints and provider-call idempotency could repeat already-submitted AI calls and create duplicate cost or outputs. Do not enable automatic retry until those safeguards exist.
 - The task pipeline is still started from application code using a background thread. A WSGI worker restart can terminate that thread; a durable external worker/queue or a persistent dispatcher with tested idempotency is still required for unattended recovery.
 - The process-level `RUNNING` set is not shared across workers; correctness relies on the SQLite lease. This is acceptable as a local optimization, not a distributed queue.
 - Multi-process lease tests are not a substitute for a deployment-level test with the actual WSGI server, process count, filesystem, and SQLite locking behavior.
@@ -101,8 +102,11 @@
 
 ## 8. Latest CI evidence
 
-- GitHub Actions run **#216** completed successfully on the reviewed code revision.
-- **87 pytest tests passed**, including cross-process rate-limit enforcement and registry-inclusive backup tests.
+- GitHub Actions run **#220** completed successfully on branch head `5d9a05f1df1200426bb1887966aa19faa0874d14` (workflow `Mintora V6 Quality Gate`, event `pull_request`).
+- **87 pytest tests passed** in 15.92 seconds, including cross-process rate-limit enforcement and registry-inclusive backup tests.
+- Python compilation, HTML parsing, both inline JavaScript syntax checks, application integration self-tests, Ruff, and Bandit high-severity scan all completed successfully.
+- The self-test deliberately logged simulated provider quota/availability failures and fallback exhaustion. The optional PDF-to-Word path logged that Pandoc was unavailable; this does not establish a successful Pandoc conversion.
+- GitHub Actions emitted deprecation warnings for Node 20-based GitHub Actions and Node's `punycode` / legacy `url.parse()` APIs. These did not fail run #220, but should be addressed in CI maintenance.
 - Python compilation passed, including `mintora_backup.py`.
 - HTML parsing and inline JavaScript syntax checks passed.
 - Ruff passed.

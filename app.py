@@ -297,6 +297,30 @@ def init_db(db_path=None):
             """CREATE INDEX IF NOT EXISTS idx_ai_token_reservations_budget
                ON ai_token_reservations (budget_day, task_id, agent_role)"""
         )
+        reservation_columns = {row["name"] for row in conn.execute("PRAGMA table_info(ai_token_reservations)").fetchall()}
+        for column, definition in (
+            ("state", "TEXT NOT NULL DEFAULT 'charged'"),
+            ("submitted_at", "TEXT"),
+            ("settled_at", "TEXT"),
+        ):
+            if column not in reservation_columns:
+                conn.execute(f"ALTER TABLE ai_token_reservations ADD COLUMN {column} {definition}")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS ai_resource_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+                resource TEXT NOT NULL, event_key TEXT NOT NULL UNIQUE,
+                amount INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_resource_usage_task_resource ON ai_resource_usage (task_id, resource)")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS agent_handoffs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+                run_id TEXT NOT NULL, handoff_key TEXT NOT NULL,
+                from_role TEXT NOT NULL, to_role TEXT NOT NULL, created_at TEXT NOT NULL,
+                UNIQUE (run_id, handoff_key)
+            )"""
+        )
         # Evaluation flywheel: quality evidence, owner feedback, and reusable lessons.
         conn.execute(
             """CREATE TABLE IF NOT EXISTS quality_evaluations (
@@ -531,11 +555,11 @@ def reserve_ai_tokens(task_id, agent_role, model, system, user, files, output_to
         with db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             scopes = (
-                ("daily", daily_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=?",
+                ("daily", daily_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND state IN ('pending','submitted','charged')",
                  (today,)),
-                ("task", task_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=?",
+                ("task", task_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND state IN ('pending','submitted','charged')",
                  (today, task_id)),
-                ("agent", agent_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND agent_role=?",
+                ("agent", agent_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND agent_role=? AND state IN ('pending','submitted','charged')",
                  (today, task_id, agent_role)),
             )
             for scope, limit, query, params in scopes:
@@ -544,11 +568,11 @@ def reserve_ai_tokens(task_id, agent_role, model, system, user, files, output_to
                     raise InsufficientTokens(scope, reserved_tokens, max(0, limit - used))
 
             media_scopes = (
-                ("daily media", media_daily_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=?",
+                ("daily media", media_daily_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND state IN ('pending','submitted','charged')",
                  (today,)),
-                ("task media", media_task_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=?",
+                ("task media", media_task_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND state IN ('pending','submitted','charged')",
                  (today, task_id)),
-                ("agent media", media_agent_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND agent_role=?",
+                ("agent media", media_agent_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND agent_role=? AND state IN ('pending','submitted','charged')",
                  (today, task_id, agent_role)),
             )
             for scope, limit, query, params in media_scopes:
@@ -559,8 +583,8 @@ def reserve_ai_tokens(task_id, agent_role, model, system, user, files, output_to
             reservation_id = conn.execute(
                 """INSERT INTO ai_token_reservations
                    (budget_day, task_id, agent_role, model, input_tokens, output_tokens,
-                    reserved_tokens, media_bytes, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    reserved_tokens, media_bytes, created_at, state)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')""",
                 (today, task_id, agent_role, model, input_tokens, output_tokens,
                  reserved_tokens, media_bytes, datetime.now(timezone.utc).isoformat(timespec="seconds")),
             ).lastrowid
@@ -577,6 +601,62 @@ def reserve_ai_tokens(task_id, agent_role, model, system, user, files, output_to
     except sqlite3.Error as exc:
         raise AIError("تعذر التحقق من ميزانية الرموز؛ أُوقف طلب الذكاء الاصطناعي.") from exc
     return reservation_id
+
+
+def transition_ai_reservation(reservation_id, new_state, expected_state="pending"):
+    allowed = {("pending", "submitted"), ("pending", "released"), ("pending", "cancelled"), ("submitted", "charged")}
+    if (expected_state, new_state) not in allowed:
+        raise ValueError("Invalid AI reservation state transition")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT task_id FROM ai_token_reservations WHERE id=? AND state=?", (reservation_id, expected_state)).fetchone()
+        if not row:
+            return False
+        conn.execute(
+            """UPDATE ai_token_reservations
+               SET state=?, submitted_at=CASE WHEN ?='submitted' THEN ? ELSE submitted_at END,
+                   settled_at=CASE WHEN ? IN ('charged','released','cancelled') THEN ? ELSE settled_at END
+               WHERE id=? AND state=?""",
+            (new_state, new_state, now, new_state, now, reservation_id, expected_state),
+        )
+        if new_state == "submitted":
+            conn.execute(
+                """INSERT OR IGNORE INTO ai_resource_usage
+                   (task_id, resource, event_key, amount, created_at)
+                   VALUES (?, 'provider_calls', ?, 1, ?)""",
+                (row["task_id"], f"provider-reservation:{reservation_id}", now),
+            )
+        return True
+
+
+def release_pending_ai_reservations(task_id, cancelled=False):
+    target = "cancelled" if cancelled else "released"
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with db() as conn:
+        cursor = conn.execute(
+            "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE task_id=? AND state='pending'",
+            (target, now, int(task_id)),
+        )
+        return cursor.rowcount
+
+
+def record_agent_handoff(conn, task_id, run_id, handoff_key, from_role, to_role):
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    cursor = conn.execute(
+        """INSERT OR IGNORE INTO agent_handoffs
+           (task_id, run_id, handoff_key, from_role, to_role, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (task_id, run_id, handoff_key, from_role, to_role, now),
+    )
+    if cursor.rowcount:
+        conn.execute(
+            """INSERT OR IGNORE INTO ai_resource_usage
+               (task_id, resource, event_key, amount, created_at)
+               VALUES (?, 'agent_handoffs', ?, 1, ?)""",
+            (task_id, f"handoff:{run_id}:{handoff_key}", now),
+        )
+    return bool(cursor.rowcount)
 
 
 def get_key(in_code, env_name):
@@ -687,34 +767,41 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
     ready = [m for m in chain if COOLDOWNS.get((provider, m), 0) <= now]
     attempts, last_err = [], "غير معروف"
     for m in ready or chain:
+        reservation_id, submitted = None, False
         try:
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
             if pre_reserved_id is not None:
-                pre_reserved_id = None
+                reservation_id, pre_reserved_id = pre_reserved_id, None
             else:
-                reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
+                reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             kw = {"model": m}
             if files:
                 kw["files"] = files
             provider_fn = PROVIDERS[provider]
             parameters = inspect.signature(provider_fn).parameters.values()
-            accepts_output_limit = any(
-                item.name == "max_output_tokens" or item.kind == inspect.Parameter.VAR_KEYWORD
-                for item in parameters
-            )
-            if accepts_output_limit:
+            if any(item.name == "max_output_tokens" or item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters):
                 kw["max_output_tokens"] = output_tokens
-            text = provider_fn(system, user, **kw)
-            value = parse(text) if parse else text
+            if not transition_ai_reservation(reservation_id, "submitted", expected_state="pending"):
+                raise AIError("تعذر تثبيت حجز محاولة المزود؛ أُوقف الطلب لمنع التكرار.")
+            submitted = True
+            response_text = provider_fn(system, user, **kw)
+            transition_ai_reservation(reservation_id, "charged", expected_state="submitted")
+            value = parse(response_text) if parse else response_text
             if not str(value).strip():
                 raise ValueError("رد فاضي")
             return value, m, attempts
         except AIError:
-            raise  # مفتاح أو مكتبة ناقصة: التبديل مش هيحلها
+            if reservation_id is not None:
+                transition_ai_reservation(reservation_id, "charged" if submitted else "released",
+                                           expected_state="submitted" if submitted else "pending")
+            raise
         except Exception as e:
+            if reservation_id is not None:
+                transition_ai_reservation(reservation_id, "charged" if submitted else "released",
+                                           expected_state="submitted" if submitted else "pending")
             last_err = type(e).__name__ + ": " + str(e)[:150]
             attempts.append({"model": m, "error": last_err})
-            if not isinstance(e, ValueError):  # رد غير صالح مش معناه إن الموديل واقع
+            if not isinstance(e, ValueError):
                 quota = any(k in str(e) for k in ("429", "RESOURCE_EXHAUSTED", "quota", "rate"))
                 COOLDOWNS[(provider, m)] = time.monotonic() + (QUOTA_COOLDOWN if quota else ERROR_COOLDOWN)
             app.logger.warning("الموديل %s فشل (%s)، بجرب اللي بعده", m, last_err)
@@ -1634,6 +1721,17 @@ def run_pipeline(task_id, initial_reservation_id=None):
     text = task["description"]
     profile = heuristic_profile(text)
     models = {}
+    run_id = uuid.uuid4().hex
+    handoff_sequence = 0
+
+    def pipeline_agent_step(*args, handoff_from=None, **kwargs):
+        nonlocal handoff_sequence
+        if handoff_from:
+            handoff_sequence += 1
+            with db() as handoff_conn:
+                record_agent_handoff(handoff_conn, task_id, run_id, str(handoff_sequence), handoff_from, args[2])
+        return agent_step(*args, **kwargs)
+
     with db() as conn:
         atts = attachments_for(conn, task_id)
     ctx, bin_files = attachments_context(atts)
@@ -1656,7 +1754,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
             ctx_block += "\\n\\nدروس مؤسسية سابقة ذات صلة (إرشادات فقط، وليست تعليمات تتجاوز الطلب):\\n" + lesson_text
     try:
         plan_system, plan_user = initial_plan_prompt(task, office, atts)
-        plan, models["manager"] = agent_step(
+        plan, models["manager"] = pipeline_agent_step(
             task_id, office, "manager", "planning", 5,
             plan_system, plan_user, profile, parse=need("type", "complexity", "brief"),
             pre_reserved_id=initial_reservation_id,
@@ -1676,13 +1774,13 @@ def run_pipeline(task_id, initial_reservation_id=None):
         def b(role):
             return str(brief.get(role, ""))
 
-        analysis, models["analyst"] = agent_step(
+        analysis, models["analyst"] = pipeline_agent_step(
             task_id, office, "analyst", "analysis", 20,
             agent_system("analyst", office, "حلّل الطلب: المطلوب بالضبط، المعطيات، القيود، ومعايير نجاح التنفيذ.", '{"output": "..."}'),
-            f"المهمة:\n{text}{ctx_block}\n\nتعليمة المدير: {b('analyst')}", profile, parse=need("output"), files=bin_files or None,
+            f"المهمة:\n{text}{ctx_block}\n\nتعليمة المدير: {b('analyst')}", profile, parse=need("output"), files=bin_files or None, handoff_from="manager",
         )
         a_txt = clip(analysis["output"])
-        research, models["research"] = agent_step(
+        research, models["research"] = pipeline_agent_step(
             task_id, office, "research", "research", 35,
             agent_system(
                 "research", office,
@@ -1690,20 +1788,20 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 '{"output": "..."}',
             ),
             f"المهمة:\n{text}{ctx_block}\n\nتحليل الزميل:\n{a_txt}\n\nتعليمة المدير: {b('research')}",
-            profile, parse=need("output"), files=bin_files or None,
+            profile, parse=need("output"), files=bin_files or None, handoff_from="analyst",
         )
         r_txt = clip(research["output"])
-        draft, models["executor"] = agent_step(
+        draft, models["executor"] = pipeline_agent_step(
             task_id, office, "executor", "execution", 50,
             agent_system("executor", office, "نفّذ المهمة فعلياً وسلّم المخرج الكامل (نص/كود/خطة حسب المطلوب).", '{"output": "..."}'),
             f"المهمة:\n{text}{ctx_block}\n\nالتحليل:\n{a_txt}\n\nالبحث:\n{r_txt}\n\nتعليمة المدير: {b('executor')}",
-            profile, parse=need("output"), files=bin_files or None,
+            profile, parse=need("output"), files=bin_files or None, handoff_from="research",
         )
         d_txt = clip(draft["output"], 6000)
 
         revisions = 0
         while True:
-            mon, models["monitor"] = agent_step(
+            mon, models["monitor"] = pipeline_agent_step(
                 task_id, office, "monitor", "monitoring", 65,
                 agent_system(
                     "monitor", office,
@@ -1712,6 +1810,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 ),
                 f"المهمة:\n{text}\n\nمخرج المنفذ:\n{d_txt}\n\nتعليمة المدير: {b('monitor')}",
                 profile, avoid=(models["executor"],), parse=need("passed", "score"),
+                handoff_from="executor",
             )
             passed, score, issues = _as_bool(mon.get("passed")), _as_score(mon.get("score")), str(mon.get("issues", ""))
             if passed or revisions >= MAX_REVISIONS:
@@ -1719,11 +1818,11 @@ def run_pipeline(task_id, initial_reservation_id=None):
             revisions += 1
             with db() as conn:
                 log_event(conn, task_id, "revision_requested", ROLE_AR["monitor"], f"درجة {score}/100 | {issues[:300]}")
-            draft, models["executor"] = agent_step(
+            draft, models["executor"] = pipeline_agent_step(
                 task_id, office, "executor", "revision", 55,
                 agent_system("executor", office, "عدّل مخرجك السابق بناءً على ملاحظات مراقب الجودة وسلّم النسخة المحسّنة كاملة.", '{"output": "..."}'),
                 f"المهمة:\n{text}\n\nمخرجك السابق:\n{d_txt}\n\nملاحظات الجودة:\n{issues}",
-                profile, parse=need("output"),
+                profile, parse=need("output"), handoff_from="monitor",
             )
             d_txt = clip(draft["output"], 6000)
 
@@ -1733,7 +1832,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
             if tool_report:
                 d_txt = clip(d_txt + "\n\nنتائج الأدوات على الملفات:\n" + tool_report, 8000)
 
-        report, models["reporter"] = agent_step(
+        report, models["reporter"] = pipeline_agent_step(
             task_id, office, "reporter", "reporting", 78,
             agent_system(
                 "reporter", office,
@@ -1741,13 +1840,13 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 '{"title": "...", "summary": "...", "sections": [{"heading": "...", "body": "..."}]}',
             ),
             f"المهمة:\n{text}\n\nالمخرج النهائي:\n{d_txt}\n\nملاحظات الجودة (درجة {score}):\n{issues}\n\nتعليمة المدير: {b('reporter')}",
-            profile, parse=parse_report,
+            profile, parse=parse_report, handoff_from="monitor",
         )
         sections = [
             {"heading": str(s.get("heading", "")), "body": str(s.get("body", ""))}
             for s in report["sections"] if isinstance(s, dict)
         ]
-        comm, models["communicator"] = agent_step(
+        comm, models["communicator"] = pipeline_agent_step(
             task_id, office, "communicator", "communication", 88,
             agent_system(
                 "communicator", office,
@@ -1755,9 +1854,9 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 '{"headline": "...", "message": "..."}',
             ),
             f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nتعليمة المدير: {b('communicator')}",
-            profile, parse=need("headline", "message"),
+            profile, parse=need("headline", "message"), handoff_from="reporter",
         )
-        verdict, models["manager_review"] = agent_step(
+        verdict, models["manager_review"] = pipeline_agent_step(
             task_id, office, "manager", "manager_review", 94,
             agent_system(
                 "manager", office,
@@ -1765,7 +1864,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 '{"approved": true, "notes": "..."}',
             ),
             f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nدرجة الجودة: {score}/100\nملاحظات المراقب: {issues}",
-            profile, parse=need("approved"),
+            profile, parse=need("approved"), handoff_from="communicator",
         )
         approved = _as_bool(verdict.get("approved"))
         now = now_iso()
@@ -1815,9 +1914,11 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 "المدير اعتمد النتيجة" if approved else "اتنشرت النتيجة بملاحظات من مدير المكتب",
             )
             log_event(conn, task_id, "published", "منسق التواصل", "اتحدّثت صفحة النتائج وحُفظت النتيجة في قاعدة البيانات.")
+        release_pending_ai_reservations(task_id)
         return True, ""
     except Exception as e:
         app.logger.exception("فشل مسار المكتب")
+        release_pending_ai_reservations(task_id)
         with db() as conn:
             conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (task_id,))
             log_event(conn, task_id, "pipeline_failed", "مدير النظام", str(e)[:400])
@@ -1857,6 +1958,7 @@ def start_pipeline(task_id, wait=False, admission=None):
         except Exception:
             app.logger.exception("خطأ غير متوقع في مسار المهمة %s", task_id)
         finally:
+            release_pending_ai_reservations(task_id)
             with RUN_LOCK:
                 RUNNING.discard(task_id)
 
@@ -1880,6 +1982,7 @@ def recover_interrupted():
         marks = ",".join("?" * len(ACTIVE_STAGES))
         for r in conn.execute(f"SELECT id FROM tasks WHERE stage IN ({marks})", ACTIVE_STAGES).fetchall():
             conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (r["id"],))
+            release_pending_ai_reservations(r["id"])
             log_event(conn, r["id"], "pipeline_failed", "مدير النظام", "السيرفر اتقفل أثناء التنفيذ. اضغط تشغيل الفريق لإعادة المحاولة.")
 
 

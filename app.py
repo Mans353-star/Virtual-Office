@@ -45,7 +45,7 @@ _AUTH_FAILURES = {}
 _AUTH_MAX_FAILURES = 5
 _AUTH_LOCK_SECONDS = 15 * 60
 TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"))
-TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenant_registry.sqlite3"))
+TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(TENANT_DATA_DIR, "registry.sqlite3"))
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
 init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
 
@@ -92,6 +92,11 @@ def require_owner_session():
 @app.route("/api/auth/session", methods=["GET"])
 def auth_session():
     authenticated = bool(session.get("mintora_authenticated"))
+    if authenticated and session.get("tenant_id") != "legacy":
+        authenticated = validate_user_session(
+            TENANT_REGISTRY_PATH, session.get("tenant_id"),
+            session.get("tenant_user_id"), session.get("tenant_token_version", -1),
+        )
     return jsonify(
         authenticated=authenticated,
         username=session.get("tenant_email") or (app.config["ADMIN_USERNAME"] if authenticated else None),
@@ -114,6 +119,8 @@ def auth_login():
         return jsonify(error="محاولات دخول كثيرة. انتظر قليلاً ثم حاول مرة أخرى.", code="login_rate_limited"), 429
     account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
     legacy_valid = bool(password_hash) and username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
+    if not account and not password_hash and username == app.config["ADMIN_USERNAME"]:
+        return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
     if not account and not legacy_valid:
         failures += 1
         _AUTH_FAILURES[address] = (0, now + _AUTH_LOCK_SECONDS) if failures >= _AUTH_MAX_FAILURES else (failures, 0)
@@ -2073,7 +2080,7 @@ def start_pipeline(task_id, wait=False, admission=None):
         else:
             app.logger.exception("تعذر حجز تشغيل المهمة %s", task_id)
         with RUN_LOCK:
-            RUNNING.discard(task_id)
+            RUNNING.discard(run_key)
         return False
 
     def job():

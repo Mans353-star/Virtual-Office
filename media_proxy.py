@@ -97,7 +97,8 @@ class MediaJobStore:
                 (tenant_id, idempotency_key),
             ).fetchone()
             if row:
-                if row["source_ref_json"] != payload or row["task_id"] != task_id:
+                if (row["source_ref_json"] != payload or row["task_id"] != task_id
+                        or row["office_id"] != office_id):
                     raise ValueError("Idempotency key was already used for a different media request")
                 return dict(row)
             job_id = uuid.uuid4().hex
@@ -157,6 +158,17 @@ class MediaJobStore:
         if not isinstance(manifest, dict):
             raise ValueError("manifest must be an object")
         with _connect(self.db_path) as conn:
+            job = conn.execute(
+                "SELECT tenant_id,task_id FROM media_jobs "
+                "WHERE job_id=? AND worker_id=? AND status='processing'",
+                (job_id, worker_id),
+            ).fetchone()
+            if not job:
+                return False
+            if manifest.get("tenant_id") != job["tenant_id"]:
+                raise PermissionError("Media manifest tenant does not match the claimed job")
+            if manifest.get("media_id") and str(manifest.get("media_id")) != str(job["task_id"]):
+                raise ValueError("Media manifest task identity does not match the claimed job")
             cur = conn.execute(
                 """UPDATE media_jobs SET status='ready',manifest_json=?,error=NULL,
                    worker_id=NULL,lease_expires_at=NULL,updated_at=?
@@ -319,7 +331,7 @@ def extract_keyframes(
     pattern = out_dir / "frame-%03d.webp"
     result = subprocess.run(
         [binary, "-hide_banner", "-loglevel", "error", "-i", str(source),
-         "-vf", "select='gt(scene,0.30)',scale=640:-2", "-fps_mode", "vfr",
+         "-vf", "select='gt(scene,0.30)',showinfo,scale=640:-2", "-fps_mode", "vfr",
          "-frames:v", str(int(max_frames)), str(pattern)],
         capture_output=True, text=True, timeout=300, check=False,
     )
@@ -327,7 +339,23 @@ def extract_keyframes(
         shutil.rmtree(out_dir, ignore_errors=True)
         raise RuntimeError("Keyframe extraction failed: " + result.stderr[-300:])
     files = sorted(out_dir.glob("frame-*.webp"))
-    return [{"reference": str(path), "timestamp_seconds": None} for path in files]
+    timestamps = [
+        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\\.[0-9]+)?)", result.stderr)
+    ]
+    if not files:
+        fallback = out_dir / "frame-001.webp"
+        fallback_result = subprocess.run(
+            [binary, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+             "-frames:v", "1", str(fallback)],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        if fallback_result.returncode == 0 and fallback.is_file():
+            files = [fallback]
+            timestamps = [0.0]
+    return [
+        {"reference": str(path), "timestamp_seconds": timestamps[index] if index < len(timestamps) else 0.0}
+        for index, path in enumerate(files)
+    ]
 
 
 def analyze_luminance(source_path: str | Path) -> dict:
@@ -471,8 +499,9 @@ def build_media_manifest(
     transcript: list[dict] | None = None, status: str = "ready",
     suggested_actions: list[str] | None = None,
 ) -> dict:
-    if not media_id or not tenant_id or not isinstance(source, dict) or not source.get("object_id"):
-        raise ValueError("Media identity, tenant, and source object reference are required")
+    if (not media_id or not tenant_id or not isinstance(source, dict)
+            or not source.get("provider") or not source.get("object_id")):
+        raise ValueError("Media identity, tenant, provider, and source object reference are required")
     if status not in MEDIA_STATES:
         raise ValueError("Invalid media processing status")
     if not isinstance(probe, dict) or float(probe.get("duration_seconds") or 0) <= 0:

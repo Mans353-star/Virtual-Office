@@ -335,7 +335,7 @@ def extract_keyframes(
     )
     files = sorted(out_dir.glob("frame-*.jpg"))
     timestamps = [
-        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\\.[0-9]+)?)", result.stderr)
+        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\.[0-9]+)?)", result.stderr)
     ]
     if result.returncode and files:
         shutil.rmtree(out_dir, ignore_errors=True)

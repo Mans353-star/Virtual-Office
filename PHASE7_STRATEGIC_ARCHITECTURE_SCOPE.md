@@ -1,7 +1,7 @@
 # MINTORA — Phase 7 Strategic Architecture Scope
 
-**Status:** SPECIFICATION RECORDED — NOT IMPLEMENTED  
-**Prerequisite:** Phase 6 production-readiness blockers must be closed or explicitly accepted before Phase 7 implementation.  
+**Status:** PARTIALLY IMPLEMENTED — LOCAL/TEST ONLY; NOT PRODUCTION READY  
+**Prerequisite:** Phase 6 is closed for local-first development. Its production, billing, offsite-backup, live-integration, and independent-security gates remain open and must stay disabled until verified.  
 **Working branch:** `mintora-security-audit-hardening`  
 **Protected boundary:** Do not modify `main`, merge, deploy, or activate live customer services as part of this scope.
 
@@ -163,7 +163,15 @@ Required JSON Schemas:
 - `office_references.json`
 - `access_grant.json`
 
-These modules and schemas are **not present merely because they are listed here**. They must be implemented against the actual repository interfaces, with migrations and tests, in a later approved implementation pass.
+The following modules and schemas now exist on the working branch and have unit/integration coverage. Their presence does not mean every provider, worker, or production workflow is connected:
+- cloud_access.py: signed-URL validation with public-DNS checks and pinned HTTPS connections, explicit host/MIME allowlists, revocable scoped grants, write-grant approval IDs, audit records, and temporary-file cleanup.
+- media_proxy.py: ffprobe validation, proxy generation, keyframe extraction, adaptive brightness/audio normalization, optional stabilization, render verification, and a SQLite leased/idempotent media job store.
+- media_worker.py: single-host worker loop with leases/heartbeats, tenant-confined local-file resolver, manifest creation, and transcript/manifest indexing.
+- google_drive_adapter.py: selected-file Google Drive API read adapter using a short-lived OAuth access token and an injected grant validator/token provider. OAuth consent, token vault/refresh, write-back, and offsite backup upload are not yet connected.
+- search_index.py: tenant/office-filtered FTS5 indexing and search for task results, media manifests/transcripts, approved office references, and approved institutional lessons.
+- office_reference_registry.py: 14-office registry loading, approved/candidate separation, prompt construction, and reference-use audit records.
+
+Schemas and fixtures are present under schemas/, with tests for tenant scope, SSRF boundaries, malformed media, queue recovery, and search isolation.
 
 ## 9. AI Router integration
 
@@ -277,3 +285,44 @@ Every video deliverable produced by the editing office must pass through a post-
 8. Keep mobile builds and independent penetration testing as external release gates until the required source and test scope are supplied.
 
 A feature may be developed with deterministic fixtures and mocked cloud/provider services, but it must remain disabled for real customer data or live billing until its external credentials and release gates are verified.
+
+## 17. Implementation progress and remaining gates (2026-12-24)
+
+### Implemented on the working branch
+
+- **Dynamic agent routing:** the Manager planning response now carries routing_confidence. A simple/low task with confidence >= 0.85 uses the Manager/router plus one executor; a deterministic 15% task-ID sample also invokes the monitor for light QA. Other tasks retain the full multi-agent path.
+- **Scored QA:** medium/complex tasks use a 100-point rubric (accuracy 25, completeness 25, constraints 20, clarity 15, security/data safety 15), with configurable min_score, revision attempts, and root-cause capture. File deliverables are blocked unless both QA and manager approval pass.
+- **FFmpeg final pass:** every edited video deliverable from the editing office is passed through a final FFmpeg enhancement/verification step before saving. It applies bounded luminance correction, audio loudness normalization, and stabilization when the FFmpeg filter is available. Requested visual effects remain task/preset driven; this is not a blanket filter chain.
+- **Media queue/API:** POST /api/media/jobs and GET /api/media/jobs/<job_id> provide tenant-scoped local-file job enqueue/status. The standalone media_worker CLI processes queued jobs. The HTTP enqueue route intentionally rejects arbitrary URLs and non-local providers until cloud grants and a provider resolver are connected.
+- **Google Drive read adapter:** a file-ID-based read adapter exists and accepts an injected token provider and grant validator. It does not implement the OAuth consent callback, encrypted refresh-token vault, or Google Drive upload/write API.
+- **Search:** /api/search queries the current tenant database and exact office scope. The AI pipeline indexes approved office references before retrieval, approved task results after publication, and institutional lessons when present. Media worker indexes manifest metadata and supplied transcript segments.
+- **References:** the registry has 14 office entries. Official Python/Flask/pytest/FFmpeg/OWASP sources are approved where reviewed; other office-specific entries, including awesome-design-md, remain candidates and are explicitly marked unapproved in agent prompts. Candidate references cannot be recorded as approved usage.
+- **Cloud primitives:** read grants are scoped to tenant/task/office/agent/object and expire/revoke; write grants require an approval ID. Signed URL retrieval requires explicit host and MIME allowlists and pins DNS-resolved public addresses. The Google Drive adapter is read-only.
+
+### Last verified CI baseline
+
+GitHub Actions run #389 on commit 8328998c2e21499cc3319e62c06becb191f1ba36 completed successfully:
+- 139 pytest tests passed.
+- Aggregate coverage was 90.17%; media_worker.py was 84%.
+- HTML and inline JavaScript checks, Python compilation, application integration self-tests, Ruff, and Bandit passed.
+
+The direct-routing and scored-QA changes were added after that baseline and must be validated by a newer CI run before they can be called verified. Do not treat the earlier run as proof of those later changes.
+
+### Still not implemented or not live-verified
+
+1. **Google Drive account setup:** OAuth consent flow, Google Picker/file selection, encrypted per-tenant refresh-token storage, token refresh/revocation, and live sandbox verification.
+2. **Cloud write and backup:** Drive upload/write-back, the separate owner backup Drive integration, scheduled offsite backups, retention, key recovery/rotation, and full restore drill. The write-grant primitive is not an upload implementation.
+3. **External media worker:** the media API currently accepts local tenant files only. Google Drive resolver injection is available as a seam but is not wired to the HTTP route or a running service. No systemd worker service is installed.
+4. **Transcription:** the manifest supports timestamped transcript segments and the index can search them, but no speech-to-text provider is connected; current worker accepts transcript data supplied by its resolver.
+5. **Media QA depth:** stream presence, duration, sync, and output integrity checks exist. Automated black-frame/freeze detection, clipping/loudness acceptance thresholds, noise/color-cast analysis, and adaptive effect selection need more tests and stricter policy.
+6. **Reference coverage:** candidate references exist for the 14 offices, but most have not been independently reviewed/approved. The AI records reference IDs when supplied; mandatory QA rejection when a medium/complex task omits approved references still needs enforcement.
+7. **Search coverage:** task results, media manifests/transcripts, office references, and institutional lessons are indexed. Approved error records and index deletion/rebuild synchronization still need implementation and tests.
+8. **Critical human gate:** no complete approval workflow yet for financial, legal, security-sensitive, permanent deletion, external publication, permission escalation, or other irreversible actions.
+9. **Trial and conversion:** first_package_activation_at, seven-day trial enforcement, 14-day activation window, and conversion-velocity tracking are not yet implemented/verified.
+10. **Financial and live integrations:** tenant wallet/usage ledger, price-versioned provider costs, payment sandbox, WhatsApp sandbox/signature verification, and real provider spend controls remain Phase 6/external gates.
+11. **Demo tenants and admin separation:** exactly three deterministic demo tenants, demo seeding safeguards, independent admin application/data plane, and MFA still require dedicated acceptance tests.
+12. **Provider/model reality:** Gemini/Qwen/DeepSeek/Flux allocations, model availability, prompt caching, provider fallback/cooldown, and actual hardware capacity must be validated against configured providers and secrets.
+
+### Release decision
+
+Phase 7 is **not complete**. The local implementation foundation is in place, but Google Drive live OAuth, cloud write/backup, external media processing, transcription, critical human approval, trial/billing, and the remaining search/reference QA gates are still open. Continue only on mintora-security-audit-hardening; do not merge, deploy, touch main, or enable live customer data/billing without explicit authorization and the required verification evidence.

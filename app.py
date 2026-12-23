@@ -22,7 +22,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context
 from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
-    validate_user_session, active_tenant_db_paths, suspend_tenant,
+    validate_user_session, active_tenant_db_paths, suspend_tenant,\n    list_tenants, set_tenant_status, reset_user_password, change_user_password,
 )
 from mintora_security import install_security, upload_content_problem
 
@@ -162,6 +162,59 @@ def admin_create_tenant():
             return jsonify(error="تعذر تجهيز مساحة العميل؛ تم إيقاف الحساب. راجع سجل الخادم."), 500
         return jsonify(ok=True, tenant_id=tenant["tenant_id"], email=tenant["email"], name=tenant["name"]), 201
     except (ValueError, sqlite3.IntegrityError) as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/admin/tenants", methods=["GET"])
+def admin_list_tenants():
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="غير مصرح بعرض حسابات العملاء."), 403
+    return jsonify(tenants=list_tenants(TENANT_REGISTRY_PATH))
+
+
+@app.route("/api/admin/tenants/<tenant_id>/status", methods=["PATCH"])
+def admin_update_tenant_status(tenant_id):
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="غير مصرح بتعديل حالة حسابات العملاء."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        if not set_tenant_status(TENANT_REGISTRY_PATH, tenant_id, data.get("status")):
+            return jsonify(error="حساب العميل غير موجود."), 404
+        return jsonify(ok=True, tenant_id=tenant_id, status=data["status"])
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/admin/tenants/<tenant_id>/users/<user_id>/password", methods=["POST"])
+def admin_reset_tenant_user_password(tenant_id, user_id):
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="غير مصرح بإعادة تعيين كلمات المرور."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        if not reset_user_password(TENANT_REGISTRY_PATH, tenant_id, user_id, data.get("new_password")):
+            return jsonify(error="المستخدم غير موجود أو غير نشط."), 404
+        return jsonify(ok=True, sessions_revoked=True)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/account/password", methods=["POST"])
+def account_change_password():
+    if session.get("tenant_id") in (None, "legacy"):
+        return jsonify(error="هذه الخدمة متاحة لحسابات العملاء فقط."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        changed = change_user_password(
+            TENANT_REGISTRY_PATH, session.get("tenant_id"), session.get("tenant_user_id"),
+            data.get("current_password"), data.get("new_password"),
+        )
+        if not changed:
+            return jsonify(error="كلمة المرور الحالية غير صحيحة."), 403
+        session.clear()
+        response = jsonify(ok=True, authenticated=False, reauthentication_required=True)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
 

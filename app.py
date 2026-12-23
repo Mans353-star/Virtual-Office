@@ -18,10 +18,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 import hmac
 from secrets import token_hex, token_urlsafe
-from dotenv import load_dotenv
-
-# Load local secrets before reading any MINTORA_* or provider environment settings.
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), override=False)
+import mintora_env
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context

@@ -3,7 +3,7 @@ import sqlite3
 from cryptography.fernet import Fernet
 import pytest
 
-from mintora_backup import backup_database, restore_to_staging, verify_backup
+from mintora_backup import backup_database, main, restore_to_staging, verify_backup
 
 
 def _create_source(path, use_wal=False):
@@ -71,3 +71,36 @@ def test_registry_backup_and_staging_restore(tmp_path):
     assert metadata["tenant_id"] == "registry"
     assert restored.name == "registry.sqlite3"
     assert tenant_count == 1
+
+
+
+def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypatch):
+    data_dir = tmp_path / "tenants"
+    tenant_id = "f" * 32
+    tenant_dir = data_dir / tenant_id
+    tenant_dir.mkdir(parents=True)
+    tenant_db = tenant_dir / "office.db"
+    _create_source(tenant_db)
+    registry = data_dir / "registry.sqlite3"
+    with sqlite3.connect(registry) as conn:
+        conn.execute(
+            "CREATE TABLE tenants (id TEXT PRIMARY KEY, db_path TEXT NOT NULL, created_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO tenants(id, db_path, created_at) VALUES(?, ?, ?)",
+            (tenant_id, str(tenant_db), "2026-12-23T00:00:00Z"),
+        )
+    key = Fernet.generate_key()
+    backup_root = tmp_path / "backups"
+    monkeypatch.setenv("MINTORA_BACKUP_ENCRYPTION_KEY", key.decode("ascii"))
+    monkeypatch.setenv("MINTORA_TENANT_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("MINTORA_TENANT_REGISTRY_PATH", str(registry))
+    monkeypatch.setenv("MINTORA_BACKUP_DIR", str(backup_root))
+
+    assert main(["backup", "--all"]) == 0
+    registry_files = list((backup_root / "registry").glob("*.fernet"))
+    tenant_files = list((backup_root / tenant_id).glob("*.fernet"))
+    assert len(registry_files) == 1
+    assert len(tenant_files) == 1
+    assert verify_backup(registry_files[0], "registry", key)["tenant_id"] == "registry"
+    assert verify_backup(tenant_files[0], tenant_id, key)["tenant_id"] == tenant_id

@@ -53,6 +53,22 @@ def validate_environment(values: dict, project_dir: Path = PROJECT_DIR):
         errors.append("Flask is missing; run: python -m pip install -r requirements.txt")
     if not _module_exists("dotenv"):
         errors.append("python-dotenv is missing; run: python -m pip install -r requirements.txt")
+    if not _module_exists("cryptography.fernet"):
+        errors.append("cryptography is missing for encrypted tenant backups; run: python -m pip install -r requirements.txt")
+
+    backup_key = str(values.get("MINTORA_BACKUP_ENCRYPTION_KEY") or "").strip()
+    if not backup_key:
+        message = "MINTORA_BACKUP_ENCRYPTION_KEY is missing; encrypted backups cannot run."
+        if environment == "production":
+            errors.append(message)
+        else:
+            warnings.append(message)
+    else:
+        try:
+            from cryptography.fernet import Fernet
+            Fernet(backup_key.encode("ascii"))
+        except (ImportError, ValueError, UnicodeEncodeError):
+            errors.append("MINTORA_BACKUP_ENCRYPTION_KEY is not a valid Fernet key.")
 
     provider_modules = {
         "GEMINI_API_KEY": "google.genai",
@@ -90,7 +106,7 @@ def main() -> int:
     keys = (
         "MINTORA_ENV", "MINTORA_ADMIN_PASSWORD_HASH", "MINTORA_SESSION_SECRET",
         "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-        "MINTORA_TASK_LEASE_SECONDS", "MINTORA_TENANT_DATA_DIR",
+        "MINTORA_TASK_LEASE_SECONDS", "MINTORA_TENANT_DATA_DIR", "MINTORA_BACKUP_ENCRYPTION_KEY",
     )
     # Match load_dotenv(override=False): even an explicitly empty shell variable wins.
     values = {
@@ -103,6 +119,7 @@ def main() -> int:
     print(f".env file: {'found' if env_path.is_file() else 'not found (shell variables may be used)'}")
     print(f"Admin password hash: {'configured' if values['MINTORA_ADMIN_PASSWORD_HASH'] else 'missing'}")
     print(f"AI providers configured: {', '.join(configured) if configured else 'none'}")
+    print(f"Backup encryption key: {'configured' if values['MINTORA_BACKUP_ENCRYPTION_KEY'] else 'missing'}")
     for warning in warnings:
         print(f"WARNING: {warning}")
     for error in errors:

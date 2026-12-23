@@ -400,3 +400,58 @@ def test_critical_task_with_failed_qa_is_blocked_before_human_approval(tmp_path,
     assert rendered["quality"]["passed"] is False
     assert rendered["critical_gate"]["status"] == "blocked_by_qa"
     assert rendered["approved"] is False
+
+
+def test_approved_critical_task_generates_local_deliverables_after_approval(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+
+    db_path = tmp_path / "approval-output.sqlite3"
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(db_path))
+    monkeypatch.setattr(mintora_app, "current_tenant_db_path", lambda: str(db_path))
+    monkeypatch.setitem(mintora_app.app.config, "TESTING", True)
+    mintora_app.init_db(str(db_path))
+    office = {"id": 4, "slug": "editing_design", "specialty": "المونتاج"}
+    structured = {"draft": {"output": "Approved video draft"}, "profile": {"type": "creative"}}
+    with sqlite3.connect(db_path) as conn:
+        office_id = conn.execute(
+            "SELECT id FROM offices WHERE slug='editing_design'"
+        ).fetchone()[0]
+        cursor = conn.execute(
+            """INSERT INTO tasks
+               (desk_id,title,description,result,result_json,status,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (
+                office_id, "مخرج حساس", "نشر خارجي", "نتيجة معتمدة",
+                json.dumps(structured, ensure_ascii=False), "done",
+                "2026-12-24T00:00:00+00:00",
+            ),
+        )
+        task_id = cursor.lastrowid
+        conn.execute(
+            """INSERT INTO human_approvals
+               (task_id,scope,reason,status,created_at)
+               VALUES(?,?,?,'pending',?)""",
+            (task_id, f"task:{task_id}:office:editing_design",
+             "نشر خارجي", "2026-12-24T00:00:00+00:00"),
+        )
+    monkeypatch.setattr(mintora_app, "check_office_exists", lambda *_args: office)
+    monkeypatch.setattr(mintora_app, "attachments_for", lambda *_args: [{"name": "clip.mp4"}])
+    delivered = []
+    monkeypatch.setattr(
+        mintora_app, "build_deliverables",
+        lambda *args: delivered.append(args),
+    )
+    client = mintora_app.app.test_client()
+    with client.session_transaction() as session:
+        session["mintora_authenticated"] = True
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "owner"
+        session["username"] = "owner-1"
+    response = client.post(
+        f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
+    )
+    assert response.status_code == 200
+    assert response.get_json()["deliverables_status"] == "created"
+    assert len(delivered) == 1
+    assert delivered[0][5] == "Approved video draft"

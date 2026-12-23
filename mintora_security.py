@@ -1,5 +1,7 @@
 """Defense-in-depth request hardening for Mintora's Flask API."""
 import json
+import hashlib
+import sqlite3
 import math
 import os
 import re
@@ -18,8 +20,136 @@ MAX_ID = 9_223_372_036_854_775_807
 MAX_JSON_BYTES = int(os.environ.get("MINTORA_MAX_JSON_BYTES", "1048576"))
 MAX_TEXT_CHARS = int(os.environ.get("MINTORA_MAX_INPUT_CHARS", "20000"))
 WRITE_LIMIT = int(os.environ.get("MINTORA_RATE_LIMIT", "300"))
-_RATE_LOCK = threading.Lock()
-_RATE = {}
+_RATE_DB_LOCK = threading.Lock()
+_RATE_DATA_DIR = os.environ.get(
+    "MINTORA_TENANT_DATA_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"),
+)
+RATE_LIMIT_DB = os.environ.get(
+    "MINTORA_RATE_LIMIT_DB",
+    os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(_RATE_DATA_DIR, "registry.sqlite3")),
+)
+_AUTH_MAX_FAILURES = 5
+_AUTH_WINDOW_SECONDS = 15 * 60
+
+
+def _ensure_rate_db():
+    directory = os.path.dirname(os.path.abspath(RATE_LIMIT_DB))
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    with _RATE_DB_LOCK:
+        with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
+            conn.execute("PRAGMA busy_timeout=15000")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS mintora_rate_events ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, bucket_key TEXT NOT NULL, created_at REAL NOT NULL)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mintora_rate_events_bucket_time "
+                "ON mintora_rate_events(bucket_key, created_at)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS mintora_auth_failures ("
+                "bucket_key TEXT PRIMARY KEY, failures INTEGER NOT NULL, "
+                "window_started_at REAL NOT NULL, blocked_until REAL NOT NULL)"
+            )
+        try:
+            os.chmod(RATE_LIMIT_DB, 0o600)
+        except OSError:
+            pass
+
+
+def _rate_bucket(scope, identity):
+    value = f"{scope}\\0{str(identity or '').strip().casefold()}"
+    return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+
+
+def consume_rate_limit(scope, identity, limit, window_seconds=60):
+    """Atomically enforce a single-host, multi-process rate limit using SQLite."""
+    if limit <= 0:
+        return True
+    now = time.time()
+    key = _rate_bucket(scope, identity)
+    try:
+        _ensure_rate_db()
+        with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
+            conn.execute("PRAGMA busy_timeout=15000")
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM mintora_rate_events WHERE created_at < ?",
+                (now - max(float(window_seconds), 3600.0),),
+            )
+            count = conn.execute(
+                "SELECT COUNT(*) FROM mintora_rate_events WHERE bucket_key=? AND created_at>?",
+                (key, now - float(window_seconds)),
+            ).fetchone()[0]
+            if count >= int(limit):
+                conn.commit()
+                return False
+            conn.execute(
+                "INSERT INTO mintora_rate_events(bucket_key, created_at) VALUES (?, ?)",
+                (key, now),
+            )
+            conn.commit()
+            return True
+    except (OSError, sqlite3.Error, ValueError):
+        # Fail closed if the shared limiter cannot be reached.
+        return False
+
+
+def login_is_blocked(username):
+    key = _rate_bucket("login-account", str(username or "").strip())
+    try:
+        _ensure_rate_db()
+        with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
+            conn.execute("PRAGMA busy_timeout=15000")
+            row = conn.execute(
+                "SELECT blocked_until FROM mintora_auth_failures WHERE bucket_key=?",
+                (key,),
+            ).fetchone()
+        return bool(row and float(row[0]) > time.time())
+    except (OSError, sqlite3.Error, ValueError):
+        return True
+
+
+def record_login_failure(username):
+    key = _rate_bucket("login-account", str(username or "").strip())
+    now = time.time()
+    try:
+        _ensure_rate_db()
+        with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
+            conn.execute("PRAGMA busy_timeout=15000")
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT failures, window_started_at FROM mintora_auth_failures WHERE bucket_key=?",
+                (key,),
+            ).fetchone()
+            if row and now - float(row[1]) < _AUTH_WINDOW_SECONDS:
+                failures = int(row[0]) + 1
+                started = float(row[1])
+            else:
+                failures = 1
+                started = now
+            blocked_until = now + _AUTH_WINDOW_SECONDS if failures >= _AUTH_MAX_FAILURES else 0
+            conn.execute(
+                "INSERT OR REPLACE INTO mintora_auth_failures "
+                "(bucket_key, failures, window_started_at, blocked_until) VALUES (?, ?, ?, ?)",
+                (key, failures, started, blocked_until),
+            )
+            conn.commit()
+    except (OSError, sqlite3.Error, ValueError):
+        return False
+    return True
+
+
+def clear_login_failures(username):
+    key = _rate_bucket("login-account", str(username or "").strip())
+    try:
+        _ensure_rate_db()
+        with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
+            conn.execute("DELETE FROM mintora_auth_failures WHERE bucket_key=?", (key,))
+    except (OSError, sqlite3.Error):
+        return False
+    return True
 
 
 def clean_label(value, limit=200):
@@ -149,15 +279,9 @@ def install_security(app):
                 return jsonify(error="طريقة الطلب غير مسموحة."), 405
 
             if req.path not in ("/api/auth/login", "/api/auth/logout"):
-                now = time.monotonic()
                 key = req.remote_addr or "unknown"
-                with _RATE_LOCK:
-                    recent = [stamp for stamp in _RATE.get(key, []) if now - stamp < 60]
-                    if len(recent) >= WRITE_LIMIT:
-                        _RATE[key] = recent
-                        return jsonify(error="طلبات كثيرة. حاول بعد دقيقة."), 429
-                    recent.append(now)
-                    _RATE[key] = recent
+                if not consume_rate_limit("api-write", key, WRITE_LIMIT, 60):
+                    return jsonify(error="طلبات كثيرة. حاول بعد دقيقة."), 429
 
         if req.path.startswith("/api/") and req.method in ("POST", "PUT", "PATCH"):
             if req.is_json:

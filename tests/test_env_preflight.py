@@ -1,4 +1,5 @@
 import env_check
+from cryptography.fernet import Fernet
 
 
 def _valid_values(tmp_path):
@@ -11,6 +12,7 @@ def _valid_values(tmp_path):
         "ANTHROPIC_API_KEY": "",
         "MINTORA_TASK_LEASE_SECONDS": "180",
         "MINTORA_TENANT_DATA_DIR": str(tmp_path / "tenant-data"),
+        "MINTORA_BACKUP_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
     }
 
 
@@ -39,3 +41,20 @@ def test_environment_preflight_requires_strong_production_session_secret(tmp_pat
     values["MINTORA_SESSION_SECRET"] = "short"
     errors, _warnings, _providers = env_check.validate_environment(values, tmp_path)
     assert any("MINTORA_SESSION_SECRET" in error for error in errors)
+
+
+def test_environment_preflight_requires_a_backup_key_in_production(tmp_path, monkeypatch):
+    monkeypatch.setattr(env_check, "_module_exists", lambda _name: True)
+    values = _valid_values(tmp_path)
+    values["MINTORA_ENV"] = "production"
+    values["MINTORA_BACKUP_ENCRYPTION_KEY"] = ""
+    errors, _warnings, _providers = env_check.validate_environment(values, tmp_path)
+    assert any("MINTORA_BACKUP_ENCRYPTION_KEY" in error for error in errors)
+
+
+def test_environment_preflight_rejects_invalid_backup_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(env_check, "_module_exists", lambda _name: True)
+    values = _valid_values(tmp_path)
+    values["MINTORA_BACKUP_ENCRYPTION_KEY"] = "not-a-fernet-key"
+    errors, _warnings, _providers = env_check.validate_environment(values, tmp_path)
+    assert any("valid Fernet key" in error for error in errors)

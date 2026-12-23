@@ -13,6 +13,7 @@ if ROOT not in sys.path:
 
 import app as mintora_app  # noqa: E402
 import mintora_tenants  # noqa: E402
+import mintora_security  # noqa: E402
 
 
 @pytest.fixture
@@ -35,6 +36,7 @@ def tenant_environment(tmp_path, monkeypatch):
     monkeypatch.setattr(mintora_app, "OUTPUT_DIR", str(tmp_path / "legacy-outputs"))
     monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tmp_path / "tenants"))
     monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(tmp_path / "registry.sqlite3"))
+    monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate-limits.sqlite3"))
     mintora_tenants.init_registry(mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR)
     mintora_app.app.config.update(
         SECRET_KEY="tenant-isolation-test-secret",
@@ -42,7 +44,6 @@ def tenant_environment(tmp_path, monkeypatch):
         ADMIN_PASSWORD_HASH=generate_password_hash("legacy-admin-password"),
         TESTING=False,
     )
-    mintora_app._AUTH_FAILURES.clear()
     mintora_app.init_db()
     yield
     mintora_app._AUTH_FAILURES.clear()

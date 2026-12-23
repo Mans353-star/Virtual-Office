@@ -1,0 +1,327 @@
+"""Tenant-scoped temporary cloud access and SSRF-safe signed URL downloads.
+
+Provider OAuth adapters should exchange provider file IDs for short-lived grants.
+This module deliberately does not accept arbitrary redirects or persist bearer URLs.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import http.client
+import ipaddress
+import json
+import os
+import secrets
+import shutil
+import socket
+import sqlite3
+import ssl
+import tempfile
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _stamp(value: datetime | None = None) -> str:
+    return (value or _utc_now()).isoformat(timespec="seconds")
+
+
+def _connect(db_path: str | Path) -> sqlite3.Connection:
+    path = Path(db_path).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_access_db(db_path: str | Path) -> None:
+    with _connect(db_path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_access_grants (
+                grant_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                task_id TEXT NOT NULL,
+                office_id TEXT NOT NULL,
+                agent_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                object_id TEXT NOT NULL,
+                permission TEXT NOT NULL CHECK(permission IN ('read','write')),
+                token_hash TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_grants_scope
+                ON cloud_access_grants(tenant_id, task_id, expires_at);
+            CREATE TABLE IF NOT EXISTS cloud_access_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                grant_id TEXT,
+                tenant_id TEXT NOT NULL,
+                task_id TEXT NOT NULL,
+                office_id TEXT NOT NULL,
+                agent_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                object_id TEXT NOT NULL,
+                permission TEXT NOT NULL,
+                action TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_audit_tenant_time
+                ON cloud_access_audit(tenant_id, created_at);
+            """
+        )
+    try:
+        os.chmod(Path(db_path), 0o600)
+    except OSError:
+        pass
+
+
+def _audit(conn: sqlite3.Connection, grant: sqlite3.Row | dict, action: str,
+           outcome: str, detail: str = "") -> None:
+    conn.execute(
+        """INSERT INTO cloud_access_audit
+           (grant_id,tenant_id,task_id,office_id,agent_id,provider,object_id,
+            permission,action,outcome,detail,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            grant["grant_id"], grant["tenant_id"], grant["task_id"],
+            grant["office_id"], grant["agent_id"], grant["provider"],
+            grant["object_id"], grant["permission"], action, outcome,
+            str(detail)[:500], _stamp(),
+        ),
+    )
+
+
+def issue_access_grant(
+    db_path: str | Path,
+    *,
+    tenant_id: str,
+    task_id: str,
+    office_id: str,
+    agent_id: str,
+    provider: str,
+    object_id: str,
+    permission: str = "read",
+    expires_in_seconds: int = 300,
+) -> dict:
+    """Issue a one-time opaque token; only its SHA-256 digest is persisted."""
+    fields = (tenant_id, task_id, office_id, agent_id, provider, object_id)
+    if any(not isinstance(item, str) or not item.strip() for item in fields):
+        raise ValueError("Grant scope fields must be non-empty strings")
+    if permission not in ("read", "write"):
+        raise ValueError("Permission must be read or write")
+    if permission == "write":
+        raise PermissionError("Write grants require a separate human approval workflow")
+    if not 30 <= int(expires_in_seconds) <= 3600:
+        raise ValueError("Grant lifetime must be between 30 and 3600 seconds")
+    token = secrets.token_urlsafe(32)
+    grant_id = uuid.uuid4().hex
+    expires = _utc_now() + timedelta(seconds=int(expires_in_seconds))
+    row = {
+        "grant_id": grant_id, "tenant_id": tenant_id, "task_id": task_id,
+        "office_id": office_id, "agent_id": agent_id, "provider": provider,
+        "object_id": object_id, "permission": permission,
+    }
+    init_access_db(db_path)
+    with _connect(db_path) as conn:
+        conn.execute(
+            """INSERT INTO cloud_access_grants
+               (grant_id,tenant_id,task_id,office_id,agent_id,provider,object_id,
+                permission,token_hash,expires_at,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                grant_id, tenant_id, task_id, office_id, agent_id, provider,
+                object_id, permission, hashlib.sha256(token.encode()).hexdigest(),
+                _stamp(expires), _stamp(),
+            ),
+        )
+        _audit(conn, row, "grant_issued", "success")
+    return {**row, "token": token, "expires_at": _stamp(expires)}
+
+
+def validate_access_grant(
+    db_path: str | Path,
+    *,
+    token: str,
+    tenant_id: str,
+    task_id: str,
+    object_id: str,
+    permission: str = "read",
+) -> bool:
+    if not token:
+        return False
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    init_access_db(db_path)
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM cloud_access_grants WHERE grant_id=("
+            "SELECT grant_id FROM cloud_access_grants WHERE tenant_id=? AND task_id=? "
+            "AND object_id=? AND permission=? AND token_hash=? ORDER BY created_at DESC LIMIT 1)",
+            (tenant_id, task_id, object_id, permission, digest),
+        ).fetchone()
+        if not row:
+            return False
+        ok = (
+            row["revoked_at"] is None
+            and datetime.fromisoformat(row["expires_at"]) > _utc_now()
+            and hmac.compare_digest(row["token_hash"], digest)
+        )
+        _audit(conn, row, "grant_checked", "success" if ok else "denied")
+        return ok
+
+
+def revoke_access_grant(
+    db_path: str | Path, *, grant_id: str, tenant_id: str
+) -> bool:
+    init_access_db(db_path)
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM cloud_access_grants WHERE grant_id=? AND tenant_id=?",
+            (grant_id, tenant_id),
+        ).fetchone()
+        if not row:
+            return False
+        if row["revoked_at"] is None:
+            conn.execute(
+                "UPDATE cloud_access_grants SET revoked_at=? WHERE grant_id=? AND tenant_id=?",
+                (_stamp(), grant_id, tenant_id),
+            )
+        _audit(conn, row, "grant_revoked", "success")
+        return True
+
+
+def _is_public_address(value: str) -> bool:
+    address = ipaddress.ip_address(value)
+    return address.is_global and not (
+        address.is_private or address.is_loopback or address.is_link_local
+        or address.is_multicast or address.is_reserved or address.is_unspecified
+    )
+
+
+def validate_signed_url(url: str, allowed_hosts: set[str] | None = None) -> dict:
+    """Resolve and pin a public HTTPS destination; callers must not follow redirects."""
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Malformed external URL") from exc
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError("Only HTTPS URLs with a hostname are accepted")
+    if parsed.username or parsed.password or parsed.fragment:
+        raise ValueError("Credentials and fragments are not allowed in external URLs")
+    if port not in (None, 443):
+        raise ValueError("Only the standard HTTPS port is allowed")
+    host = parsed.hostname.rstrip(".").lower()
+    if allowed_hosts is not None and host not in {h.lower().rstrip(".") for h in allowed_hosts}:
+        raise ValueError("External host is not allowlisted")
+    try:
+        literal = ipaddress.ip_address(host)
+        addresses = [str(literal)]
+    except ValueError:
+        records = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        addresses = sorted({record[4][0] for record in records})
+    if not addresses or any(not _is_public_address(address) for address in addresses):
+        raise ValueError("External URL resolves to a non-public or unsafe address")
+    target = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+    return {"host": host, "addresses": addresses, "target": target, "port": 443}
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to a previously validated IP while preserving TLS SNI."""
+
+    def __init__(self, host: str, address: str, timeout: float):
+        super().__init__(host, port=443, timeout=timeout, context=ssl.create_default_context())
+        self._pinned_address = address
+
+    def connect(self) -> None:
+        raw = socket.create_connection((self._pinned_address, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+
+def download_signed_url(
+    url: str,
+    temp_root: str | Path,
+    *,
+    max_bytes: int = 500 * 1024 * 1024,
+    timeout: float = 20,
+    allowed_hosts: set[str] | None = None,
+    allowed_content_types: set[str] | None = None,
+) -> dict:
+    """Download one object without redirects, proxy inheritance, or unpinned DNS."""
+    validated = validate_signed_url(url, allowed_hosts)
+    root = Path(temp_root).resolve()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    connection = _PinnedHTTPSConnection(
+        validated["host"], validated["addresses"][0], timeout
+    )
+    path = None
+    try:
+        connection.request(
+            "GET", validated["target"],
+            headers={"Host": validated["host"], "Accept-Encoding": "identity"},
+        )
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"External download returned HTTP {response.status}")
+        content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
+        if allowed_content_types and content_type not in allowed_content_types:
+            raise ValueError("External object content type is not allowed")
+        declared = response.getheader("Content-Length")
+        if declared and int(declared) > max_bytes:
+            raise ValueError("External object exceeds the configured size limit")
+        fd, path = tempfile.mkstemp(prefix="mintora-", suffix=".bin", dir=root)
+        os.chmod(path, 0o600)
+        total = 0
+        with os.fdopen(fd, "wb") as output:
+            while chunk := response.read(1024 * 1024):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("External object exceeds the configured size limit")
+                output.write(chunk)
+        return {"path": path, "size": total, "content_type": content_type,
+                "host": validated["host"]}
+    except Exception:
+        if path and os.path.exists(path):
+            os.unlink(path)
+        raise
+    finally:
+        connection.close()
+
+
+def cleanup_temporary_file(path: str | Path, temp_root: str | Path) -> bool:
+    root = Path(temp_root).resolve()
+    target = Path(path).resolve()
+    try:
+        if os.path.commonpath((str(root), str(target))) != str(root):
+            raise ValueError("Temporary file path escaped its tenant temp directory")
+    except ValueError as exc:
+        raise ValueError("Temporary file path escaped its tenant temp directory") from exc
+    if target.is_symlink():
+        raise ValueError("Refusing to remove a symbolic link")
+    if not target.exists():
+        return False
+    if not target.is_file():
+        raise ValueError("Temporary cleanup target must be a regular file")
+    target.unlink()
+    return True
+
+
+def audit_records(db_path: str | Path, tenant_id: str) -> list[dict]:
+    init_access_db(db_path)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM cloud_access_audit WHERE tenant_id=? ORDER BY id",
+            (tenant_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]

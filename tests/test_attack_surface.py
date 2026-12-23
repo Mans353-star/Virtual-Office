@@ -47,10 +47,10 @@ def _rule_url(rule):
         else:
             values[name] = "test"
     try:
-        url, _ = rule.build(values, append_unknown=False)
+        adapter = mintora_app.app.url_map.bind("127.0.0.1")
+        return adapter.build(rule.endpoint, values, force_external=False)
     except BuildError as exc:
         pytest.fail(f"Cannot build test URL for registered route {rule.rule}: {exc}")
-    return url
 
 
 @pytest.fixture

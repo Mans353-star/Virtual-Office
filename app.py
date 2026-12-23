@@ -2873,6 +2873,19 @@ def create_institutional_lesson():
     return jsonify(ok=True, lesson_id=lesson_id), 201
 
 
+@app.route("/api/tasks/<int:task_id>/human-approval", methods=["GET"])
+def get_task_human_approval(task_id):
+    if session.get("tenant_role") not in ("owner", "superadmin"):
+        return jsonify(error="عرض قرارات الاعتماد متاح لمالك الحساب أو مدير المنصة فقط."), 403
+    with db() as conn:
+        approval = conn.execute(
+            "SELECT * FROM human_approvals WHERE task_id=?", (task_id,)
+        ).fetchone()
+    if not approval:
+        return jsonify(error="لا يوجد سجل اعتماد لهذه المهمة."), 404
+    return jsonify(approval=dict(approval))
+
+
 @app.route("/api/tasks/<int:task_id>/human-approval", methods=["POST"])
 def resolve_task_human_approval(task_id):
     role = session.get("tenant_role")

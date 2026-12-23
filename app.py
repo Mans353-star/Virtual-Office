@@ -361,6 +361,8 @@ def db(db_path=None):
 
 def init_db(db_path=None):
     with db(db_path) as conn:
+        # Serialize schema migrations across WSGI worker processes.
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS offices (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -392,6 +394,10 @@ def init_db(db_path=None):
             conn.execute("ALTER TABLE tasks ADD COLUMN result TEXT")
         if "result_model" not in existing_cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN result_model TEXT")
+        if "worker_id" not in existing_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN worker_id TEXT")
+        if "lease_expires_at" not in existing_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN lease_expires_at REAL")
         office_cols = {r["name"] for r in conn.execute("PRAGMA table_info(offices)").fetchall()}
         for col in ("provider", "model"):
             if col not in office_cols:
@@ -2143,16 +2149,56 @@ def run_pipeline(task_id, initial_reservation_id=None):
 
 RUNNING = set()
 RUN_LOCK = threading.Lock()
+TASK_LEASE_SECONDS = max(60, int(os.environ.get("MINTORA_TASK_LEASE_SECONDS", "180")))
+TASK_HEARTBEAT_SECONDS = max(5, min(60, TASK_LEASE_SECONDS // 3))
 
 
-def claim_task_execution(task_id):
-    """Atomically claim a task in SQLite so separate workers cannot start it twice."""
+def claim_task_execution(task_id, worker_id=None, now=None):
+    """Atomically claim a task across threads and separate WSGI processes."""
+    worker_id = worker_id or uuid.uuid4().hex
+    current_time = time.time() if now is None else float(now)
     with db() as conn:
         cursor = conn.execute(
-            "UPDATE tasks SET status='working' WHERE id=? AND status!='working'",
-            (int(task_id),),
+            """UPDATE tasks
+               SET status='working', worker_id=?, lease_expires_at=?
+               WHERE id=? AND (
+                   status!='working' OR lease_expires_at IS NULL OR lease_expires_at<=?
+               )""",
+            (worker_id, current_time + TASK_LEASE_SECONDS, int(task_id), current_time),
         )
         return cursor.rowcount == 1
+
+
+def renew_task_lease(task_id, worker_id, now=None):
+    current_time = time.time() if now is None else float(now)
+    with db() as conn:
+        cursor = conn.execute(
+            """UPDATE tasks SET lease_expires_at=?
+               WHERE id=? AND worker_id=? AND status='working'""",
+            (current_time + TASK_LEASE_SECONDS, int(task_id), worker_id),
+        )
+        return cursor.rowcount == 1
+
+
+def release_task_lease(task_id, worker_id):
+    with db() as conn:
+        cursor = conn.execute(
+            """UPDATE tasks SET worker_id=NULL, lease_expires_at=NULL
+               WHERE id=? AND worker_id=?""",
+            (int(task_id), worker_id),
+        )
+        return cursor.rowcount == 1
+
+
+def _task_lease_heartbeat(db_path, task_id, worker_id, stop_event):
+    """Keep a live task lease fresh independently of long provider calls."""
+    while not stop_event.wait(TASK_HEARTBEAT_SECONDS):
+        try:
+            with tenant_db_context(db_path):
+                if not renew_task_lease(task_id, worker_id):
+                    return
+        except sqlite3.Error:
+            app.logger.exception("تعذر تجديد حجز تشغيل المهمة %s؛ ستتم إعادة المحاولة", task_id)
 
 
 def start_pipeline(task_id, wait=False, admission=None):
@@ -2163,25 +2209,44 @@ def start_pipeline(task_id, wait=False, admission=None):
             return False
         RUNNING.add(run_key)
 
+    worker_id = uuid.uuid4().hex
     claimed = False
+    heartbeat_stop = threading.Event()
+    heartbeat_thread = None
     try:
-        if not claim_task_execution(task_id):
+        if not claim_task_execution(task_id, worker_id):
             with RUN_LOCK:
                 RUNNING.discard(run_key)
             return False
         claimed = True
+        heartbeat_thread = threading.Thread(
+            target=_task_lease_heartbeat,
+            args=(tenant_path, task_id, worker_id, heartbeat_stop),
+            daemon=True,
+            name=f"mintora-lease-{task_id}",
+        )
+        heartbeat_thread.start()
         initial_reservation_id = preflight_pipeline_tokens(task_id)
         if admission is not None:
             admission["reservation_id"] = initial_reservation_id
     except Exception as e:
         if admission is not None:
             admission["error"] = e
+        heartbeat_stop.set()
+        if heartbeat_thread:
+            heartbeat_thread.join(timeout=2)
         if claimed:
             try:
-                with db() as conn:
-                    conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (task_id,))
-                    log_event(conn, task_id, "ai_budget_rejected", "مدير النظام", str(e)[:300])
-                release_pending_ai_reservations(task_id)
+                with tenant_db_context(tenant_path):
+                    with db() as conn:
+                        conn.execute(
+                            """UPDATE tasks SET status='new', stage='failed', progress=0,
+                               worker_id=NULL, lease_expires_at=NULL
+                               WHERE id=? AND worker_id=?""",
+                            (task_id, worker_id),
+                        )
+                        log_event(conn, task_id, "ai_budget_rejected", "مدير النظام", str(e)[:300])
+                        release_pending_ai_reservations(task_id, conn=conn)
             except sqlite3.Error:
                 app.logger.exception("تعذر تسجيل رفض تشغيل المهمة %s", task_id)
         else:
@@ -2197,14 +2262,18 @@ def start_pipeline(task_id, wait=False, admission=None):
             except Exception:
                 app.logger.exception("خطأ غير متوقع في مسار المهمة %s", task_id)
             finally:
+                heartbeat_stop.set()
+                if heartbeat_thread:
+                    heartbeat_thread.join(timeout=2)
                 release_pending_ai_reservations(task_id)
+                release_task_lease(task_id, worker_id)
                 with RUN_LOCK:
                     RUNNING.discard(run_key)
 
     if wait:
         job()
     else:
-        threading.Thread(target=job, daemon=True).start()
+        threading.Thread(target=job, daemon=True, name=f"mintora-task-{task_id}").start()
     return True
 
 
@@ -2215,18 +2284,47 @@ def start_pipeline_with_result(task_id):
     return started, str(error) if error else None
 
 
-def recover_interrupted():
-    """لو السيرفر اتقفل وسط تنفيذ، نعلّم المهمة كفاشلة عشان تقدر تعيد تشغيلها."""
+def recover_interrupted(now=None):
+    """Recover only expired leases; never reset a task owned by a live worker."""
+    current_time = time.time() if now is None else float(now)
+    marks = ",".join("?" * len(ACTIVE_STAGES))
     with db() as conn:
-        marks = ",".join("?" * len(ACTIVE_STAGES))
-        for r in conn.execute(
-            f"SELECT id FROM tasks WHERE status='working' OR stage IN ({marks})", ACTIVE_STAGES
-        ).fetchall():
-            conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (r["id"],))
-            log_event(conn, r["id"], "pipeline_failed", "مدير النظام", "السيرفر اتقفل أثناء التنفيذ. اضغط تشغيل الفريق لإعادة المحاولة.")
-        # A pending reservation is guaranteed not to have been submitted. Legacy rows
-        # were migrated as charged, so this cannot refund an earlier ambiguous provider call.
-        release_pending_ai_reservations(conn=conn)
+        interrupted = conn.execute(
+            f"""SELECT id FROM tasks
+                WHERE (status='working' OR stage IN ({marks}))
+                  AND (lease_expires_at IS NULL OR lease_expires_at<=?)""",
+            (*ACTIVE_STAGES, current_time),
+        ).fetchall()
+        recovered = 0
+        for row in interrupted:
+            task_id = int(row["id"])
+            cursor = conn.execute(
+                f"""UPDATE tasks
+                    SET status='new', stage='failed', progress=0,
+                        worker_id=NULL, lease_expires_at=NULL
+                    WHERE id=? AND (status='working' OR stage IN ({marks}))
+                      AND (lease_expires_at IS NULL OR lease_expires_at<=?)""",
+                (task_id, *ACTIVE_STAGES, current_time),
+            )
+            if cursor.rowcount:
+                recovered += 1
+                log_event(
+                    conn, task_id, "pipeline_failed", "مدير النظام",
+                    "انتهت مهلة حجز العامل أثناء التنفيذ. اضغط تشغيل الفريق لإعادة المحاولة.",
+                )
+                # Release only reservations belonging to the task proven stale.
+                release_pending_ai_reservations(task_id, conn=conn)
+    return recovered
+
+
+def initialize_runtime():
+    """Initialize legacy and tenant databases, then recover only expired task leases."""
+    init_db()
+    recover_interrupted()
+    for tenant_path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR):
+        with tenant_db_context(tenant_path):
+            init_db(tenant_path)
+            recover_interrupted()
 
 
 # ===================== تقارير للعرض والتنزيل =====================
@@ -4011,12 +4109,7 @@ def run_tests():
 if __name__ == "__main__":
     import sys
 
-    init_db()
-    recover_interrupted()
-    for tenant_path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR):
-        with tenant_db_context(tenant_path):
-            init_db(tenant_path)
-            recover_interrupted()
+    initialize_runtime()
     if "--test" in sys.argv:
         run_tests()
     else:

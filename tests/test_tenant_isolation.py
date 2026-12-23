@@ -233,3 +233,82 @@ def test_uploaded_files_are_private_to_their_tenant(tenant_environment):
             stored = conn.execute("SELECT path FROM attachments WHERE id=?", (file_id,)).fetchone()
     assert stored and os.path.commonpath((os.path.dirname(path_a), stored["path"])) == os.path.dirname(path_a)
     assert os.path.commonpath((os.path.dirname(path_b), stored["path"])) != os.path.dirname(path_b)
+
+
+
+def test_superadmin_can_list_suspend_and_reactivate_tenants(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    listing = admin.get("/api/admin/tenants", headers=admin_headers)
+    assert listing.status_code == 200
+    assert any(row["id"] == tenant["tenant_id"] and row["user_count"] == 1
+               for row in listing.get_json()["tenants"])
+
+    customer = mintora_app.app.test_client()
+    customer_headers = _login(customer, "a@example.test", "Customer-A-password-1")
+    assert customer.get("/api/admin/tenants", headers=customer_headers).status_code == 403
+
+    suspended = admin.patch(
+        f"/api/admin/tenants/{tenant['tenant_id']}/status",
+        json={"status": "suspended"}, headers=admin_headers,
+    )
+    assert suspended.status_code == 200
+    assert customer.get("/api/tasks", headers=customer_headers).status_code == 401
+
+    resumed = admin.patch(
+        f"/api/admin/tenants/{tenant['tenant_id']}/status",
+        json={"status": "active"}, headers=admin_headers,
+    )
+    assert resumed.status_code == 200
+    fresh_customer = mintora_app.app.test_client()
+    fresh_headers = _login(fresh_customer, "a@example.test", "Customer-A-password-1")
+    assert fresh_customer.get("/api/tasks", headers=fresh_headers).status_code == 200
+
+
+def test_admin_password_reset_revokes_old_sessions(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    customer = mintora_app.app.test_client()
+    customer_headers = _login(customer, "a@example.test", "Customer-A-password-1")
+    with mintora_tenants._connect(mintora_app.TENANT_REGISTRY_PATH) as conn:
+        user_id = conn.execute(
+            "SELECT id FROM tenant_users WHERE tenant_id=?", (tenant["tenant_id"],)
+        ).fetchone()["id"]
+
+    reset = admin.post(
+        f"/api/admin/tenants/{tenant['tenant_id']}/users/{user_id}/password",
+        json={"new_password": "Customer-A-new-password-2"}, headers=admin_headers,
+    )
+    assert reset.status_code == 200
+    assert reset.get_json()["sessions_revoked"] is True
+    assert customer.get("/api/tasks", headers=customer_headers).status_code == 401
+    assert mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-password-1"
+    ) is None
+    assert mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-new-password-2"
+    ) is not None
+
+
+def test_customer_can_change_own_password_and_is_logged_out(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    _create_tenant(admin, admin_headers, "Customer A", "a@example.test", "Customer-A-password-1")
+    customer = mintora_app.app.test_client()
+    customer_headers = _login(customer, "a@example.test", "Customer-A-password-1")
+    changed = customer.post(
+        "/api/account/password",
+        json={
+            "current_password": "Customer-A-password-1",
+            "new_password": "Customer-A-new-password-2",
+        },
+        headers=customer_headers,
+    )
+    assert changed.status_code == 200
+    assert changed.get_json()["reauthentication_required"] is True
+    assert customer.get("/api/tasks").status_code == 401
+    assert mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-new-password-2"
+    ) is not None

@@ -33,6 +33,11 @@ from mintora_security import (
     install_security, upload_content_problem, login_is_blocked,
     record_login_failure, clear_login_failures,
 )
+from gmail_account_access import (
+    init_gmail_access_schema, list_visible_connections, activate_connection,
+    set_visibility as set_gmail_visibility, grant_connection_access,
+    revoke_connection_access, revoke_connection as revoke_gmail_connection,
+)
 
 app = Flask(__name__)
 install_security(app)
@@ -369,6 +374,85 @@ def db(db_path=None):
     return conn
 
 
+@app.route("/api/gmail/accounts", methods=["GET"])
+def gmail_list_accounts():
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(error="ربط Gmail متاح لمستخدمي حسابات العملاء فقط.", accounts=[]), 403
+    with db() as conn:
+        return jsonify(accounts=list_visible_connections(conn, user_id))
+
+
+@app.route("/api/gmail/accounts/<connection_id>/activate", methods=["POST"])
+def gmail_activate_account(connection_id):
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(error="غير مصرح بتبديل حساب Gmail.", code="forbidden"), 403
+    with db() as conn:
+        selected = activate_connection(conn, connection_id=connection_id, user_id=user_id, session_state=session)
+    if not selected:
+        return jsonify(error="الحساب غير متاح لهذا المستخدم.", code="gmail_account_unavailable"), 404
+    response = jsonify(ok=True, active_account=selected)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/gmail/accounts/<connection_id>/visibility", methods=["PATCH"])
+def gmail_update_visibility(connection_id):
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id or session.get("tenant_role") != "owner":
+        return jsonify(error="تغيير خصوصية حساب Gmail متاح لمالك الحساب فقط."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        with db() as conn:
+            changed = set_gmail_visibility(
+                conn, connection_id=connection_id, actor_user_id=user_id,
+                visibility=data.get("visibility"),
+            )
+        if not changed:
+            return jsonify(error="الحساب غير موجود أو لا تملكه."), 404
+        if data.get("visibility") == "private" and session.get("active_gmail_connection_id") == connection_id:
+            session.pop("active_gmail_connection_id", None)
+        return jsonify(ok=True, visibility=data["visibility"])
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/gmail/accounts/<connection_id>/access", methods=["POST", "DELETE"])
+def gmail_manage_account_access(connection_id):
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id or session.get("tenant_role") != "owner":
+        return jsonify(error="إدارة صلاحيات Gmail متاحة لمالك الحساب فقط."), 403
+    data = request.get_json(silent=True) or {}
+    target_user_id = str(data.get("user_id") or "")
+    with db() as conn:
+        if request.method == "POST":
+            changed = grant_connection_access(
+                conn, connection_id=connection_id, actor_user_id=user_id, target_user_id=target_user_id
+            )
+        else:
+            changed = revoke_connection_access(
+                conn, connection_id=connection_id, actor_user_id=user_id, target_user_id=target_user_id
+            )
+    if not changed:
+        return jsonify(error="تعذر تعديل صلاحية الحساب. تحقق من الملكية والمستخدم.", code="gmail_access_denied"), 404
+    return jsonify(ok=True)
+
+
+@app.route("/api/gmail/accounts/<connection_id>/revoke", methods=["POST"])
+def gmail_revoke_account(connection_id):
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(error="غير مصرح بفصل حساب Gmail."), 403
+    with db() as conn:
+        changed = revoke_gmail_connection(conn, connection_id=connection_id, actor_user_id=user_id)
+    if not changed:
+        return jsonify(error="الحساب غير موجود أو لا تملكه."), 404
+    if session.get("active_gmail_connection_id") == connection_id:
+        session.pop("active_gmail_connection_id", None)
+    return jsonify(ok=True, disconnected=True)
+
+
 def init_db(db_path=None):
     with db(db_path) as conn:
         # Serialize schema migrations across WSGI worker processes.
@@ -618,6 +702,7 @@ def init_db(db_path=None):
         for row in conn.execute("SELECT id FROM offices").fetchall():
             ensure_agents(conn, row["id"])
         init_files_tables(conn)
+        init_gmail_access_schema(conn)
 
 
 # ===================== الإعدادات =====================

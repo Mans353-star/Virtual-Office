@@ -274,3 +274,67 @@ def change_user_password(registry_path: str, tenant_id: str, user_id: str,
             (generate_password_hash(new_password), user_id, tenant_id),
         )
     return True
+
+
+
+def list_tenant_users(registry_path: str, tenant_id: str) -> list[dict]:
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        return []
+    with _connect(registry_path) as conn:
+        rows = conn.execute(
+            """SELECT id,email,role,status,created_at FROM tenant_users
+               WHERE tenant_id=? ORDER BY created_at""",
+            (tenant_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def create_tenant_user(registry_path: str, tenant_id: str, email: str,
+                       password: str, role: str = "member") -> dict:
+    email = str(email or "").strip().lower()
+    password = str(password or "")
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        raise ValueError("Invalid tenant identifier")
+    if not _EMAIL_RE.fullmatch(email):
+        raise ValueError("A valid email address is required")
+    if len(password) < 12 or len(password) > 256:
+        raise ValueError("Password must contain 12 to 256 characters")
+    if role not in ("admin", "member"):
+        raise ValueError("Only admin or member roles can be assigned")
+    user_id = uuid.uuid4().hex
+    with _connect(registry_path) as conn:
+        tenant = conn.execute(
+            "SELECT 1 FROM tenants WHERE id=? AND status='active'", (tenant_id,)
+        ).fetchone()
+        if not tenant:
+            raise ValueError("Tenant is not active")
+        conn.execute(
+            """INSERT INTO tenant_users
+               (id,tenant_id,email,password_hash,role,status,created_at)
+               VALUES(?,?,?,?,?,'active',?)""",
+            (user_id, tenant_id, email, generate_password_hash(password), role, _utc_now()),
+        )
+    return {"id": user_id, "email": email, "role": role, "status": "active"}
+
+
+def set_tenant_user_status(registry_path: str, tenant_id: str, user_id: str,
+                           status: str) -> bool:
+    if status not in ("active", "disabled"):
+        raise ValueError("User status must be active or disabled")
+    if not all(isinstance(value, str) and _TENANT_ID_RE.fullmatch(value)
+               for value in (tenant_id, user_id)):
+        return False
+    with _connect(registry_path) as conn:
+        row = conn.execute(
+            "SELECT role,status FROM tenant_users WHERE id=? AND tenant_id=?",
+            (user_id, tenant_id),
+        ).fetchone()
+        if not row or row["role"] == "owner":
+            return False
+        if row["status"] != status:
+            conn.execute(
+                """UPDATE tenant_users SET status=?,token_version=token_version+1
+                   WHERE id=? AND tenant_id=?""",
+                (status, user_id, tenant_id),
+            )
+    return True

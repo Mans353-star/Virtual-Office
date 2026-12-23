@@ -157,10 +157,13 @@ def test_account_passwords_and_suspension_are_enforced(tenant_environment):
     assert mintora_tenants.authenticate_user(
         mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-password-1"
     )["tenant_id"] == tenant["tenant_id"]
+    customer = mintora_app.app.test_client()
+    customer_headers = _login(customer, "a@example.test", "Customer-A-password-1")
     mintora_tenants.suspend_tenant(mintora_app.TENANT_REGISTRY_PATH, tenant["tenant_id"])
     assert mintora_tenants.authenticate_user(
         mintora_app.TENANT_REGISTRY_PATH, "a@example.test", "Customer-A-password-1"
     ) is None
+    assert customer.get("/api/tasks", headers=customer_headers).status_code == 401
 
 
 def test_background_pipeline_context_is_bound_to_tenant_database(tenant_environment, monkeypatch):

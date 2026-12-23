@@ -53,3 +53,21 @@ def test_demo_seed_is_disabled_outside_dev_or_without_explicit_flag(tmp_path):
             environment="development", allow_demo_seed="0",
             initialize_tenant_db=initializer,
         )
+
+
+def test_demo_seed_rolls_back_tenant_if_database_initialization_fails(tmp_path):
+    registry = tmp_path / "registry.sqlite3"
+    data_dir = tmp_path / "tenant-data"
+    def fail_initialization(_path):
+        raise RuntimeError("schema initialization failed")
+    with pytest.raises(RuntimeError, match="schema initialization failed"):
+        seed_demo_tenants(
+            registry, data_dir, environment="development", allow_demo_seed="1",
+            initialize_tenant_db=fail_initialization,
+            password_factory=lambda: "DemoPassword-04-Strong",
+        )
+    assert list_tenants(str(registry)) == []
+    with sqlite3.connect(registry) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM tenant_users").fetchone()[0]
+    assert count == 0
+    assert list(data_dir.iterdir()) == []

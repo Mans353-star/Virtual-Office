@@ -361,7 +361,7 @@ The owner-approved privacy requirement is stricter than a tenant-wide connected-
 
 ### Remaining Gmail integration gates
 
-- Google OAuth consent/callback, state/PKCE validation, approved scopes, token refresh, encrypted token vault/key rotation, Google revocation, Gmail message/thread listing, draft/reply/send APIs, and live Google verification remain unimplemented.
+- Google OAuth start/callback with session-bound state and PKCE, verified Google identity lookup, Gmail read/send scope request, and Fernet refresh-token encryption helpers are implemented. Actual Google consent-screen verification, token refresh/revocation orchestration, encrypted token key rotation/recovery, Gmail message/thread listing, draft/reply/send APIs, and live Google verification remain open.
 - The UI deliberately does not fabricate connected accounts or claim Gmail is live. The privacy layer is ready for an OAuth adapter, but no account can be connected until that adapter is implemented and Google credentials/consent are supplied.
 - The active account selection is scoped to the current authenticated session. It is not a shared "last selected account" setting across all users.
 - Owner privacy is enforced server-side, not by merely hiding an item in the browser.
@@ -380,3 +380,14 @@ This work does not authorize merge, deployment, or production Gmail access.
 - Before activation, create a dedicated bucket and workload identity with least-privilege object permissions, enable uniform bucket-level access and public-access prevention, define lifecycle/retention and versioning, and test cross-tenant denial and restore. Do not grant broad project-owner credentials to the app.
 
 The Gmail account privacy implementation is separate from Google Cloud storage credentials. Gmail OAuth credentials and refresh-token encryption keys must be separately managed and must never be reused as GCS credentials.
+
+
+## 20. Gmail OAuth implementation boundary (2026-12-24)
+
+- `gmail_oauth.py` now builds Google Authorization Code + PKCE URLs, exchanges one-time authorization codes, refreshes access tokens, verifies the returned Google identity/email, and encrypts/decrypts refresh tokens with a dedicated Fernet key.
+- `app.py` adds a session-bound OAuth start and callback. State and PKCE verifier are stored in the authenticated session, state is single-use, identity email must be verified, and refresh tokens are encrypted before tenant-local persistence.
+- `index.html` includes a Gmail connect control in Settings. The connect action is unavailable until server-side OAuth client ID, client secret, redirect URI, and token-encryption key are configured.
+- Requested Gmail scopes are `gmail.readonly` and `gmail.send` plus OpenID/email identity scopes. The app must complete Google's OAuth consent-screen configuration and any verification/security assessment required for restricted Gmail scopes before real customer onboarding.
+- The callback rejects a response without a refresh token rather than storing an access token as a substitute. Existing-account refresh-token reuse/re-consent recovery is not yet implemented.
+- No Gmail inbox/thread read, AI reply draft, quick-reply send, or mail synchronization endpoint is yet wired. The privacy and OAuth foundations must not be described as a finished Gmail integration.
+- No real OAuth client credentials, user mailbox, or live Google API calls were used in CI.

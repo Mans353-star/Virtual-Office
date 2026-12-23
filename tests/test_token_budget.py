@@ -1,6 +1,9 @@
 """Regression tests for preflight AI token and media-resource budgeting."""
 import os
 import sys
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -328,8 +331,43 @@ def test_sqlite_task_claim_prevents_duplicate_worker_start(budget_client):
     with mintora_app.db() as conn:
         office_id = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()["id"]
         task_id = mintora_app.create_task_row(conn, "concurrent claim test", office_id, stage="routed")
-    assert mintora_app.claim_task_execution(task_id) is True
-    assert mintora_app.claim_task_execution(task_id) is False
+
+    barrier = threading.Barrier(8)
+
+    def try_claim(_):
+        barrier.wait()
+        return mintora_app.claim_task_execution(task_id)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(try_claim, range(8)))
+    assert sum(results) == 1
     with mintora_app.db() as conn:
         row = conn.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
     assert row["status"] == "working"
+
+
+def test_legacy_reservations_migrate_as_charged_not_refunded(budget_client, tmp_path, monkeypatch):
+    legacy_path = tmp_path / "legacy-budget.db"
+    with sqlite3.connect(legacy_path) as conn:
+        conn.execute(
+            """CREATE TABLE ai_token_reservations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                budget_day TEXT NOT NULL, task_id INTEGER NOT NULL,
+                agent_role TEXT NOT NULL, model TEXT, input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL, reserved_tokens INTEGER NOT NULL,
+                media_bytes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO ai_token_reservations
+               (budget_day, task_id, agent_role, input_tokens, output_tokens,
+                reserved_tokens, media_bytes, created_at)
+               VALUES ('2026-12-23', 91, 'manager', 100, 100, 200, 0, '2026-12-23T00:00:00Z')"""
+        )
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(legacy_path))
+    mintora_app.init_db()
+    with mintora_app.db() as conn:
+        row = conn.execute(
+            "SELECT state FROM ai_token_reservations WHERE task_id=91"
+        ).fetchone()
+    assert row["state"] == "charged"

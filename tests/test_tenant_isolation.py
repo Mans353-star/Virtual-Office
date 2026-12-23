@@ -401,11 +401,14 @@ def test_gmail_private_account_is_hidden_and_switching_is_server_authorized(tena
     db_path = mintora_tenants.resolve_tenant_db_path(
         mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
     )
+    owner_account = mintora_tenants.authenticate_user(
+        mintora_app.TENANT_REGISTRY_PATH, "gmail-owner@example.test", "Gmail-Owner-password-1"
+    )
     with mintora_app.tenant_db_context(db_path):
         with mintora_app.db() as conn:
             from gmail_account_access import register_connection
             connection_id = register_connection(
-                conn, owner_user_id=tenant["user_id"], provider_subject="gmail-subject-1",
+                conn, owner_user_id=owner_account["user_id"], provider_subject="gmail-subject-1",
                 email="private-mail@example.test", refresh_token_ciphertext=b"encrypted-token",
                 scopes=["https://www.googleapis.com/auth/gmail.readonly"],
             )

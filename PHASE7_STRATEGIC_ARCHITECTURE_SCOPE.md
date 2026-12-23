@@ -323,6 +323,7 @@ Do not treat an earlier successful run as proof of commits added after it.
 10. **Financial and live integrations:** tenant wallet/usage ledger, price-versioned provider costs, payment sandbox, WhatsApp sandbox/signature verification, and real provider spend controls remain Phase 6/external gates.
 11. **Demo tenants and admin separation:** the guarded three-tenant seed script exists but has not been executed; independent admin application/data plane, dedicated admin identity lifecycle, and MFA still require implementation/acceptance tests.
 12. **Provider/model reality:** Gemini/Qwen/DeepSeek/Flux allocations, model availability, prompt caching, provider fallback/cooldown, and actual hardware capacity must be validated against configured providers and secrets.
+13. **98-agent specialization:** the current implementation has seven role prompts reused with office-specific context across the 14 offices. It does not yet provide 98 independently versioned per-office agent profiles with a formal non-overlap/conflict matrix and acceptance tests.
 
 ### Release decision
 

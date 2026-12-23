@@ -195,6 +195,10 @@ def _run_pipeline_with_fake_agents(tmp_path, monkeypatch, task_id, plan, monitor
     monkeypatch.setattr(app_module, "now_iso", lambda: "2026-12-24T00:00:00+00:00")
     monkeypatch.setattr(app_module, "render_markdown", lambda _task, result: rendered.update(result) or "done")
     monkeypatch.setattr(office_reference_registry, "index_office_references", lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr(
+        office_reference_registry, "evaluate_reference_gate",
+        lambda *_args, **_kwargs: {"required": True, "passed": True, "reason": "approved_reference_recorded"},
+    )
     monkeypatch.setattr(search_index, "search_documents", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(search_index, "index_institutional_lessons", lambda *_args, **_kwargs: 0)
     monkeypatch.setattr(search_index, "index_document", lambda *_args, **_kwargs: None)

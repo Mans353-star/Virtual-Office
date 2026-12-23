@@ -37,6 +37,11 @@ from gmail_account_access import (
     init_gmail_access_schema, list_visible_connections, activate_connection,
     set_visibility as set_gmail_visibility, grant_connection_access,
     revoke_connection_access, revoke_connection as revoke_gmail_connection,
+    register_connection as register_gmail_connection,
+)
+from gmail_oauth import (
+    authorization_url as gmail_authorization_url, new_pkce_pair,
+    exchange_authorization_code, fetch_google_identity, encrypt_refresh_token,
 )
 
 app = Flask(__name__)
@@ -372,6 +377,79 @@ def db(db_path=None):
     conn.execute("PRAGMA busy_timeout = 15000")
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@app.route("/api/gmail/oauth/start", methods=["POST"])
+def gmail_oauth_start():
+    user_id = session.get("tenant_user_id")
+    client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    redirect_uri = os.environ.get("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(error="ربط Gmail متاح لمستخدمي حسابات العملاء فقط."), 403
+    if not client_id or not redirect_uri:
+        return jsonify(error="إعداد Google OAuth غير مكتمل على السيرفر."), 503
+    verifier, challenge = new_pkce_pair()
+    state = token_urlsafe(32)
+    session["gmail_oauth_state"] = state
+    session["gmail_oauth_verifier"] = verifier
+    session["gmail_oauth_started_by"] = user_id
+    url = gmail_authorization_url(
+        client_id=client_id, redirect_uri=redirect_uri,
+        state=state, code_challenge=challenge,
+    )
+    response = jsonify(ok=True, authorization_url=url)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/gmail/oauth/callback", methods=["GET"])
+def gmail_oauth_callback():
+    user_id = session.get("tenant_user_id")
+    expected_state = session.pop("gmail_oauth_state", None)
+    verifier = session.pop("gmail_oauth_verifier", None)
+    started_by = session.pop("gmail_oauth_started_by", None)
+    supplied_state = request.args.get("state", "")
+    code = request.args.get("code", "")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(error="جلسة تسجيل الدخول غير صالحة لإكمال ربط Gmail."), 403
+    if not expected_state or started_by != user_id or not supplied_state or not hmac.compare_digest(expected_state, supplied_state):
+        return jsonify(error="تعذر التحقق من جلسة Google OAuth. ابدأ الربط من جديد."), 400
+    if request.args.get("error") or not code or not verifier:
+        return jsonify(error="لم تكتمل موافقة Google على ربط Gmail."), 400
+    client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    client_secret = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+    redirect_uri = os.environ.get("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+    if not all((client_id, client_secret, redirect_uri, os.environ.get("MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY", ""))):
+        return jsonify(error="إعدادات Google OAuth وتشفير الرموز غير مكتملة على السيرفر."), 503
+    try:
+        tokens = exchange_authorization_code(
+            code=code, verifier=verifier, client_id=client_id,
+            client_secret=client_secret, redirect_uri=redirect_uri,
+        )
+        refresh_token = tokens.get("refresh_token")
+        if not isinstance(refresh_token, str) or not refresh_token:
+            return jsonify(error="Google لم يُرجع رمز تحديث. افصل التطبيق من حساب Google ثم أعد الموافقة."), 400
+        identity = fetch_google_identity(tokens["access_token"])
+        encrypted = encrypt_refresh_token(refresh_token)
+        with db() as conn:
+            connection_id = register_gmail_connection(
+                conn, owner_user_id=user_id, provider_subject=identity["sub"],
+                email=identity["email"], refresh_token_ciphertext=encrypted,
+                scopes=["openid", "email", "https://www.googleapis.com/auth/gmail.readonly",
+                        "https://www.googleapis.com/auth/gmail.send"],
+            )
+        session["active_gmail_connection_id"] = connection_id
+        response = jsonify(ok=True, connected=True, email=identity["email"], visibility="private")
+        response.headers["Cache-Control"] = "no-store"
+        return response, 201
+    except sqlite3.IntegrityError:
+        return jsonify(error="حساب Gmail هذا مرتبط بالفعل داخل مساحة العمل."), 409
+    except (ValueError, PermissionError) as exc:
+        app.logger.warning("Gmail OAuth callback rejected: %s", type(exc).__name__)
+        return jsonify(error="تعذر إكمال ربط Gmail. راجع إعدادات OAuth وصلاحيات الحساب."), 400
+    except Exception:
+        app.logger.exception("Gmail OAuth callback failed")
+        return jsonify(error="فشل ربط Gmail؛ لم يتم حفظ بيانات اعتماد غير مكتملة."), 502
 
 
 @app.route("/api/gmail/accounts", methods=["GET"])

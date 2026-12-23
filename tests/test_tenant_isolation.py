@@ -388,3 +388,68 @@ def test_tenant_owner_and_admin_member_management_is_scoped(tenant_environment):
         json={"status": "active"}, headers=other_headers,
     )
     assert foreign_change.status_code == 404
+
+
+def test_gmail_private_account_is_hidden_and_switching_is_server_authorized(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Gmail Privacy", "gmail-owner@example.test", "Gmail-Owner-password-1")
+    member = mintora_tenants.create_tenant_user(
+        mintora_app.TENANT_REGISTRY_PATH, tenant["tenant_id"],
+        "gmail-member@example.test", "Gmail-Member-password-1", "member",
+    )
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            from gmail_account_access import register_connection
+            connection_id = register_connection(
+                conn, owner_user_id=tenant["user_id"], provider_subject="gmail-subject-1",
+                email="private-mail@example.test", refresh_token_ciphertext=b"encrypted-token",
+                scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+            )
+
+    owner_client = mintora_app.app.test_client()
+    owner_headers = _login(owner_client, "gmail-owner@example.test", "Gmail-Owner-password-1")
+    member_client = mintora_app.app.test_client()
+    member_headers = _login(member_client, "gmail-member@example.test", "Gmail-Member-password-1")
+
+    owner_accounts = owner_client.get("/api/gmail/accounts", headers=owner_headers)
+    member_accounts = member_client.get("/api/gmail/accounts", headers=member_headers)
+    assert owner_accounts.status_code == 200
+    assert [row["email"] for row in owner_accounts.get_json()["accounts"]] == ["private-mail@example.test"]
+    assert member_accounts.status_code == 200
+    assert member_accounts.get_json()["accounts"] == []
+
+    hidden_switch = member_client.post(
+        f"/api/gmail/accounts/{connection_id}/activate", json={}, headers=member_headers
+    )
+    assert hidden_switch.status_code == 404
+
+    shared = owner_client.patch(
+        f"/api/gmail/accounts/{connection_id}/visibility",
+        json={"visibility": "shared"}, headers=owner_headers,
+    )
+    assert shared.status_code == 200
+    grant = owner_client.post(
+        f"/api/gmail/accounts/{connection_id}/access",
+        json={"user_id": member["id"]}, headers=owner_headers,
+    )
+    assert grant.status_code == 200
+    assert len(member_client.get("/api/gmail/accounts", headers=member_headers).get_json()["accounts"]) == 1
+
+    switched = member_client.post(
+        f"/api/gmail/accounts/{connection_id}/activate", json={}, headers=member_headers
+    )
+    assert switched.status_code == 200
+
+    private = owner_client.patch(
+        f"/api/gmail/accounts/{connection_id}/visibility",
+        json={"visibility": "private"}, headers=owner_headers,
+    )
+    assert private.status_code == 200
+    assert member_client.get("/api/gmail/accounts", headers=member_headers).get_json()["accounts"] == []
+    assert member_client.post(
+        f"/api/gmail/accounts/{connection_id}/activate", json={}, headers=member_headers
+    ).status_code == 404

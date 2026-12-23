@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -48,7 +48,13 @@ def init_registry(registry_path: str, data_dir: str) -> None:
                 db_path TEXT NOT NULL UNIQUE,
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK(status IN ('active','suspended')),
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                first_package_activation_at TEXT,
+                trial_expires_at TEXT,
+                trial_status TEXT NOT NULL DEFAULT 'not_started'
+                    CHECK(trial_status IN ('not_started','active','expired','ineligible','converted')),
+                first_paid_at TEXT,
+                conversion_velocity_seconds INTEGER
             );
             CREATE TABLE IF NOT EXISTS tenant_users (
                 id TEXT PRIMARY KEY,
@@ -65,6 +71,20 @@ def init_registry(registry_path: str, data_dir: str) -> None:
                 ON tenant_users(tenant_id, status);
             """
         )
+    with _connect(registry_path) as conn:
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(tenants)").fetchall()
+        }
+        migrations = {
+            "first_package_activation_at": "ALTER TABLE tenants ADD COLUMN first_package_activation_at TEXT",
+            "trial_expires_at": "ALTER TABLE tenants ADD COLUMN trial_expires_at TEXT",
+            "trial_status": "ALTER TABLE tenants ADD COLUMN trial_status TEXT NOT NULL DEFAULT 'not_started'",
+            "first_paid_at": "ALTER TABLE tenants ADD COLUMN first_paid_at TEXT",
+            "conversion_velocity_seconds": "ALTER TABLE tenants ADD COLUMN conversion_velocity_seconds INTEGER",
+        }
+        for column, statement in migrations.items():
+            if column not in columns:
+                conn.execute(statement)
     try:
         os.chmod(registry_path, 0o600)
     except OSError:
@@ -124,6 +144,129 @@ def provision_tenant(
         import shutil
         shutil.rmtree(tenant_root, ignore_errors=True)
         raise
+
+
+def _as_utc(value: datetime | str | None = None) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def activate_first_package(
+    registry_path: str, tenant_id: str, now: datetime | str | None = None,
+) -> dict:
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        raise ValueError("Invalid tenant identifier")
+    activation = _as_utc(now)
+    with _connect(registry_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT status,created_at,first_package_activation_at,
+                      trial_expires_at,trial_status
+               FROM tenants WHERE id=?""",
+            (tenant_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError("Tenant does not exist")
+        if row["status"] != "active":
+            raise ValueError("Suspended tenants cannot activate packages")
+        if row["first_package_activation_at"]:
+            return {
+                "first_package_activation_at": row["first_package_activation_at"],
+                "trial_expires_at": row["trial_expires_at"],
+                "trial_status": row["trial_status"],
+            }
+        created_at = _as_utc(row["created_at"])
+        activation_text = activation.isoformat(timespec="seconds")
+        if activation > created_at + timedelta(days=14):
+            trial_status = "ineligible"
+            expires_text = None
+        else:
+            trial_status = "active"
+            expires_text = (activation + timedelta(days=7)).isoformat(timespec="seconds")
+        conn.execute(
+            """UPDATE tenants SET first_package_activation_at=?,
+               trial_expires_at=?,trial_status=? WHERE id=?""",
+            (activation_text, expires_text, trial_status, tenant_id),
+        )
+    return {
+        "first_package_activation_at": activation_text,
+        "trial_expires_at": expires_text,
+        "trial_status": trial_status,
+    }
+
+
+def get_trial_status(
+    registry_path: str, tenant_id: str, now: datetime | str | None = None,
+) -> dict | None:
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        return None
+    current = _as_utc(now)
+    with _connect(registry_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT first_package_activation_at,trial_expires_at,trial_status,
+                      first_paid_at,conversion_velocity_seconds
+               FROM tenants WHERE id=?""",
+            (tenant_id,),
+        ).fetchone()
+        if not row:
+            return None
+        status = row["trial_status"]
+        if status == "active" and row["trial_expires_at"] and current >= _as_utc(row["trial_expires_at"]):
+            status = "expired"
+            conn.execute("UPDATE tenants SET trial_status='expired' WHERE id=?", (tenant_id,))
+        return {
+            "first_package_activation_at": row["first_package_activation_at"],
+            "trial_expires_at": row["trial_expires_at"],
+            "trial_status": status,
+            "first_paid_at": row["first_paid_at"],
+            "conversion_velocity_seconds": row["conversion_velocity_seconds"],
+        }
+
+
+def record_first_paid_conversion(
+    registry_path: str, tenant_id: str, paid_at: datetime | str | None = None,
+) -> dict:
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        raise ValueError("Invalid tenant identifier")
+    payment_time = _as_utc(paid_at)
+    payment_text = payment_time.isoformat(timespec="seconds")
+    with _connect(registry_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT first_package_activation_at,first_paid_at FROM tenants WHERE id=?",
+            (tenant_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError("Tenant does not exist")
+        if row["first_paid_at"]:
+            return {
+                "first_paid_at": row["first_paid_at"],
+                "conversion_velocity_seconds": conn.execute(
+                    "SELECT conversion_velocity_seconds FROM tenants WHERE id=?",
+                    (tenant_id,),
+                ).fetchone()["conversion_velocity_seconds"],
+            }
+        velocity = None
+        if row["first_package_activation_at"]:
+            velocity = max(0, int(
+                (_as_utc(payment_time) - _as_utc(row["first_package_activation_at"])).total_seconds()
+            ))
+        conn.execute(
+            """UPDATE tenants SET first_paid_at=?,conversion_velocity_seconds=?,
+               trial_status=CASE WHEN first_package_activation_at IS NOT NULL
+                                 THEN 'converted' ELSE trial_status END
+               WHERE id=?""",
+            (payment_text, velocity, tenant_id),
+        )
+    return {
+        "first_paid_at": payment_text,
+        "conversion_velocity_seconds": velocity,
+    }
 
 
 def authenticate_user(registry_path: str, email: str, password: str):

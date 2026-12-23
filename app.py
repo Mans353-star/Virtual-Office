@@ -2112,7 +2112,12 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     d_txt = clip(d_txt + "\\n\\nنتائج الأدوات على الملفات:\\n" + tool_report, 8000)
             draft_output = d_txt
             sample_bucket = int(hashlib.sha256(str(task_id).encode()).hexdigest()[:8], 16) % 100
-            sampled_qa = sample_bucket < 15
+            try:
+                sample_percent = int(os.environ.get("MINTORA_SIMPLE_QA_SAMPLE_PERCENT", "15"))
+            except (TypeError, ValueError):
+                sample_percent = 15
+            sample_percent = max(10, min(20, sample_percent))
+            sampled_qa = sample_bucket < sample_percent
             root_cause = ""
             revisions = 0
             if sampled_qa:
@@ -2269,6 +2274,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
             "routing": {
                 "confidence": routing_confidence, "direct_bypass": simple_route,
                 "sampled_qa": sampled_qa if simple_route else False,
+                "sample_percent": sample_percent if simple_route else None,
                 "agents_used": list(models.keys()),
             },
             "manager": {"approved": approved, "notes": str(verdict.get("notes", ""))},

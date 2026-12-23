@@ -10,6 +10,8 @@ import shutil
 import tempfile
 import sys
 import inspect
+from contextlib import contextmanager
+from contextvars import ContextVar
 from html import escape as html_escape
 from urllib.parse import quote
 import sqlite3
@@ -17,7 +19,11 @@ from datetime import datetime, timedelta, timezone
 import hmac
 from secrets import token_hex, token_urlsafe
 from werkzeug.security import check_password_hash, generate_password_hash
-from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session
+from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context
+from mintora_tenants import (
+    init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
+    validate_user_session, active_tenant_db_paths,
+)
 from mintora_security import install_security, upload_content_problem
 
 app = Flask(__name__)
@@ -38,6 +44,19 @@ app.config.update(
 _AUTH_FAILURES = {}
 _AUTH_MAX_FAILURES = 5
 _AUTH_LOCK_SECONDS = 15 * 60
+TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"))
+TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenant_registry.sqlite3"))
+_TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
+init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
+
+
+@contextmanager
+def tenant_db_context(db_path):
+    token = _TENANT_DB_CONTEXT.set(os.path.realpath(db_path))
+    try:
+        yield
+    finally:
+        _TENANT_DB_CONTEXT.reset(token)
 
 
 @app.before_request
@@ -51,6 +70,17 @@ def require_owner_session():
         return None
     if not session.get("mintora_authenticated"):
         return jsonify(error="يلزم تسجيل الدخول أولاً.", code="authentication_required"), 401
+    tenant_id = session.get("tenant_id")
+    if tenant_id != "legacy":
+        if not validate_user_session(
+            TENANT_REGISTRY_PATH, tenant_id, session.get("tenant_user_id"),
+            session.get("tenant_token_version", -1),
+        ):
+            session.clear()
+            return jsonify(error="الحساب غير نشط أو انتهت صلاحيته. سجّل الدخول مرة أخرى.", code="account_inactive"), 401
+        if not resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id):
+            session.clear()
+            return jsonify(error="مساحة الحساب غير متاحة.", code="tenant_unavailable"), 503
     if not app.testing and request.method not in ("GET", "HEAD", "OPTIONS"):
         supplied = request.headers.get("X-CSRF-Token", "")
         expected = session.get("mintora_csrf", "")
@@ -62,8 +92,13 @@ def require_owner_session():
 @app.route("/api/auth/session", methods=["GET"])
 def auth_session():
     authenticated = bool(session.get("mintora_authenticated"))
-    return jsonify(authenticated=authenticated, username=app.config["ADMIN_USERNAME"] if authenticated else None,
-                   csrf_token=session.get("mintora_csrf") if authenticated else None)
+    return jsonify(
+        authenticated=authenticated,
+        username=session.get("tenant_email") or (app.config["ADMIN_USERNAME"] if authenticated else None),
+        tenant_name=session.get("tenant_name") if authenticated else None,
+        role=session.get("tenant_role") if authenticated else None,
+        csrf_token=session.get("mintora_csrf") if authenticated else None,
+    )
 
 
 @app.route("/api/auth/login", methods=["POST"])
@@ -72,15 +107,14 @@ def auth_login():
     username = str(data.get("username") or "").strip()
     password = str(data.get("password") or "")
     password_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
-    if not password_hash:
-        return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
     now = time.monotonic()
     address = request.remote_addr or "unknown"
     failures, until = _AUTH_FAILURES.get(address, (0, 0))
     if until > now:
         return jsonify(error="محاولات دخول كثيرة. انتظر قليلاً ثم حاول مرة أخرى.", code="login_rate_limited"), 429
-    valid = username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
-    if not valid:
+    account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
+    legacy_valid = bool(password_hash) and username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
+    if not account and not legacy_valid:
         failures += 1
         _AUTH_FAILURES[address] = (0, now + _AUTH_LOCK_SECONDS) if failures >= _AUTH_MAX_FAILURES else (failures, 0)
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
@@ -89,7 +123,38 @@ def auth_login():
     session.permanent = True
     session["mintora_authenticated"] = True
     session["mintora_csrf"] = token_urlsafe(32)
+    if account:
+        session["tenant_id"] = account["tenant_id"]
+        session["tenant_user_id"] = account["user_id"]
+        session["tenant_role"] = account["role"]
+        session["tenant_token_version"] = account["token_version"]
+        session["tenant_email"] = account["email"]
+        session["tenant_name"] = account["tenant_name"]
+    else:
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
+        session["tenant_email"] = username
     return jsonify(ok=True, authenticated=True, csrf_token=session["mintora_csrf"])
+
+
+@app.route("/api/admin/tenants", methods=["POST"])
+def admin_create_tenant():
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="غير مصرح بإنشاء حسابات العملاء."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        tenant = provision_tenant(
+            TENANT_REGISTRY_PATH, TENANT_DATA_DIR,
+            data.get("name"), data.get("email"), data.get("password"),
+        )
+        try:
+            init_db(tenant["db_path"])
+        except Exception:
+            app.logger.exception("Tenant database initialization failed for %s", tenant["tenant_id"])
+            return jsonify(error="تعذر تجهيز مساحة العميل؛ راجع سجل الخادم."), 500
+        return jsonify(ok=True, tenant_id=tenant["tenant_id"], email=tenant["email"], name=tenant["name"]), 201
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @app.route("/api/auth/logout", methods=["POST"])
@@ -144,8 +209,37 @@ def make_slug(value: str, fallback: str = "office") -> str:
     return cleaned or fallback
 
 
+def current_tenant_db_path():
+    contextual = _TENANT_DB_CONTEXT.get()
+    if contextual:
+        return contextual
+    if has_request_context():
+        tenant_id = session.get("tenant_id")
+        if tenant_id and tenant_id != "legacy":
+            resolved = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
+            if resolved:
+                return resolved
+    return DB_PATH
+
+
+def tenant_storage_path(kind):
+    legacy_paths = {
+        "offices_config": OFFICES_CONFIG,
+        "uploads": UPLOAD_DIR,
+        "outputs": OUTPUT_DIR,
+    }
+    active_db = os.path.realpath(current_tenant_db_path())
+    legacy_db = os.path.realpath(DB_PATH)
+    if active_db == legacy_db:
+        return legacy_paths[kind]
+    folder = os.path.dirname(active_db)
+    names = {"offices_config": "offices_config.json", "uploads": "uploads", "outputs": "outputs"}
+    return os.path.join(folder, names[kind])
+
+
 def db(db_path=None):
-    conn = sqlite3.connect(db_path or DB_PATH)
+    conn = sqlite3.connect(db_path or current_tenant_db_path(), timeout=15)
+    conn.execute("PRAGMA busy_timeout = 15000")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -217,7 +311,7 @@ def init_db(db_path=None):
         )
 
         now = datetime.now().isoformat(timespec="seconds")
-        for cfg in load_office_config():
+        for cfg in load_office_config(db_path):
             if not check_office_exists(conn, specialty=cfg["specialty"]) and not check_office_exists(conn, specialty=cfg["slug"]):
                 conn.execute(
                     "INSERT OR IGNORE INTO offices (slug, specialty, provider, model, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -434,9 +528,10 @@ VALID_PROVIDERS = ("gemini", "openai", "claude")
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
 
 
-def load_office_config():
+def load_office_config(db_path=None):
+    config_path = OFFICES_CONFIG if not db_path or os.path.realpath(db_path) == os.path.realpath(DB_PATH) else os.path.join(os.path.dirname(os.path.realpath(db_path)), "offices_config.json")
     try:
-        with open(OFFICES_CONFIG, encoding="utf-8") as fh:
+        with open(config_path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
         return []
@@ -450,10 +545,11 @@ def sync_office_config(conn):
     data = [dict(slug=r["slug"], specialty=r["specialty"], provider=r["provider"], model=r["model"])
             for r in rows if r["slug"] not in initial]
     try:
-        tmp = OFFICES_CONFIG + ".tmp"
+        config_path = tenant_storage_path("offices_config")
+        tmp = config_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, OFFICES_CONFIG)
+        os.replace(tmp, config_path)
     except OSError:
         app.logger.warning("تعذر حفظ offices_config.json")
 
@@ -1945,16 +2041,18 @@ def claim_task_execution(task_id):
 
 
 def start_pipeline(task_id, wait=False, admission=None):
+    tenant_path = current_tenant_db_path()
+    run_key = (os.path.realpath(tenant_path), int(task_id))
     with RUN_LOCK:
-        if task_id in RUNNING:
+        if run_key in RUNNING:
             return False
-        RUNNING.add(task_id)
+        RUNNING.add(run_key)
 
     claimed = False
     try:
         if not claim_task_execution(task_id):
             with RUN_LOCK:
-                RUNNING.discard(task_id)
+                RUNNING.discard(run_key)
             return False
         claimed = True
         initial_reservation_id = preflight_pipeline_tokens(task_id)
@@ -1978,14 +2076,15 @@ def start_pipeline(task_id, wait=False, admission=None):
         return False
 
     def job():
-        try:
-            run_pipeline(task_id, initial_reservation_id=initial_reservation_id)
-        except Exception:
-            app.logger.exception("خطأ غير متوقع في مسار المهمة %s", task_id)
-        finally:
-            release_pending_ai_reservations(task_id)
-            with RUN_LOCK:
-                RUNNING.discard(task_id)
+        with tenant_db_context(tenant_path):
+            try:
+                run_pipeline(task_id, initial_reservation_id=initial_reservation_id)
+            except Exception:
+                app.logger.exception("خطأ غير متوقع في مسار المهمة %s", task_id)
+            finally:
+                release_pending_ai_reservations(task_id)
+                with RUN_LOCK:
+                    RUNNING.discard(run_key)
 
     if wait:
         job()
@@ -2534,7 +2633,8 @@ def remove_task_files(conn, task_id, outputs_only=False):
 
 @app.route("/api/upload", methods=["POST"])
 def upload_files():
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    upload_dir = tenant_storage_path("uploads")
+    os.makedirs(upload_dir, exist_ok=True)
     saved, errors = [], []
     for f in request.files.getlist("files"):
         name = os.path.basename(f.filename or "")
@@ -2547,7 +2647,7 @@ def upload_files():
         if content_problem:
             errors.append(f"{name}: {content_problem}")
             continue
-        path = os.path.join(UPLOAD_DIR, uuid.uuid4().hex + "." + ext)
+        path = os.path.join(upload_dir, uuid.uuid4().hex + "." + ext)
         f.save(path)
         with db() as conn:
             cur = conn.execute(
@@ -2577,7 +2677,7 @@ def get_file(which, fid):
         row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (fid,)).fetchone()
     if not row or not os.path.exists(row["path"]):
         return jsonify(error="الملف مش موجود"), 404
-    storage_root = os.path.realpath(UPLOAD_DIR if table == "attachments" else OUTPUT_DIR)
+    storage_root = os.path.realpath(tenant_storage_path("uploads" if table == "attachments" else "outputs"))
     storage_path = os.path.realpath(row["path"])
     try:
         if os.path.commonpath((storage_root, storage_path)) != storage_root:
@@ -3164,12 +3264,13 @@ def build_deliverables(task_id, task, office, structured, markdown, draft, atts,
     """لكل ملف مرفوع، يطلع مخرج بنفس صيغته: PDF→Word، صورة→PNG/JPG، فيديو→MP4، صوت→MP3، والنصوص بنفس الامتداد."""
     with db() as conn:
         remove_task_files(conn, task_id, outputs_only=True)
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    output_dir = tenant_storage_path("outputs")
+    os.makedirs(output_dir, exist_ok=True)
     for a in atts[:MAX_DELIVERABLES]:
         ext, kind = a["ext"], a["kind"]
         tx = target_ext(ext)
         stem = safe_filename(os.path.splitext(a["name"])[0])
-        out_path = os.path.join(OUTPUT_DIR, uuid.uuid4().hex + "." + tx)
+        out_path = os.path.join(output_dir, uuid.uuid4().hex + "." + tx)
         try:
             if kind == "text":
                 if ext in ("md", "markdown", "txt"):
@@ -3435,12 +3536,12 @@ def make_subtitles(task_id, task, office, a, stem, profile, draft):
     srt = build_srt(value["segments"])
     if not srt:
         raise RuntimeError("مفيش نص مسموع اتفرّغ")
-    path = os.path.join(OUTPUT_DIR, uuid.uuid4().hex + ".srt")
+    path = os.path.join(tenant_storage_path("outputs"), uuid.uuid4().hex + ".srt")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(srt)
     save_output(task_id, f"{stem}.srt", "srt", "text", path, a["name"])
     if a["kind"] == "video" and shutil.which("ffmpeg"):
-        vp = os.path.join(OUTPUT_DIR, uuid.uuid4().hex + ".mp4")
+        vp = os.path.join(tenant_storage_path("outputs"), uuid.uuid4().hex + ".mp4")
         try:
             burn_subtitles(a["path"], srt, vp)
             save_output(task_id, f"{stem}-بترجمة.mp4", "mp4", "video", vp, a["name"])
@@ -3453,7 +3554,7 @@ def extract_thumbs(task_id, a, stem):
     info = probe_media(a["path"])
     dur = info["duration"] or 0
     for i, frac in enumerate((0.1, 0.5, 0.8), 1):
-        p = os.path.join(OUTPUT_DIR, uuid.uuid4().hex + ".png")
+        p = os.path.join(tenant_storage_path("outputs"), uuid.uuid4().hex + ".png")
         r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{dur * frac:.2f}", "-i", a["path"], "-frames:v", "1", p],
                            capture_output=True, text=True, timeout=120)
         if r.returncode == 0 and os.path.exists(p):
@@ -3797,6 +3898,10 @@ if __name__ == "__main__":
 
     init_db()
     recover_interrupted()
+    for tenant_path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR):
+        with tenant_db_context(tenant_path):
+            init_db(tenant_path)
+            recover_interrupted()
     if "--test" in sys.argv:
         run_tests()
     else:

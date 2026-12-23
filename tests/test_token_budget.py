@@ -13,6 +13,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app as mintora_app  # noqa: E402
+import mintora_security  # noqa: E402
 
 
 @pytest.fixture
@@ -26,6 +27,7 @@ def budget_client(tmp_path, monkeypatch):
     keys = ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING")
     original_config = {key: mintora_app.app.config.get(key) for key in keys}
     config_presence = {key: key in mintora_app.app.config for key in keys}
+    monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate-limits.sqlite3"))
     mintora_app.DB_PATH = str(tmp_path / "token-budget.db")
     mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
     mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
@@ -37,7 +39,6 @@ def budget_client(tmp_path, monkeypatch):
         TESTING=False,
     )
     mintora_app.init_db()
-    mintora_app._AUTH_FAILURES.clear()
     monkeypatch.setenv("MINTORA_TOKEN_DAILY_LIMIT", "100000")
     monkeypatch.setenv("MINTORA_TOKEN_TASK_LIMIT", "50000")
     monkeypatch.setenv("MINTORA_TOKEN_AGENT_LIMIT", "10000")

@@ -1,0 +1,261 @@
+"""Encrypted, WAL-aware SQLite backups with isolated staging restores.
+
+This utility never overwrites a live tenant database. A restore is written to
+an isolated staging directory and must be reviewed before any operational cutover.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import tempfile
+import uuid
+
+import mintora_env
+from cryptography.fernet import Fernet, InvalidToken
+
+TENANT_ID_RE = re.compile(r"^(?:legacy|[a-f0-9]{32})$")
+META_TABLE = "_mintora_backup_meta"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _validate_tenant_id(tenant_id: str) -> str:
+    if not isinstance(tenant_id, str) or not TENANT_ID_RE.fullmatch(tenant_id):
+        raise ValueError("Invalid tenant identifier")
+    return tenant_id
+
+
+def _fernet(key: str | bytes) -> Fernet:
+    if isinstance(key, str):
+        key = key.encode("ascii", errors="strict")
+    try:
+        return Fernet(key)
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise ValueError("MINTORA_BACKUP_ENCRYPTION_KEY is not a valid Fernet key") from exc
+
+
+def _secure_directory(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def _metadata(db_path: Path) -> dict:
+    with sqlite3.connect(str(db_path), timeout=15) as conn:
+        result = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        if result != "ok":
+            raise ValueError(f"SQLite integrity check failed: {result}")
+        row = conn.execute(
+            f"SELECT tenant_id, created_at FROM {META_TABLE} WHERE id=1"
+        ).fetchone()
+        if not row:
+            raise ValueError("Backup metadata is missing")
+        return {"tenant_id": row[0], "created_at": row[1]}
+
+
+def backup_database(
+    tenant_id: str,
+    source_db: str | Path,
+    backup_root: str | Path,
+    encryption_key: str | bytes,
+) -> Path:
+    """Create an encrypted SQLite online backup using sqlite3.Connection.backup."""
+    tenant_id = _validate_tenant_id(tenant_id)
+    source_path = Path(source_db).resolve()
+    if not source_path.is_file():
+        raise FileNotFoundError(f"Tenant database does not exist: {source_path}")
+    root = Path(backup_root).resolve()
+    target_dir = root / tenant_id
+    _secure_directory(root)
+    _secure_directory(target_dir)
+    created_at = _now()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = target_dir / f"{tenant_id}_{stamp}_{uuid.uuid4().hex[:8]}.sqlite3.fernet"
+
+    with tempfile.TemporaryDirectory(prefix="mintora-backup-") as tmp:
+        snapshot = Path(tmp) / "snapshot.sqlite3"
+        source = sqlite3.connect(str(source_path), timeout=30)
+        destination = sqlite3.connect(str(snapshot), timeout=30)
+        try:
+            source.execute("PRAGMA busy_timeout=30000")
+            source.backup(destination, pages=256, sleep=0.05)
+            destination.execute(
+                f"""CREATE TABLE IF NOT EXISTS {META_TABLE} (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    tenant_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            destination.execute(
+                f"INSERT OR REPLACE INTO {META_TABLE}(id,tenant_id,created_at) VALUES(1,?,?)",
+                (tenant_id, created_at),
+            )
+            destination.commit()
+            check = destination.execute("PRAGMA integrity_check").fetchone()[0]
+            if check != "ok":
+                raise ValueError(f"SQLite backup integrity check failed: {check}")
+        finally:
+            destination.close()
+            source.close()
+
+        encrypted = _fernet(encryption_key).encrypt(snapshot.read_bytes())
+        temp_target = target.with_suffix(target.suffix + ".tmp")
+        temp_target.write_bytes(encrypted)
+        try:
+            os.chmod(temp_target, 0o600)
+        except OSError:
+            pass
+        os.replace(temp_target, target)
+    return target
+
+
+def _decrypt_to_temp(backup_file: str | Path, encryption_key: str | bytes, temp_dir: str | Path):
+    backup_path = Path(backup_file).resolve()
+    if not backup_path.is_file():
+        raise FileNotFoundError(f"Backup file does not exist: {backup_path}")
+    try:
+        plain = _fernet(encryption_key).decrypt(backup_path.read_bytes())
+    except InvalidToken as exc:
+        raise ValueError("Backup authentication failed: wrong key or modified file") from exc
+    snapshot = Path(temp_dir) / "restored.sqlite3"
+    snapshot.write_bytes(plain)
+    return snapshot
+
+
+def verify_backup(
+    backup_file: str | Path,
+    expected_tenant_id: str,
+    encryption_key: str | bytes,
+) -> dict:
+    expected_tenant_id = _validate_tenant_id(expected_tenant_id)
+    with tempfile.TemporaryDirectory(prefix="mintora-verify-") as tmp:
+        snapshot = _decrypt_to_temp(backup_file, encryption_key, tmp)
+        details = _metadata(snapshot)
+    if details["tenant_id"] != expected_tenant_id:
+        raise ValueError("Backup tenant identity does not match the requested tenant")
+    return details
+
+
+def restore_to_staging(
+    backup_file: str | Path,
+    expected_tenant_id: str,
+    staging_root: str | Path,
+    encryption_key: str | bytes,
+) -> Path:
+    """Restore and validate a backup in a new isolated directory; never touch live DBs."""
+    expected_tenant_id = _validate_tenant_id(expected_tenant_id)
+    root = Path(staging_root).resolve()
+    tenant_root = root / expected_tenant_id
+    _secure_directory(root)
+    _secure_directory(tenant_root)
+    destination_dir = tenant_root / f"restore-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+    _secure_directory(destination_dir)
+    destination = destination_dir / "office.db"
+    try:
+        with tempfile.TemporaryDirectory(prefix="mintora-restore-") as tmp:
+            snapshot = _decrypt_to_temp(backup_file, encryption_key, tmp)
+            details = _metadata(snapshot)
+            if details["tenant_id"] != expected_tenant_id:
+                raise ValueError("Backup tenant identity does not match the requested tenant")
+            shutil.copyfile(snapshot, destination)
+        try:
+            os.chmod(destination, 0o600)
+        except OSError:
+            pass
+        _metadata(destination)
+        return destination
+    except Exception:
+        shutil.rmtree(destination_dir, ignore_errors=True)
+        raise
+
+
+def registered_tenant_db_path(registry_path: str | Path, data_dir: str | Path, tenant_id: str) -> Path:
+    tenant_id = _validate_tenant_id(tenant_id)
+    root = Path(data_dir).resolve()
+    with sqlite3.connect(str(registry_path), timeout=15) as conn:
+        row = conn.execute("SELECT db_path FROM tenants WHERE id=?", (tenant_id,)).fetchone()
+    if not row:
+        raise ValueError("Tenant is not registered")
+    expected = (root / tenant_id / "office.db").resolve()
+    actual = Path(row[0]).resolve()
+    if actual != expected or os.path.commonpath((str(root), str(actual))) != str(root):
+        raise ValueError("Registered tenant database path failed confinement checks")
+    return actual
+
+
+def _default_paths():
+    base = Path(__file__).resolve().parent
+    data_dir = Path(os.environ.get("MINTORA_TENANT_DATA_DIR", str(base / "tenants")))
+    registry = Path(os.environ.get("MINTORA_TENANT_REGISTRY_PATH", str(data_dir / "registry.sqlite3")))
+    backup_root = Path(os.environ.get("MINTORA_BACKUP_DIR", str(base / "backups")))
+    staging_root = Path(os.environ.get("MINTORA_RESTORE_STAGING_DIR", str(base / "restore_staging")))
+    legacy_db = base / "office.db"
+    return data_dir, registry, backup_root, staging_root, legacy_db
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Encrypted tenant SQLite backup and staging restore")
+    sub = parser.add_subparsers(dest="command", required=True)
+    backup = sub.add_parser("backup")
+    selection = backup.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--all", action="store_true")
+    selection.add_argument("--tenant-id")
+    selection.add_argument("--legacy", action="store_true")
+    verify = sub.add_parser("verify")
+    verify.add_argument("--file", required=True)
+    verify.add_argument("--tenant-id", required=True)
+    restore = sub.add_parser("restore-staging")
+    restore.add_argument("--file", required=True)
+    restore.add_argument("--tenant-id", required=True)
+    args = parser.parse_args(argv)
+
+    key = os.environ.get("MINTORA_BACKUP_ENCRYPTION_KEY", "").strip()
+    if not key:
+        parser.error("Set MINTORA_BACKUP_ENCRYPTION_KEY before using backups")
+
+    data_dir, registry, backup_root, staging_root, legacy_db = _default_paths()
+    try:
+        if args.command == "backup":
+            targets = []
+            if args.legacy:
+                targets.append(("legacy", legacy_db))
+            elif args.tenant_id:
+                targets.append((args.tenant_id, registered_tenant_db_path(registry, data_dir, args.tenant_id)))
+            else:
+                with sqlite3.connect(str(registry), timeout=15) as conn:
+                    tenant_ids = [row[0] for row in conn.execute("SELECT id FROM tenants ORDER BY created_at")]
+                if legacy_db.is_file():
+                    targets.append(("legacy", legacy_db))
+                targets.extend(
+                    (tenant_id, registered_tenant_db_path(registry, data_dir, tenant_id))
+                    for tenant_id in tenant_ids
+                )
+            for tenant_id, db_path in targets:
+                created = backup_database(tenant_id, db_path, backup_root, key)
+                print(f"BACKUP_OK tenant={tenant_id} file={created}")
+            return 0
+        if args.command == "verify":
+            details = verify_backup(args.file, args.tenant_id, key)
+            print(f"VERIFY_OK tenant={details['tenant_id']} created_at={details['created_at']}")
+            return 0
+        if args.command == "restore-staging":
+            restored = restore_to_staging(args.file, args.tenant_id, staging_root, key)
+            print(f"RESTORE_STAGING_OK tenant={args.tenant_id} path={restored}")
+            return 0
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f"BACKUP_ERROR: {exc}", file=os.sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

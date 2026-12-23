@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from urllib.parse import urlsplit
 
 import google_drive_adapter as drive
 
@@ -41,8 +42,10 @@ def _adapter(monkeypatch, tmp_path, responses):
     calls = []
     monkeypatch.setattr(
         drive, "validate_signed_url",
-        lambda _url, _hosts: {"host": "www.googleapis.com",
-                              "addresses": ["142.250.72.196"], "target": "/drive/api"},
+        lambda url, _hosts: {
+            "host": "www.googleapis.com", "addresses": ["142.250.72.196"],
+            "target": urlsplit(url).path + (("?" + urlsplit(url).query) if urlsplit(url).query else ""),
+        },
     )
     queue = list(responses)
     monkeypatch.setattr(

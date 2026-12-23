@@ -367,3 +367,16 @@ The owner-approved privacy requirement is stricter than a tenant-wide connected-
 - Owner privacy is enforced server-side, not by merely hiding an item in the browser.
 
 This work does not authorize merge, deployment, or production Gmail access.
+
+
+## 19. Local-first storage and future Google Cloud Storage adapter (2026-12-24)
+
+- The default remains local tenant storage on the single Linux host. No GCS bucket is required or contacted in local-first mode.
+- `storage_backend.py` now defines a storage backend contract, a tenant-prefixed local implementation, and an optional Google Cloud Storage implementation.
+- GCS uses Application Default Credentials supplied by the server environment/workload identity. Service-account JSON keys must not be committed or placed in browser configuration.
+- Object names are confined under `<prefix>/tenants/<tenant_id>/...`; tenant identifiers and object keys are validated, and signed URLs are limited to GET/PUT with a bounded 30–3600 second lifetime.
+- The adapter is not yet wired as the active application storage provider, and no bucket/IAM configuration or live GCS upload/restore test has been performed. This is intentional: the current hosting decision remains local Linux storage.
+- `.env.example` documents the future GCS project/bucket/prefix and backend selection variables without supplying credentials.
+- Before activation, create a dedicated bucket and workload identity with least-privilege object permissions, enable uniform bucket-level access and public-access prevention, define lifecycle/retention and versioning, and test cross-tenant denial and restore. Do not grant broad project-owner credentials to the app.
+
+The Gmail account privacy implementation is separate from Google Cloud storage credentials. Gmail OAuth credentials and refresh-token encryption keys must be separately managed and must never be reused as GCS credentials.

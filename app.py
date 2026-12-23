@@ -3404,16 +3404,72 @@ def keep_segments(src, duration, db_thr, min_s):
     return keep or [(0.0, duration)]
 
 
+def _concat_silence_segments(kind, src, dst, keep, has_audio):
+    """Trim and concatenate matching audio/video intervals to keep both streams synchronized."""
+    segments = [(max(0.0, float(a)), max(0.0, float(b))) for a, b in keep[:80] if float(b) > float(a)]
+    if not segments:
+        raise RuntimeError("مفيش مقاطع صالحة بعد تحليل السكتات")
+    with tempfile.TemporaryDirectory(prefix="mintora-media-") as td:
+        intermediate = os.path.join(td, "silence-trimmed.mp4" if kind == "video" else "silence-trimmed.wav")
+        graph, inputs = [], []
+        if kind == "video":
+            for i, (start, end) in enumerate(segments):
+                graph.append(f"[0:v:0]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{i}]")
+                inputs.append(f"[v{i}]")
+                if has_audio:
+                    graph.append(f"[0:a:0]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]")
+                    inputs.append(f"[a{i}]")
+            concat = f"concat=n={len(segments)}:v=1:a={1 if has_audio else 0}"
+            graph.append("".join(inputs) + concat + ("[vout][aout]" if has_audio else "[vout]"))
+            argv = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+                    "-filter_complex", ";".join(graph), "-map", "[vout]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+            if has_audio:
+                argv += ["-map", "[aout]", "-c:a", "aac"]
+            argv += ["-movflags", "+faststart", intermediate]
+        else:
+            for i, (start, end) in enumerate(segments):
+                graph.append(f"[0:a:0]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]")
+                inputs.append(f"[a{i}]")
+            graph.append("".join(inputs) + f"concat=n={len(segments)}:v=0:a=1[aout]")
+            argv = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+                    "-filter_complex", ";".join(graph), "-map", "[aout]", "-c:a", "pcm_s16le", intermediate]
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=MEDIA_TIMEOUT)
+        if result.returncode != 0:
+            raise RuntimeError("FFmpeg فشل أثناء دمج مقاطع الصوت/الصورة: " + result.stderr[-300:])
+        return intermediate, td
+
+
 def apply_media(kind, src, dst, ops):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise RuntimeError("FFmpeg مش منزّل. نزّله من https://ffmpeg.org/download.html")
     info = probe_media(src)
     rs = next((o for o in ops if o["op"] == "remove_silence"), None)
-    if rs and info.get("duration"):
-        info["keep"] = keep_segments(src, info["duration"], rs["threshold_db"], rs["min_seconds"])
-    r = subprocess.run(build_ffmpeg_cmd(kind, src, dst, ops, info), capture_output=True, text=True, timeout=MEDIA_TIMEOUT)
-    if r.returncode != 0:
-        raise RuntimeError("FFmpeg فشل: " + r.stderr[-300:])
+    if not rs or not info.get("duration"):
+        r = subprocess.run(build_ffmpeg_cmd(kind, src, dst, ops, info), capture_output=True, text=True, timeout=MEDIA_TIMEOUT)
+        if r.returncode != 0:
+            raise RuntimeError("FFmpeg فشل: " + r.stderr[-300:])
+        return
+
+    keep = keep_segments(src, info["duration"], rs["threshold_db"], rs["min_seconds"])
+    trim = next((o for o in ops if o["op"] == "trim"), None)
+    if trim:
+        trim_start = float(trim["start"])
+        trim_end = float(trim["end"]) if trim.get("end") is not None else float(info["duration"])
+        keep = [(max(start, trim_start), min(end, trim_end)) for start, end in keep
+                if min(end, trim_end) > max(start, trim_start)]
+    intermediate, temp_dir = _concat_silence_segments(kind, src, dst, keep, info.get("audio", False))
+    try:
+        remaining_ops = [o for o in ops if o["op"] not in ("remove_silence", "trim")]
+        intermediate_info = probe_media(intermediate)
+        result = subprocess.run(
+            build_ffmpeg_cmd(kind, intermediate, dst, remaining_ops, intermediate_info),
+            capture_output=True, text=True, timeout=MEDIA_TIMEOUT,
+        )
+        if result.returncode != 0:
+            raise RuntimeError("FFmpeg فشل بعد حذف السكتات: " + result.stderr[-300:])
+    finally:
+        temp_dir.cleanup()
 
 
 def parse_ops(text):
@@ -4055,9 +4111,15 @@ def run_tests():
             clean, _ = sanitize_ops("video", [{"op": "remove_silence"}, {"op": "vertical"}, {"op": "normalize"}])
             apply_media("video", src, dst, clean)
             meta = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,duration:format=duration", "-of", "json", dst], capture_output=True, text=True).stdout)
-            print("DEBUG_OUTPUT_STREAMS", meta)
             assert (meta["streams"][0]["width"], meta["streams"][0]["height"]) == (1080, 1920)
-            assert float(meta["format"]["duration"]) < 3.2, meta  # السكتات اتحذفت
+            stream_durations = {
+                stream["codec_type"]: float(stream["duration"])
+                for stream in meta["streams"] if stream.get("duration") is not None
+            }
+            assert stream_durations.get("video", 99) < 3.2, meta
+            assert stream_durations.get("audio", 99) < 3.2, meta
+            if "audio" in stream_durations:
+                assert abs(stream_durations["video"] - stream_durations["audio"]) < 0.5, meta
             # مهارة الترجمة: SRT + فيديو بترجمة
             vid_id = client.post("/api/upload", data={"files": (open(src, "rb"), "talk.mp4")}, content_type="multipart/form-data").get_json()["files"][0]["id"]
             PROVIDERS["gemini"] = fake_all

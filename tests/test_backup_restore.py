@@ -3,7 +3,10 @@ import sqlite3
 from cryptography.fernet import Fernet
 import pytest
 
-from mintora_backup import backup_database, main, restore_to_staging, verify_backup
+from mintora_backup import (
+    backup_assets, backup_database, main, restore_assets_to_staging,
+    restore_to_staging, verify_assets_backup, verify_backup,
+)
 
 
 def _create_source(path, use_wal=False):
@@ -104,3 +107,51 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     assert len(tenant_files) == 1
     assert verify_backup(registry_files[0], "registry", key)["tenant_id"] == "registry"
     assert verify_backup(tenant_files[0], tenant_id, key)["tenant_id"] == tenant_id
+
+
+
+def test_asset_backup_encrypts_uploads_and_outputs_and_restores_to_staging(tmp_path):
+    tenant_id = "1" * 32
+    tenant_root = tmp_path / "tenant"
+    (tenant_root / "uploads" / "nested").mkdir(parents=True)
+    (tenant_root / "outputs").mkdir()
+    (tenant_root / "uploads" / "nested" / "source.mp4").write_bytes(b"private-video")
+    (tenant_root / "outputs" / "edited.mp4").write_bytes(b"edited-video")
+    (tenant_root / "offices_config.json").write_text('{"office":"edit"}', encoding="utf-8")
+    key = Fernet.generate_key()
+
+    backup = backup_assets(tenant_id, tenant_root, tmp_path / "backups", key)
+    manifest = verify_assets_backup(backup, tenant_id, key)
+    restored = restore_assets_to_staging(backup, tenant_id, tmp_path / "staging", key)
+
+    assert manifest["tenant_id"] == tenant_id
+    assert (restored / "uploads" / "nested" / "source.mp4").read_bytes() == b"private-video"
+    assert (restored / "outputs" / "edited.mp4").read_bytes() == b"edited-video"
+    assert (restored / "offices_config.json").read_text(encoding="utf-8") == '{"office":"edit"}'
+    assert not (tenant_root / "uploads" / "nested" / "source.mp4").samefile(
+        restored / "uploads" / "nested" / "source.mp4"
+    )
+
+
+def test_asset_backup_rejects_wrong_tenant_key_and_symlinks(tmp_path):
+    tenant_id = "2" * 32
+    tenant_root = tmp_path / "tenant"
+    (tenant_root / "uploads").mkdir(parents=True)
+    source = tenant_root / "uploads" / "file.bin"
+    source.write_bytes(b"asset")
+    key = Fernet.generate_key()
+    backup = backup_assets(tenant_id, tenant_root, tmp_path / "backups", key)
+
+    with pytest.raises(ValueError, match="tenant identity"):
+        verify_assets_backup(backup, "3" * 32, key)
+    with pytest.raises(ValueError, match="authentication failed"):
+        verify_assets_backup(backup, tenant_id, Fernet.generate_key())
+
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"outside")
+    try:
+        (tenant_root / "outputs").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is unavailable on this platform")
+    with pytest.raises(ValueError, match="Symbolic links"):
+        backup_assets(tenant_id, tenant_root, tmp_path / "backups-2", key)

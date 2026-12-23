@@ -24,6 +24,7 @@ from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
     validate_user_session, active_tenant_db_paths, suspend_tenant,
     list_tenants, set_tenant_status, reset_user_password, change_user_password,
+    list_tenant_users, create_tenant_user, set_tenant_user_status,
 )
 from mintora_security import install_security, upload_content_problem
 
@@ -195,6 +196,58 @@ def admin_reset_tenant_user_password(tenant_id, user_id):
         if not reset_user_password(TENANT_REGISTRY_PATH, tenant_id, user_id, data.get("new_password")):
             return jsonify(error="المستخدم غير موجود أو غير نشط."), 404
         return jsonify(ok=True, sessions_revoked=True)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/account/users", methods=["GET"])
+def account_list_users():
+    role = session.get("tenant_role")
+    tenant_id = session.get("tenant_id")
+    if tenant_id in (None, "legacy") or role not in ("owner", "admin"):
+        return jsonify(error="غير مصرح بإدارة أعضاء الحساب."), 403
+    return jsonify(users=list_tenant_users(TENANT_REGISTRY_PATH, tenant_id))
+
+
+@app.route("/api/account/users", methods=["POST"])
+def account_add_user():
+    role = session.get("tenant_role")
+    tenant_id = session.get("tenant_id")
+    if tenant_id in (None, "legacy") or role not in ("owner", "admin"):
+        return jsonify(error="غير مصرح بإضافة أعضاء."), 403
+    data = request.get_json(silent=True) or {}
+    requested_role = data.get("role", "member")
+    if requested_role == "admin" and role != "owner":
+        return jsonify(error="إنشاء مدير جديد متاح لمالك الحساب فقط."), 403
+    try:
+        user = create_tenant_user(
+            TENANT_REGISTRY_PATH, tenant_id, data.get("email"),
+            data.get("password"), requested_role,
+        )
+        return jsonify(ok=True, user=user), 201
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except sqlite3.IntegrityError:
+        return jsonify(error="البريد الإلكتروني مستخدم بالفعل."), 409
+
+
+@app.route("/api/account/users/<user_id>/status", methods=["PATCH"])
+def account_update_user_status(user_id):
+    role = session.get("tenant_role")
+    tenant_id = session.get("tenant_id")
+    if tenant_id in (None, "legacy") or role not in ("owner", "admin"):
+        return jsonify(error="غير مصرح بتعديل أعضاء الحساب."), 403
+    data = request.get_json(silent=True) or {}
+    target = next((u for u in list_tenant_users(TENANT_REGISTRY_PATH, tenant_id)
+                   if u["id"] == user_id), None)
+    if not target:
+        return jsonify(error="المستخدم غير موجود."), 404
+    if target["role"] == "owner" or (role == "admin" and target["role"] != "member"):
+        return jsonify(error="لا تملك صلاحية تعديل هذا المستخدم."), 403
+    try:
+        if not set_tenant_user_status(TENANT_REGISTRY_PATH, tenant_id, user_id, data.get("status")):
+            return jsonify(error="تعذر تعديل حالة المستخدم."), 400
+        return jsonify(ok=True, user_id=user_id, status=data["status"])
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 

@@ -1,4 +1,3 @@
-import ipaddress
 import socket
 import sqlite3
 
@@ -37,7 +36,13 @@ def test_scoped_grant_lifecycle_and_audit(tmp_path):
     )
     assert not cloud_access.validate_access_grant(
         db, token=grant["token"], tenant_id="a" * 32,
-        task_id="task-a", object_id="file-123",
+        task_id="task-a", office_id="editing_design", agent_id="editor",
+        object_id="file-123",
+    )
+    assert not cloud_access.validate_access_grant(
+        db, token=grant["token"], tenant_id="a" * 32,
+        task_id="task-a", office_id="software_engineering", agent_id="editor",
+        object_id="file-123",
     )
     events = cloud_access.audit_records(db, "a" * 32)
     assert [event["action"] for event in events] == [

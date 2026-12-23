@@ -334,3 +334,36 @@ Do not treat an earlier successful run as proof of commits added after it.
 ### Release decision
 
 Phase 7 is **not complete**. The local implementation foundation is in place, but Google Drive live OAuth and customer write-back, object-storage off-site backup, external media processing, transcription, front-end critical-approval workflow, trial/package integration, billing, and the remaining search/reference QA gates are still open. Continue only on mintora-security-audit-hardening; do not merge, deploy, touch main, or enable live customer data/billing without explicit authorization and the required verification evidence.
+
+
+## 18. Gmail account isolation and private switching (2026-12-24)
+
+The owner-approved privacy requirement is stricter than a tenant-wide connected-account list:
+
+- Gmail connections are stored inside the tenant database, not in a global cross-tenant account directory.
+- A connection is private to its connecting owner by default.
+- A private connection is never included in another user's list response, account counts, or switch options.
+- Switching the active account is session-scoped and rechecks the caller's access on the server.
+- A connection may be changed to shared by its owner, but sharing alone does not expose it: each additional user must receive an explicit per-connection grant.
+- Returning a connection to private mode immediately removes it from other users' visibility, even if old grant rows remain.
+- Revocation removes grants and invalidates any active session selection at its next authorization check.
+- Visibility changes, grants, revocations, and switches are audited.
+- Only the connection owner can change visibility, grant/revoke another user's access, or revoke the connection.
+- Gmail account identifiers are not accepted from client-side storage as proof of access; every backend operation must revalidate tenant-local ACLs.
+
+### Implementation added on the working branch
+
+- `gmail_account_access.py` adds tenant-local connection metadata, explicit per-user access grants, private/shared visibility, session account switching, revocation, and audit events. It accepts only encrypted refresh-token bytes from a future OAuth adapter; it does not accept or persist plaintext tokens.
+- `app.py` exposes authenticated APIs for listing visible accounts, switching, changing visibility, managing explicit user grants, and disconnecting an owned account.
+- `index.html` adds a Settings panel that lists only server-authorized accounts and offers switch/private/shared controls.
+- `tests/test_gmail_account_access.py` covers private-by-default behavior, explicit grants, private-mode hiding, owner-only changes, account switching, revocation, and plaintext-token rejection.
+- CI now compiles, tests, lints, and security-scans the Gmail privacy module.
+
+### Remaining Gmail integration gates
+
+- Google OAuth consent/callback, state/PKCE validation, approved scopes, token refresh, encrypted token vault/key rotation, Google revocation, Gmail message/thread listing, draft/reply/send APIs, and live Google verification remain unimplemented.
+- The UI deliberately does not fabricate connected accounts or claim Gmail is live. The privacy layer is ready for an OAuth adapter, but no account can be connected until that adapter is implemented and Google credentials/consent are supplied.
+- The active account selection is scoped to the current authenticated session. It is not a shared "last selected account" setting across all users.
+- Owner privacy is enforced server-side, not by merely hiding an item in the browser.
+
+This work does not authorize merge, deployment, or production Gmail access.

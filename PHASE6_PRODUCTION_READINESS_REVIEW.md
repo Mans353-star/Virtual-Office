@@ -1,7 +1,7 @@
 # MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Reviewed code revision:** `192f3b0f51d3bdfeac8f7409cb3acd85b0a0f000`  
+**Reviewed code revision:** `88ba2c304ae17b921fe7d7237f31eb442da583dc`  
 **Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
 
 ## 1. Runtime topology and task recovery
@@ -28,7 +28,8 @@
 - Backup files are encrypted with Fernet; backup and staging directories are restricted where the operating system permits.
 - Backup metadata includes tenant identity and creation time; verification rejects a mismatched tenant identifier or wrong/tampered key.
 - Restore writes to a new tenant-specific staging directory and does not overwrite the live database.
-- Tests cover WAL-aware snapshot consistency, isolated staging restore, wrong-key rejection, wrong-tenant rejection, and invalid tenant identifiers.
+- The encrypted backup tool now also supports the central tenant registry: `backup --all` snapshots the registry first, enumerates tenants from that encrypted snapshot, then backs up those registered tenant databases. `backup --registry` is available for an explicit registry-only snapshot, and registry restore staging uses a `registry.sqlite3` filename.
+- Tests cover WAL-aware snapshot consistency, isolated tenant restore, registry backup and staging restore, `backup --all` including the registry and registered tenants, wrong-key rejection, wrong-tenant rejection, and invalid tenant identifiers.
 - `cryptography` is now declared in runtime requirements, installed in CI, included in compile/lint/security checks, and checked by environment preflight.
 - Production preflight now requires a valid `MINTORA_BACKUP_ENCRYPTION_KEY`; development preflight warns if it is absent. `.env.example` documents key generation without including a real key.
 
@@ -98,8 +99,8 @@
 
 ## 8. Latest CI evidence
 
-- GitHub Actions run **#209** completed successfully on the reviewed code revision.
-- **85 pytest tests passed**, including cross-process rate-limit enforcement.
+- GitHub Actions run **#216** completed successfully on the reviewed code revision.
+- **87 pytest tests passed**, including cross-process rate-limit enforcement and registry-inclusive backup tests.
 - Python compilation passed, including `mintora_backup.py`.
 - HTML parsing and inline JavaScript syntax checks passed.
 - Ruff passed.

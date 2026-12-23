@@ -908,7 +908,7 @@ def manager_route():
         ranked = []
         for desk in desks:
             normalized_specialty = normalize_text(desk.get("specialty", "") + " " + desk.get("slug", "").replace("_", " "))
-            tokens = [t for t in re.split(r"[^a-z0-9\\u0600-\\u06ff]+", normalized_specialty) if len(t) >= 3]
+            tokens = [t for t in re.split(r"[^a-z0-9\u0600-\u06ff]+", normalized_specialty) if len(t) >= 3]
             score = sum(1 for token in set(tokens) if token in normalized_task)
             if score:
                 ranked.append((score, int(desk["id"]), desk))

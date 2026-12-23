@@ -3516,7 +3516,8 @@ def run_tests():
         assert res.status_code == 200 and data["desk_id"] == 2 and data["routed_to_hr"] is False
         first_task = data["task_id"]
         ev = [e["event"] for e in client.get(f"/api/tasks/{first_task}/log").get_json()["events"]]
-        assert ev[:2] == ["received", "routed"]
+        business_events = [event for event in ev if event != "ai_tokens_reserved"]
+        assert business_events[:2] == ["received", "routed"]
 
         # --- تصعيد تلقائي للـ HR ---
         res = client.post("/api/manager/route", json={"task": "فحص ثغرات الشبكة الداخلية", "provider": "mock_unclassified"}).get_json()

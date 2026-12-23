@@ -282,7 +282,7 @@ def set_quick_reply_allowed(
     email: str, allowed: bool,
 ) -> bool:
     address = str(email or "").strip().lower()
-    if not _valid_id(connection_id) or len(address) > 320 or "@" not in address or any(ch in address for ch in "\\r\\n"):
+    if not _valid_id(connection_id) or len(address) > 320 or "@" not in address or any(ch in address for ch in "\r\n"):
         raise ValueError("Invalid email address")
     row = conn.execute(
         "SELECT owner_user_id,status FROM gmail_connections WHERE id=?", (connection_id,)

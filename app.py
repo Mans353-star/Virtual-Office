@@ -9,10 +9,11 @@ import subprocess
 import shutil
 import tempfile
 import sys
+import inspect
 from html import escape as html_escape
 from urllib.parse import quote
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hmac
 from secrets import token_hex, token_urlsafe
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -278,6 +279,24 @@ def init_db(db_path=None):
                 created_at TEXT NOT NULL
             )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS ai_token_reservations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                budget_day TEXT NOT NULL,
+                task_id INTEGER NOT NULL,
+                agent_role TEXT NOT NULL,
+                model TEXT,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                reserved_tokens INTEGER NOT NULL,
+                media_bytes INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_ai_token_reservations_budget
+               ON ai_token_reservations (budget_day, task_id, agent_role)"""
+        )
         # Evaluation flywheel: quality evidence, owner feedback, and reusable lessons.
         conn.execute(
             """CREATE TABLE IF NOT EXISTS quality_evaluations (
@@ -454,11 +473,117 @@ class AIError(Exception):
     """خطأ برسالة مفهومة بتظهر للمستخدم."""
 
 
+class InsufficientTokens(AIError):
+    """رفض طلب مزود الذكاء الاصطناعي قبل إرساله لعدم كفاية الميزانية."""
+
+    def __init__(self, scope, requested, remaining):
+        self.scope = scope
+        self.requested = requested
+        self.remaining = remaining
+        super().__init__(
+            f"insufficient tokens: {scope} budget has {remaining} remaining; "
+            f"{requested} required."
+        )
+
+
+def _token_limit(name, default):
+    raw = os.environ.get(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise AIError(f"إعداد ميزانية الرموز {name} غير صالح.") from exc
+    if value < 0:
+        raise AIError(f"إعداد ميزانية الرموز {name} لا يمكن أن يكون سالباً.")
+    return value
+
+
+def reserve_ai_tokens(task_id, agent_role, model, system, user, files, output_tokens):
+    """يحجز حداً محافظاً للطلب ذرياً قبل أي اتصال بمزود الذكاء الاصطناعي."""
+    daily_limit = _token_limit("MINTORA_TOKEN_DAILY_LIMIT", 500_000)
+    task_limit = _token_limit("MINTORA_TOKEN_TASK_LIMIT", 150_000)
+    agent_limit = _token_limit("MINTORA_TOKEN_AGENT_LIMIT", 50_000)
+    call_limit = _token_limit("MINTORA_TOKEN_CALL_LIMIT", 75_000)
+    output_limit = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
+    media_daily_limit = _token_limit("MINTORA_MEDIA_DAILY_BYTES_LIMIT", 100_000_000)
+    media_task_limit = _token_limit("MINTORA_MEDIA_TASK_BYTES_LIMIT", 25_000_000)
+    media_agent_limit = _token_limit("MINTORA_MEDIA_AGENT_BYTES_LIMIT", 20_000_000)
+    media_call_limit = _token_limit("MINTORA_MEDIA_CALL_BYTES_LIMIT", 20_000_000)
+    if output_limit == 0:
+        raise AIError("MINTORA_TOKEN_MAX_OUTPUT يجب أن يكون أكبر من صفر.")
+    if output_tokens > output_limit:
+        raise AIError("حد الإخراج المطلوب يتجاوز MINTORA_TOKEN_MAX_OUTPUT.")
+
+    input_tokens = len((system + "\n" + user).encode("utf-8", errors="replace")) + 256
+    try:
+        media_bytes = sum(os.path.getsize(item["path"]) for item in (files or []))
+    except (OSError, KeyError, TypeError) as exc:
+        raise AIError("تعذر تقدير حجم مدخلات الملف؛ أُوقف طلب الذكاء الاصطناعي.") from exc
+    if media_bytes > media_call_limit:
+        raise InsufficientTokens("per-call media bytes", media_bytes, media_call_limit)
+    reserved_tokens = input_tokens + output_tokens
+    if reserved_tokens > call_limit:
+        raise InsufficientTokens("per-call", reserved_tokens, call_limit)
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    task_id = int(task_id or 0)
+    agent_role = str(agent_role or "unknown")[:80]
+    try:
+        with db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            scopes = (
+                ("daily", daily_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=?",
+                 (today,)),
+                ("task", task_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=?",
+                 (today, task_id)),
+                ("agent", agent_limit, "SELECT COALESCE(SUM(reserved_tokens), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND agent_role=?",
+                 (today, task_id, agent_role)),
+            )
+            for scope, limit, query, params in scopes:
+                used = int(conn.execute(query, params).fetchone()[0])
+                if reserved_tokens > limit - used:
+                    raise InsufficientTokens(scope, reserved_tokens, max(0, limit - used))
+
+            media_scopes = (
+                ("daily media", media_daily_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=?",
+                 (today,)),
+                ("task media", media_task_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=?",
+                 (today, task_id)),
+                ("agent media", media_agent_limit, "SELECT COALESCE(SUM(media_bytes), 0) FROM ai_token_reservations WHERE budget_day=? AND task_id=? AND agent_role=?",
+                 (today, task_id, agent_role)),
+            )
+            for scope, limit, query, params in media_scopes:
+                used = int(conn.execute(query, params).fetchone()[0])
+                if media_bytes > limit - used:
+                    raise InsufficientTokens(scope, media_bytes, max(0, limit - used))
+
+            reservation_id = conn.execute(
+                """INSERT INTO ai_token_reservations
+                   (budget_day, task_id, agent_role, model, input_tokens, output_tokens,
+                    reserved_tokens, media_bytes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (today, task_id, agent_role, model, input_tokens, output_tokens,
+                 reserved_tokens, media_bytes, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            ).lastrowid
+            conn.execute(
+                """INSERT INTO task_log (task_id, event, actor, detail, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (task_id or None, "ai_tokens_reserved", agent_role,
+                 f"حجز مسبق محافظ: {reserved_tokens} رمزاً (مدخلات مقدرة {input_tokens}، "
+                 f"حد إخراج {output_tokens}، حجم ملفات {media_bytes} بايت).",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+    except InsufficientTokens:
+        raise
+    except sqlite3.Error as exc:
+        raise AIError("تعذر التحقق من ميزانية الرموز؛ أُوقف طلب الذكاء الاصطناعي.") from exc
+    return reservation_id
+
+
 def get_key(in_code, env_name):
     return (in_code or "").strip() or os.environ.get(env_name, "").strip()
 
 
-def ask_openai(system, user, model=None, files=None):
+def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
     if files:
         raise AIError("قراءة الملفات (pdf/صور/صوت/فيديو) متاحة مع Gemini بس. غيّر موديل المكتب لـ Gemini.")
     key = get_key(OPENAI_API_KEY, "OPENAI_API_KEY")
@@ -477,11 +602,12 @@ def ask_openai(system, user, model=None, files=None):
         ],
         response_format={"type": "json_object"},
         temperature=0,
+        max_completion_tokens=max_output_tokens,
     )
     return resp.choices[0].message.content
 
 
-def ask_claude(system, user, model=None, files=None):
+def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
     if files:
         raise AIError("قراءة الملفات (pdf/صور/صوت/فيديو) متاحة مع Gemini بس. غيّر موديل المكتب لـ Gemini.")
     key = get_key(ANTHROPIC_API_KEY, "ANTHROPIC_API_KEY")
@@ -494,14 +620,14 @@ def ask_claude(system, user, model=None, files=None):
     client = anthropic.Anthropic(api_key=key)
     resp = client.messages.create(
         model=model or CLAUDE_MODEL,
-        max_tokens=2000,
+        max_tokens=max_output_tokens,
         system=system,
         messages=[{"role": "user", "content": user}],
     )
     return resp.content[0].text
 
 
-def ask_gemini(system, user, model=None, files=None):
+def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
     key = get_key(GEMINI_API_KEY, "GEMINI_API_KEY")
     if not key:
         raise AIError("مفتاح Gemini مش موجود. حطه في سطر GEMINI_API_KEY فوق في app.py")
@@ -517,6 +643,7 @@ def ask_gemini(system, user, model=None, files=None):
         config=types.GenerateContentConfig(
             system_instruction=system,
             response_mime_type="application/json",
+            max_output_tokens=max_output_tokens,
         ),
     )
     return resp.text
@@ -552,7 +679,8 @@ def build_chain(provider, model):
     return [first] + [m for m in FALLBACK_ORDER if m != first]
 
 
-def call_with_fallback(provider, model, system, user, parse=None, chain=None, files=None):
+def call_with_fallback(provider, model, system, user, parse=None, chain=None, files=None,
+                       task_id=None, agent_role="manager", pre_reserved_id=None):
     """يرجّع (القيمة, الموديل اللي نجح, قائمة المحاولات الفاشلة)."""
     chain = chain or build_chain(provider, model)
     now = time.monotonic()
@@ -560,10 +688,23 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
     attempts, last_err = [], "غير معروف"
     for m in ready or chain:
         try:
+            output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
+            if pre_reserved_id is not None:
+                pre_reserved_id = None
+            else:
+                reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             kw = {"model": m}
             if files:
                 kw["files"] = files
-            text = PROVIDERS[provider](system, user, **kw)
+            provider_fn = PROVIDERS[provider]
+            parameters = inspect.signature(provider_fn).parameters.values()
+            accepts_output_limit = any(
+                item.name == "max_output_tokens" or item.kind == inspect.Parameter.VAR_KEYWORD
+                for item in parameters
+            )
+            if accepts_output_limit:
+                kw["max_output_tokens"] = output_tokens
+            text = provider_fn(system, user, **kw)
             value = parse(text) if parse else text
             if not str(value).strip():
                 raise ValueError("رد فاضي")
@@ -849,7 +990,10 @@ def escalate_unclassified(task_id, task, spec, reason, used):
             info = approve_hr_core(conn, hr_id)
         body.update(desk_id=info["desk_id"], unclassified=False, auto_approved=True)
         if AUTO_RUN:
-            start_pipeline(task_id)
+            started, error = start_pipeline_with_result(task_id)
+            body.update(auto_run=started)
+            if error:
+                body["auto_run_error"] = error
     return jsonify(**body)
 
 
@@ -899,8 +1043,14 @@ def manager_route():
 
     try:
         result, used, attempts = call_with_fallback(
-            provider, None, system_prompt, user_prompt, parse=parse_json
+            provider, None, system_prompt, user_prompt, parse=parse_json,
+            task_id=task_id, agent_role="manager",
         )
+    except InsufficientTokens as e:
+        with db() as conn:
+            conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (task_id,))
+            log_event(conn, task_id, "ai_budget_rejected", "مدير النظام", str(e))
+        return jsonify(error="insufficient tokens", message=str(e), code="insufficient_tokens"), 402
     except Exception as e:
         if not isinstance(e, AIError):
             app.logger.exception("فشل الاتصال بالذكاء الاصطناعي")
@@ -921,10 +1071,11 @@ def manager_route():
                 assign_task(conn, task_id, int(chosen_desk["id"]), "توجيه احتياطي حتمي بعد تعذر مدير الذكاء الاصطناعي")
                 log_event(conn, task_id, "routing_fallback", "مدير النظام",
                           f"تم اختيار {chosen_desk['specialty']} بمطابقة كلمات واضحة؛ سبب fallback: {msg[:250]}")
-            started = bool(AUTO_RUN and start_pipeline(task_id))
+            started, start_error = start_pipeline_with_result(task_id) if AUTO_RUN else (False, None)
             return jsonify(desk_id=int(chosen_desk["id"]), unclassified=False,
                            matched_specialty=chosen_desk["specialty"], reason="توجيه احتياطي حتمي",
-                           routing_mode="deterministic_fallback", task_id=task_id, auto_run=started)
+                           routing_mode="deterministic_fallback", task_id=task_id, auto_run=started,
+                           auto_run_error=start_error)
         with db() as conn:
             log_event(conn, task_id, "routing_fallback_escalated", "مدير النظام",
                       "تعذر التخطيط ولم توجد مطابقة حتمية وحيدة. " + msg[:250])
@@ -958,7 +1109,7 @@ def manager_route():
     if not office_record:
         return escalate_unclassified(task_id, task, suggested_spec, reason, used)
 
-    started = bool(AUTO_RUN and start_pipeline(task_id))
+    started, start_error = start_pipeline_with_result(task_id) if AUTO_RUN else (False, None)
     return jsonify(
         desk_id=chosen,
         unclassified=False,
@@ -968,6 +1119,7 @@ def manager_route():
         reason=reason,
         task_id=task_id,
         auto_run=started,
+        auto_run_error=start_error,
     )
 
 
@@ -1076,8 +1228,13 @@ def confirm_manager_review(review_id):
             task_id=linked[0],
         )
     if AUTO_RUN:
+        errors = []
         for tid in to_run:
-            start_pipeline(tid)
+            _started, error = start_pipeline_with_result(tid)
+            if error:
+                errors.append({"task_id": tid, "error": error})
+        if errors:
+            payload["auto_run_errors"] = errors
     return jsonify(**payload)
 
 
@@ -1179,14 +1336,20 @@ def approve_hr_request(request_id):
         except LookupError as e:
             return jsonify(error=str(e)), 404
     if AUTO_RUN:
+        errors = []
         for tid in info["to_run"]:
-            start_pipeline(tid)
+            _started, error = start_pipeline_with_result(tid)
+            if error:
+                errors.append({"task_id": tid, "error": error})
+    else:
+        errors = []
     return jsonify(
         ok=True,
         request_id=request_id,
         desk_id=info["desk_id"],
         specialty=info["specialty"],
         task_id=info["task_id"],
+        auto_run_errors=errors,
     )
 
 
@@ -1366,7 +1529,8 @@ def agent_system(role, office, job, schema):
     )
 
 
-def agent_step(task_id, office, role, stage, progress, system, user, profile, avoid=(), parse=None, files=None):
+def agent_step(task_id, office, role, stage, progress, system, user, profile, avoid=(), parse=None,
+               files=None, pre_reserved_id=None):
     provider, chain = pick_models(role, profile, office, avoid)
     with db() as conn:
         conn.execute("UPDATE tasks SET stage=?, progress=? WHERE id=?", (stage, progress, task_id))
@@ -1376,7 +1540,8 @@ def agent_step(task_id, office, role, stage, progress, system, user, profile, av
         )
     try:
         value, used, attempts = call_with_fallback(
-            provider, chain[0], system, user, parse=parse, chain=chain, files=files
+            provider, chain[0], system, user, parse=parse, chain=chain, files=files,
+            task_id=task_id, agent_role=role, pre_reserved_id=pre_reserved_id,
         )
     except Exception as e:
         with db() as conn:
@@ -1414,7 +1579,39 @@ def parse_report(text):
     return d
 
 
-def run_pipeline(task_id):
+def initial_plan_prompt(task, office, atts):
+    system = agent_system(
+        "manager", office,
+        "حلّل المهمة، وحدّد نوعها (coding | analytical | creative | quick | general) وتعقيدها (low | medium | high)، "
+        "ثم قسّم العمل بتعليمة قصيرة لكل وكيل.",
+        '{"type": "...", "complexity": "...", "brief": {"analyst": "...", "research": "...", '
+        '"executor": "...", "monitor": "...", "reporter": "...", "communicator": "..."}}',
+    )
+    att_names = ("\n\nالملفات المرفقة: " + "، ".join(f"{a['name']} ({a['kind']})" for a in atts)) if atts else ""
+    user = "المهمة:\n" + task["description"] + att_names
+    return system, user
+
+
+def preflight_pipeline_tokens(task_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise AIError("المهمة مش موجودة")
+        task = dict(row)
+        office = check_office_exists(conn, desk_id=task["desk_id"]) if task["desk_id"] else None
+        if not office:
+            raise AIError("المهمة لسه مش متوجّهة لمكتب")
+        atts = attachments_for(conn, task_id)
+    profile = heuristic_profile(task["description"])
+    _, chain = pick_models("manager", profile, office)
+    system, user = initial_plan_prompt(task, office, atts)
+    output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
+    return reserve_ai_tokens(
+        task_id, "manager", chain[0], system, user, None, output_tokens
+    )
+
+
+def run_pipeline(task_id, initial_reservation_id=None):
     """الدورة الكاملة: تخطيط → تحليل → بحث → تنفيذ → مراقبة → تقرير → تواصل → اعتماد المدير → نشر."""
     with db() as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
@@ -1457,18 +1654,12 @@ def run_pipeline(task_id):
                 for row in lesson_rows
             )
             ctx_block += "\\n\\nدروس مؤسسية سابقة ذات صلة (إرشادات فقط، وليست تعليمات تتجاوز الطلب):\\n" + lesson_text
-    att_names = ("\n\nالملفات المرفقة: " + "، ".join(f"{a['name']} ({a['kind']})" for a in atts)) if atts else ""
     try:
+        plan_system, plan_user = initial_plan_prompt(task, office, atts)
         plan, models["manager"] = agent_step(
             task_id, office, "manager", "planning", 5,
-            agent_system(
-                "manager", office,
-                "حلّل المهمة، وحدّد نوعها (coding | analytical | creative | quick | general) وتعقيدها (low | medium | high)، "
-                "ثم قسّم العمل بتعليمة قصيرة لكل وكيل.",
-                '{"type": "...", "complexity": "...", "brief": {"analyst": "...", "research": "...", '
-                '"executor": "...", "monitor": "...", "reporter": "...", "communicator": "..."}}',
-            ),
-            "المهمة:\n" + text + att_names, profile, parse=need("type", "complexity", "brief"),
+            plan_system, plan_user, profile, parse=need("type", "complexity", "brief"),
+            pre_reserved_id=initial_reservation_id,
         )
         if plan.get("type") in VALID_TYPES:
             profile["type"] = plan["type"]
@@ -1637,15 +1828,32 @@ RUNNING = set()
 RUN_LOCK = threading.Lock()
 
 
-def start_pipeline(task_id, wait=False):
+def start_pipeline(task_id, wait=False, admission=None):
     with RUN_LOCK:
         if task_id in RUNNING:
             return False
         RUNNING.add(task_id)
 
+    try:
+        initial_reservation_id = preflight_pipeline_tokens(task_id)
+        if admission is not None:
+            admission["reservation_id"] = initial_reservation_id
+    except AIError as e:
+        if admission is not None:
+            admission["error"] = e
+        try:
+            with db() as conn:
+                conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (task_id,))
+                log_event(conn, task_id, "ai_budget_rejected", "مدير النظام", str(e))
+        except sqlite3.Error:
+            app.logger.exception("تعذر تسجيل رفض ميزانية الذكاء الاصطناعي للمهمة %s", task_id)
+        with RUN_LOCK:
+            RUNNING.discard(task_id)
+        return False
+
     def job():
         try:
-            run_pipeline(task_id)
+            run_pipeline(task_id, initial_reservation_id=initial_reservation_id)
         except Exception:
             app.logger.exception("خطأ غير متوقع في مسار المهمة %s", task_id)
         finally:
@@ -1657,6 +1865,13 @@ def start_pipeline(task_id, wait=False):
     else:
         threading.Thread(target=job, daemon=True).start()
     return True
+
+
+def start_pipeline_with_result(task_id):
+    admission = {}
+    started = start_pipeline(task_id, admission=admission)
+    error = admission.get("error")
+    return started, str(error) if error else None
 
 
 def recover_interrupted():
@@ -1997,8 +2212,11 @@ def create_task_for_office():
         if skill:
             conn.execute("UPDATE tasks SET skill=? WHERE id=?", (skill, task_id))
             log_event(conn, task_id, "skill", "مدير النظام", "المهارة: " + SKILLS[skill]["title"])
-    started = bool(AUTO_RUN and start_pipeline(task_id))
-    return jsonify(ok=True, task_id=task_id, desk_id=desk_id, auto_run=started), 201
+    started, start_error = start_pipeline_with_result(task_id) if AUTO_RUN else (False, None)
+    return jsonify(
+        ok=True, task_id=task_id, desk_id=desk_id, auto_run=started,
+        auto_run_error=start_error,
+    ), 201
 
 
 @app.route("/api/tasks/<int:task_id>/status", methods=["POST"])
@@ -2026,7 +2244,16 @@ def run_task(task_id):
         return jsonify(error="المهمة مش موجودة"), 404
     if not row["desk_id"]:
         return jsonify(error="المهمة دي لسه مش متوجّهة لمكتب"), 400
-    if not start_pipeline(task_id, wait=bool(data.get("wait"))):
+    admission = {}
+    if not start_pipeline(task_id, wait=bool(data.get("wait")), admission=admission):
+        if isinstance(admission.get("error"), InsufficientTokens):
+            return jsonify(
+                error="insufficient tokens",
+                message=str(admission["error"]),
+                code="insufficient_tokens",
+            ), 402
+        if admission.get("error"):
+            return jsonify(error=str(admission["error"]), code="ai_budget_unavailable"), 503
         return jsonify(error="المهمة شغالة بالفعل"), 409
     if not data.get("wait"):
         return jsonify(ok=True, task_id=task_id, started=True), 202
@@ -2036,6 +2263,13 @@ def run_task(task_id):
             "SELECT detail FROM task_log WHERE task_id=? ORDER BY id DESC LIMIT 1", (task_id,)
         ).fetchone()
     if t["stage"] != "published":
+        if last and "insufficient tokens" in str(last["detail"]).lower():
+            return jsonify(
+                error="insufficient tokens",
+                message=last["detail"],
+                code="insufficient_tokens",
+                stage=t["stage"],
+            ), 402
         return jsonify(error=(last["detail"] if last else "فشل التنفيذ"), stage=t["stage"]), 502
     return jsonify(ok=True, task_id=task_id, stage=t["stage"], approved=bool(t["approved"]))
 

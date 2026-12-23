@@ -10,6 +10,19 @@ The Phase 1 branch now authenticates the owner in Flask. The browser no longer d
 - `MINTORA_ENV`: set to `production` only behind HTTPS. Production startup refuses to run without a session secret of at least 32 characters.
 - `MINTORA_COOKIE_SECURE`: optional. Set to `1` when serving over HTTPS. Do not set it for plain HTTP localhost testing.
 
+## AI token and media budgets
+
+Every provider attempt is pre-reserved in SQLite before the provider or its file-upload API is called. The reservation charges a conservative input estimate (UTF-8 prompt bytes) plus the configured maximum output tokens; failed provider attempts are not refunded because the provider may already have incurred usage. Configurable UTC-day limits are:
+
+- `MINTORA_TOKEN_DAILY_LIMIT` (default `500000`): total reserved tokens per day.
+- `MINTORA_TOKEN_TASK_LIMIT` (default `150000`): reserved tokens per task per day.
+- `MINTORA_TOKEN_AGENT_LIMIT` (default `50000`): reserved tokens per agent role within a task per day.
+- `MINTORA_TOKEN_CALL_LIMIT` (default `75000`): maximum estimated input plus output tokens for one provider attempt.
+- `MINTORA_TOKEN_MAX_OUTPUT` (default `2000`): hard output-token cap sent to supported providers.
+- `MINTORA_MEDIA_DAILY_BYTES_LIMIT` (default `100000000`), `MINTORA_MEDIA_TASK_BYTES_LIMIT` (default `25000000`), `MINTORA_MEDIA_AGENT_BYTES_LIMIT` (default `20000000`), and `MINTORA_MEDIA_CALL_BYTES_LIMIT` (default `20000000`): limits for binary media bytes submitted to AI providers.
+
+Set any limit to `0` to disable the corresponding usage. Invalid settings or a database error fail closed before the provider call. If tokens or media capacity are insufficient, API calls return HTTP 402 with code `insufficient_tokens`; the task log records reservation decisions. Prompt token estimates are intentionally conservative and provider tokenizer usage is not reported as exact accounting. These limits constrain this application's provider requests, not provider-side account spending outside Mintora.
+
 ## Generate the values locally (PowerShell)
 
 Run these commands in the same terminal that will start Mintora:

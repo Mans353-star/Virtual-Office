@@ -10,6 +10,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app as mintora_app  # noqa: E402
+import mintora_security  # noqa: E402
 
 
 @pytest.fixture
@@ -21,7 +22,9 @@ def secured_client(tmp_path):
         "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
         "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
         "TESTING": mintora_app.app.config.get("TESTING", False),
+        "RATE_LIMIT_DB": mintora_security.RATE_LIMIT_DB,
     }
+    mintora_security.RATE_LIMIT_DB = str(tmp_path / "rate-limits.sqlite3")
     mintora_app.DB_PATH = str(tmp_path / "mintora-test.db")
     mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
     mintora_app.app.config.update(
@@ -30,7 +33,6 @@ def secured_client(tmp_path):
         ADMIN_PASSWORD_HASH=generate_password_hash("test-password"),
         TESTING=False,
     )
-    mintora_app._AUTH_FAILURES.clear()
     mintora_app.init_db()
     with mintora_app.app.test_client() as client:
         response = client.post(
@@ -40,6 +42,7 @@ def secured_client(tmp_path):
         assert response.status_code == 200
         csrf = response.get_json()["csrf_token"]
         yield client, {"X-CSRF-Token": csrf}
+    mintora_security.RATE_LIMIT_DB = old["RATE_LIMIT_DB"]
     mintora_app.DB_PATH = old["DB_PATH"]
     mintora_app.OFFICES_CONFIG = old["OFFICES_CONFIG"]
     for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING"):

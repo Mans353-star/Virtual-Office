@@ -136,7 +136,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <div class="login-card">
     <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
     <h1 style="font-size:18px;margin:6px 0">لوحة الإدارة العليا</h1>
-    <p class="hint">نسخة تجريبية محلية. لا تستخدمها على الإنترنت.</p>
+    <p class="hint">دخول آمن إلى لوحة الإدارة الخاصة.</p>
     <form id="loginForm">
       <div class="field"><label for="username">اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
       <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
@@ -271,10 +271,21 @@ function notify(msg){
   setTimeout(() => $("toast").classList.remove("show"), 2600);
 }
 
+let csrfToken = "";
+
 async function api(path, options = {}){
-  const r = await fetch(path, {headers:{"Content-Type":"application/json"}, ...options});
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = {...(options.headers || {})};
+  if(!(options.body instanceof FormData)) headers["Content-Type"] = headers["Content-Type"] || "application/json";
+  if(!["GET","HEAD","OPTIONS"].includes(method) && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const r = await fetch(path, {...options, method, headers, credentials:"same-origin"});
   let data = {};
   try { data = await r.json(); } catch(_) {}
+  if(r.status === 401 && path !== "/api/auth/login"){
+    csrfToken = "";
+    $("app").classList.add("hidden");
+    $("login").classList.remove("hidden");
+  }
   if(!r.ok) throw new Error(data.error || ("HTTP " + r.status));
   return data;
 }
@@ -559,7 +570,7 @@ $("sendTaskBtn").addEventListener("click", async () => {
       $("taskResult").textContent = "برفع الملفات...";
       const fd = new FormData();
       Array.from(picked).forEach(f => fd.append("files", f));
-      const r = await fetch("/api/upload", {method: "POST", body: fd});
+      const r = await fetch("/api/upload", {method: "POST", body: fd, credentials:"same-origin", headers: csrfToken ? {"X-CSRF-Token": csrfToken} : {}});
       const u = await r.json().catch(() => ({}));
       if(!r.ok) throw new Error(u.error || ("فشل الرفع HTTP " + r.status));
       attachment_ids = u.files.map(f => f.id);
@@ -685,23 +696,55 @@ document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click"
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
 $("refreshBtn").addEventListener("click", loadAll);
 
-$("loginForm").addEventListener("submit", e => {
+$("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
-  // تسجيل دخول تجريبي فقط، ومش حماية حقيقية
-  if($("username").value.trim() !== "admin" || $("password").value !== "ChangeMe123!"){
-    notify("بيانات الدخول غير صحيحة.");
-    return;
-  }
-  $("login").classList.add("hidden");
-  $("app").classList.remove("hidden");
-  loadAll();
+  const button = $("loginForm").querySelector("button[type='submit'], button:not([type])");
+  if(button) button.disabled = true;
+  try{
+    const result = await fetch("/api/auth/login", {
+      method:"POST", credentials:"same-origin",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({username:$("username").value.trim(), password:$("password").value})
+    });
+    const data = await result.json().catch(() => ({}));
+    if(!result.ok) throw new Error(data.error || ("HTTP " + result.status));
+    csrfToken = data.csrf_token || "";
+    $("password").value = "";
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    await loadAll();
+  }catch(err){ notify(err.message); }
+  finally{ if(button) button.disabled = false; }
 });
 
-$("logoutBtn").addEventListener("click", () => {
+$("logoutBtn").addEventListener("click", async () => {
+  try{ await api("/api/auth/logout", {method:"POST", body:"{}"}); }
+  catch(err){ notify(err.message); }
+  csrfToken = "";
   $("app").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("password").value = "";
 });
+
+async function restoreOwnerSession(){
+  try{
+    const response = await fetch("/api/auth/session", {credentials:"same-origin"});
+    const data = await response.json();
+    if(data.authenticated){
+      csrfToken = data.csrf_token || "";
+      $("login").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      await loadAll();
+    }else{
+      $("app").classList.add("hidden");
+      $("login").classList.remove("hidden");
+    }
+  }catch(_){
+    $("app").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    notify("تعذر الاتصال بخدمة تسجيل الدخول.");
+  }
+}
 
 
 const savedTheme = localStorage.getItem("mintora-theme") || "auto";
@@ -721,6 +764,7 @@ document.querySelectorAll("[data-theme-pick]").forEach(card => {
   card.addEventListener("click", applyTheme);
   card.addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); applyTheme(); } });
 });
+restoreOwnerSession();
 </script>
 </body>
 </html>

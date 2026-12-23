@@ -17,6 +17,7 @@ from urllib.parse import quote
 import sqlite3
 from datetime import datetime, timedelta, timezone
 import hmac
+import hashlib
 from secrets import token_hex, token_urlsafe
 import mintora_env
 
@@ -1927,9 +1928,11 @@ def parse_report(text):
 def initial_plan_prompt(task, office, atts):
     system = agent_system(
         "manager", office,
-        "حلّل المهمة، وحدّد نوعها (coding | analytical | creative | quick | general) وتعقيدها (low | medium | high)، "
-        "ثم قسّم العمل بتعليمة قصيرة لكل وكيل.",
-        '{"type": "...", "complexity": "...", "brief": {"analyst": "...", "research": "...", '
+        "حلّل المهمة، وحدّد نوعها (coding | analytical | creative | quick | general) وتعقيدها "
+        "(simple | medium | complex)، وقدّر routing_confidence من 0 إلى 1. "
+        "إذا كانت simple وثقة التوجيه 0.85 أو أكثر فاختر مساراً مباشراً لوكيل أو وكيلين فقط. "
+        "للمهام medium/complex حدّد min_score بين 80 و95، ثم قسّم العمل بتعليمة قصيرة لكل وكيل.",
+        '{"type": "...", "complexity": "simple|medium|complex", "routing_confidence": 0.0, "min_score": 85, "brief": {"analyst": "...", "research": "...", '
         '"executor": "...", "monitor": "...", "reporter": "...", "communicator": "..."}}',
     )
     att_names = ("\n\nالملفات المرفقة: " + "، ".join(f"{a['name']} ({a['kind']})" for a in atts)) if atts else ""
@@ -2058,112 +2061,196 @@ def run_pipeline(task_id, initial_reservation_id=None):
         )
         if plan.get("type") in VALID_TYPES:
             profile["type"] = plan["type"]
-        if plan.get("complexity") in VALID_COMPLEXITY:
-            profile["complexity"] = plan["complexity"]
+        complexity_value = str(plan.get("complexity") or "").strip().lower()
+        complexity_map = {
+            "simple": "low", "low": "low",
+            "medium": "medium",
+            "complex": "high", "high": "high",
+        }
+        if complexity_value in complexity_map:
+            profile["complexity"] = complexity_map[complexity_value]
+        try:
+            routing_confidence = float(plan.get("routing_confidence", 0))
+        except (TypeError, ValueError):
+            routing_confidence = 0.0
+        if routing_confidence > 1:
+            routing_confidence /= 100.0
+        routing_confidence = max(0.0, min(1.0, routing_confidence))
+        simple_route = complexity_value in ("simple", "low") and routing_confidence >= 0.85
+        try:
+            min_score = int(plan.get("min_score", 85 if profile["complexity"] == "high" else 80))
+        except (TypeError, ValueError):
+            min_score = 85 if profile["complexity"] == "high" else 80
+        min_score = max(70, min(100, min_score))
         brief = plan.get("brief") if isinstance(plan.get("brief"), dict) else {}
         with db() as conn:
             log_event(
                 conn, task_id, "plan", ROLE_AR["manager"],
-                f"النوع: {profile['type']} | التعقيد: {profile['complexity']} | توزيع العمل: "
+                f"النوع: {profile['type']} | التعقيد: {profile['complexity']} | "
+                f"ثقة التوجيه: {routing_confidence:.2f} | المسار المباشر: {simple_route} | توزيع العمل: "
                 + json.dumps(brief, ensure_ascii=False),
             )
 
         def b(role):
             return str(brief.get(role, ""))
 
-        analysis, models["analyst"] = pipeline_agent_step(
-            task_id, office, "analyst", "analysis", 20,
-            agent_system("analyst", office, "حلّل الطلب: المطلوب بالضبط، المعطيات، القيود، ومعايير نجاح التنفيذ.", '{"output": "..."}'),
-            f"المهمة:\n{text}{ctx_block}\n\nتعليمة المدير: {b('analyst')}", profile, parse=need("output"), files=bin_files or None, handoff_from="manager",
-        )
-        a_txt = clip(analysis["output"])
-        research, models["research"] = pipeline_agent_step(
-            task_id, office, "research", "research", 35,
-            agent_system(
-                "research", office,
-                "اجمع المعلومات والمعطيات المفيدة للتنفيذ من معرفتك. لا تخترع مصادر أو أرقام، ووضّح أي معلومة غير مؤكدة.",
-                '{"output": "..."}',
-            ),
-            f"المهمة:\n{text}{ctx_block}\n\nتحليل الزميل:\n{a_txt}\n\nتعليمة المدير: {b('research')}",
-            profile, parse=need("output"), files=bin_files or None, handoff_from="analyst",
-        )
-        r_txt = clip(research["output"])
-        draft, models["executor"] = pipeline_agent_step(
-            task_id, office, "executor", "execution", 50,
-            agent_system("executor", office, "نفّذ المهمة فعلياً وسلّم المخرج الكامل (نص/كود/خطة حسب المطلوب).", '{"output": "..."}'),
-            f"المهمة:\n{text}{ctx_block}\n\nالتحليل:\n{a_txt}\n\nالبحث:\n{r_txt}\n\nتعليمة المدير: {b('executor')}",
-            profile, parse=need("output"), files=bin_files or None, handoff_from="research",
-        )
-        d_txt = clip(draft["output"], 6000)
-
-        revisions = 0
-        while True:
-            mon, models["monitor"] = pipeline_agent_step(
-                task_id, office, "monitor", "monitoring", 65,
-                agent_system(
-                    "monitor", office,
-                    "راجع جودة مخرج المنفذ مقابل المطلوب: الدقة، الاكتمال، الوضوح. passed=true لو مقبول، وscore من 0 لـ 100.",
-                    '{"passed": true, "score": 0, "issues": "..."}',
-                ),
-                f"المهمة:\n{text}\n\nمخرج المنفذ:\n{d_txt}\n\nتعليمة المدير: {b('monitor')}",
-                profile, avoid=(models["executor"],), parse=need("passed", "score"),
-                handoff_from="executor",
-            )
-            passed, score, issues = _as_bool(mon.get("passed")), _as_score(mon.get("score")), str(mon.get("issues", ""))
-            if passed or revisions >= MAX_REVISIONS:
-                break
-            revisions += 1
-            with db() as conn:
-                log_event(conn, task_id, "revision_requested", ROLE_AR["monitor"], f"درجة {score}/100 | {issues[:300]}")
+        if simple_route:
             draft, models["executor"] = pipeline_agent_step(
-                task_id, office, "executor", "revision", 55,
-                agent_system("executor", office, "عدّل مخرجك السابق بناءً على ملاحظات مراقب الجودة وسلّم النسخة المحسّنة كاملة.", '{"output": "..."}'),
-                f"المهمة:\n{text}\n\nمخرجك السابق:\n{d_txt}\n\nملاحظات الجودة:\n{issues}",
-                profile, parse=need("output"), handoff_from="monitor",
+                task_id, office, "executor", "direct_execution", 50,
+                agent_system(
+                    "executor", office,
+                    "نفّذ المهمة البسيطة مباشرة دون تشغيل بقية الفريق. سلّم نتيجة مكتملة ومختصرة.",
+                    '{"output": "..."}',
+                ),
+                f"المهمة:\\n{text}{ctx_block}\\n\\nتعليمة المدير: {b('executor')}",
+                profile, parse=need("output"), files=bin_files or None, handoff_from="manager",
+            )
+            d_txt = clip(draft["output"], 6000)
+            if atts:
+                tool_report = run_office_tools(task_id, office, atts, profile)
+                if tool_report:
+                    d_txt = clip(d_txt + "\\n\\nنتائج الأدوات على الملفات:\\n" + tool_report, 8000)
+            draft_output = d_txt
+            sample_bucket = int(hashlib.sha256(str(task_id).encode()).hexdigest()[:8], 16) % 100
+            sampled_qa = sample_bucket < 15
+            root_cause = ""
+            revisions = 0
+            if sampled_qa:
+                mon, models["monitor"] = pipeline_agent_step(
+                    task_id, office, "monitor", "sampled_light_qa", 78,
+                    agent_system(
+                        "monitor", office,
+                        f"نفّذ عينة مراجعة جودة للمهمة البسيطة وفق 100 نقطة، وحد النجاح {min_score}. "
+                        "اذكر السبب الجذري لأي نقص.",
+                        '{"passed": true, "score": 0, "issues": "...", "root_cause": "..."}',
+                    ),
+                    f"المهمة:\\n{text}\\n\\nالمخرج:\\n{d_txt}",
+                    profile, parse=need("passed", "score"), handoff_from="executor",
+                )
+                score = _as_score(mon.get("score"))
+                root_cause = str(mon.get("root_cause", "")).strip()
+                issues = str(mon.get("issues", ""))
+                passed = _as_bool(mon.get("passed")) and score >= min_score
+            else:
+                passed = bool(d_txt.strip())
+                score = 85 if passed else 0
+                issues = "فحص خفيف: المخرج موجود وغير فارغ." if passed else "فشل الفحص الخفيف: لا يوجد مخرج صالح."
+                root_cause = "" if passed else "الوكيل لم ينتج مخرجاً."
+            report = {
+                "title": str(task.get("title") or "نتيجة المهمة"),
+                "summary": d_txt[:500],
+                "sections": [{"heading": "المخرج", "body": d_txt}],
+            }
+            sections = report["sections"]
+            comm = {
+                "headline": report["title"],
+                "message": "تم تنفيذ المهمة عبر مسار مباشر مختصر." if passed
+                           else "لم تجتز المهمة فحص الجودة؛ يلزم تدخل ومراجعة.",
+            }
+            verdict = {"approved": passed, "notes": "Direct routing bypass" if passed else root_cause}
+            approved = passed
+        else:
+            analysis, models["analyst"] = pipeline_agent_step(
+                task_id, office, "analyst", "analysis", 20,
+                agent_system("analyst", office, "حلّل الطلب: المطلوب بالضبط، المعطيات، القيود، ومعايير نجاح التنفيذ.", '{"output": "..."}'),
+                f"المهمة:\n{text}{ctx_block}\n\nتعليمة المدير: {b('analyst')}", profile, parse=need("output"), files=bin_files or None, handoff_from="manager",
+            )
+            a_txt = clip(analysis["output"])
+            research, models["research"] = pipeline_agent_step(
+                task_id, office, "research", "research", 35,
+                agent_system(
+                    "research", office,
+                    "اجمع المعلومات والمعطيات المفيدة للتنفيذ من معرفتك. لا تخترع مصادر أو أرقام، ووضّح أي معلومة غير مؤكدة.",
+                    '{"output": "..."}',
+                ),
+                f"المهمة:\n{text}{ctx_block}\n\nتحليل الزميل:\n{a_txt}\n\nتعليمة المدير: {b('research')}",
+                profile, parse=need("output"), files=bin_files or None, handoff_from="analyst",
+            )
+            r_txt = clip(research["output"])
+            draft, models["executor"] = pipeline_agent_step(
+                task_id, office, "executor", "execution", 50,
+                agent_system("executor", office, "نفّذ المهمة فعلياً وسلّم المخرج الكامل (نص/كود/خطة حسب المطلوب).", '{"output": "..."}'),
+                f"المهمة:\n{text}{ctx_block}\n\nالتحليل:\n{a_txt}\n\nالبحث:\n{r_txt}\n\nتعليمة المدير: {b('executor')}",
+                profile, parse=need("output"), files=bin_files or None, handoff_from="research",
             )
             d_txt = clip(draft["output"], 6000)
 
-        draft_output = d_txt
-        if atts:
-            tool_report = run_office_tools(task_id, office, atts, profile)
-            if tool_report:
-                d_txt = clip(d_txt + "\n\nنتائج الأدوات على الملفات:\n" + tool_report, 8000)
+            revisions = 0
+            root_cause = ""
+            while True:
+                mon, models["monitor"] = pipeline_agent_step(
+                    task_id, office, "monitor", "monitoring", 65,
+                    agent_system(
+                        "monitor", office,
+                        "قيّم المخرج من 100 وفقاً للدقة 25، الاكتمال 25، الالتزام بالقيود 20، الوضوح 15، "
+                        "والأمان/سلامة البيانات 15. اذكر سبباً جذرياً واضحاً لأي نقص. "
+                        f"حد النجاح الأدنى {min_score}/100؛ passed=true فقط إذا بلغ الدرجة المطلوبة ولم يوجد خطأ حرج.",
+                        '{"passed": true, "score": 0, "issues": "...", "root_cause": "..."}',
+                    ),
+                    f"المهمة:\n{text}\n\nمخرج المنفذ:\n{d_txt}\n\nتعليمة المدير: {b('monitor')}",
+                    profile, avoid=(models["executor"],), parse=need("passed", "score"),
+                    handoff_from="executor",
+                )
+                score = _as_score(mon.get("score"))
+                root_cause = str(mon.get("root_cause", "")).strip()
+                issues = str(mon.get("issues", ""))
+                passed = _as_bool(mon.get("passed")) and score >= min_score
+                if not passed and root_cause:
+                    issues = (issues + " | السبب الجذري: " + root_cause).strip(" |")
+                if passed or revisions >= MAX_REVISIONS:
+                    break
+                revisions += 1
+                with db() as conn:
+                    log_event(conn, task_id, "revision_requested", ROLE_AR["monitor"], f"درجة {score}/100 | {issues[:300]}")
+                draft, models["executor"] = pipeline_agent_step(
+                    task_id, office, "executor", "revision", 55,
+                    agent_system("executor", office, "عدّل مخرجك السابق بناءً على ملاحظات مراقب الجودة وسلّم النسخة المحسّنة كاملة.", '{"output": "..."}'),
+                    f"المهمة:\n{text}\n\nمخرجك السابق:\n{d_txt}\n\nملاحظات الجودة:\n{issues}",
+                    profile, parse=need("output"), handoff_from="monitor",
+                )
+                d_txt = clip(draft["output"], 6000)
 
-        report, models["reporter"] = pipeline_agent_step(
-            task_id, office, "reporter", "reporting", 78,
-            agent_system(
-                "reporter", office,
-                "اكتب التقرير النهائي المنظّم للعميل من مخرج المنفذ وملاحظات الجودة: عنوان، ملخص قصير، وأقسام واضحة.",
-                '{"title": "...", "summary": "...", "sections": [{"heading": "...", "body": "..."}]}',
-            ),
-            f"المهمة:\n{text}\n\nالمخرج النهائي:\n{d_txt}\n\nملاحظات الجودة (درجة {score}):\n{issues}\n\nتعليمة المدير: {b('reporter')}",
-            profile, parse=parse_report, handoff_from="monitor",
-        )
-        sections = [
-            {"heading": str(s.get("heading", "")), "body": str(s.get("body", ""))}
-            for s in report["sections"] if isinstance(s, dict)
-        ]
-        comm, models["communicator"] = pipeline_agent_step(
-            task_id, office, "communicator", "communication", 88,
-            agent_system(
-                "communicator", office,
-                "جهّز تحديث صفحة النتائج: عنوان قصير (headline) ورسالة تواصل مختصرة للعميل (message).",
-                '{"headline": "...", "message": "..."}',
-            ),
-            f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nتعليمة المدير: {b('communicator')}",
-            profile, parse=need("headline", "message"), handoff_from="reporter",
-        )
-        verdict, models["manager_review"] = pipeline_agent_step(
-            task_id, office, "manager", "manager_review", 94,
-            agent_system(
-                "manager", office,
-                "راجع التقرير النهائي واعتمده. approved=true لو جاهز للتسليم، وإلا false مع ملاحظات.",
-                '{"approved": true, "notes": "..."}',
-            ),
-            f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nدرجة الجودة: {score}/100\nملاحظات المراقب: {issues}",
-            profile, parse=need("approved"), handoff_from="communicator",
-        )
-        approved = _as_bool(verdict.get("approved"))
+            draft_output = d_txt
+            if atts:
+                tool_report = run_office_tools(task_id, office, atts, profile)
+                if tool_report:
+                    d_txt = clip(d_txt + "\n\nنتائج الأدوات على الملفات:\n" + tool_report, 8000)
+
+            report, models["reporter"] = pipeline_agent_step(
+                task_id, office, "reporter", "reporting", 78,
+                agent_system(
+                    "reporter", office,
+                    "اكتب التقرير النهائي المنظّم للعميل من مخرج المنفذ وملاحظات الجودة: عنوان، ملخص قصير، وأقسام واضحة.",
+                    '{"title": "...", "summary": "...", "sections": [{"heading": "...", "body": "..."}]}',
+                ),
+                f"المهمة:\n{text}\n\nالمخرج النهائي:\n{d_txt}\n\nملاحظات الجودة (درجة {score}):\n{issues}\n\nتعليمة المدير: {b('reporter')}",
+                profile, parse=parse_report, handoff_from="monitor",
+            )
+            sections = [
+                {"heading": str(s.get("heading", "")), "body": str(s.get("body", ""))}
+                for s in report["sections"] if isinstance(s, dict)
+            ]
+            comm, models["communicator"] = pipeline_agent_step(
+                task_id, office, "communicator", "communication", 88,
+                agent_system(
+                    "communicator", office,
+                    "جهّز تحديث صفحة النتائج: عنوان قصير (headline) ورسالة تواصل مختصرة للعميل (message).",
+                    '{"headline": "...", "message": "..."}',
+                ),
+                f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nتعليمة المدير: {b('communicator')}",
+                profile, parse=need("headline", "message"), handoff_from="reporter",
+            )
+            verdict, models["manager_review"] = pipeline_agent_step(
+                task_id, office, "manager", "manager_review", 94,
+                agent_system(
+                    "manager", office,
+                    "راجع التقرير النهائي واعتمده. approved=true لو جاهز للتسليم، وإلا false مع ملاحظات.",
+                    '{"approved": true, "notes": "..."}',
+                ),
+                f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nدرجة الجودة: {score}/100\nملاحظات المراقب: {issues}",
+                profile, parse=need("approved"), handoff_from="communicator",
+            )
+            approved = _as_bool(verdict.get("approved")) and passed
         now = now_iso()
         structured = {
             "title": str(report["title"]),
@@ -2171,7 +2258,15 @@ def run_pipeline(task_id, initial_reservation_id=None):
             "sections": sections,
             "headline": str(comm["headline"]),
             "message": str(comm["message"]),
-            "quality": {"score": score, "passed": passed, "issues": issues, "revisions": revisions},
+            "quality": {
+                "score": score, "min_score": min_score, "passed": passed,
+                "issues": issues, "root_cause": root_cause, "revisions": revisions,
+            },
+            "routing": {
+                "confidence": routing_confidence, "direct_bypass": simple_route,
+                "sampled_qa": sampled_qa if simple_route else False,
+                "agents_used": list(models.keys()),
+            },
             "manager": {"approved": approved, "notes": str(verdict.get("notes", ""))},
             "profile": profile,
             "models": {k: v for k, v in models.items() if k != "manager_review"},

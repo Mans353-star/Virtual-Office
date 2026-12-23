@@ -2070,7 +2070,8 @@ def run_pipeline(task_id, initial_reservation_id=None):
         if complexity_value in complexity_map:
             profile["complexity"] = complexity_map[complexity_value]
         try:
-            routing_confidence = float(plan.get("routing_confidence", 0))
+            raw_confidence = plan.get("routing_confidence", 0)
+            routing_confidence = 0.0 if isinstance(raw_confidence, bool) else float(raw_confidence)
         except (TypeError, ValueError):
             routing_confidence = 0.0
         if routing_confidence > 1:
@@ -2082,6 +2083,8 @@ def run_pipeline(task_id, initial_reservation_id=None):
         except (TypeError, ValueError):
             min_score = 85 if profile["complexity"] == "high" else 80
         min_score = max(70, min(100, min_score))
+        if simple_route:
+            min_score = 80
         brief = plan.get("brief") if isinstance(plan.get("brief"), dict) else {}
         with db() as conn:
             log_event(

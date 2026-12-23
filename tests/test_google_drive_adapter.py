@@ -135,7 +135,7 @@ def test_google_drive_worker_resolver_requires_validated_read_grant(tmp_path, mo
     monkeypatch.setattr(drive, "GoogleDriveAdapter", Adapter)
     resolver = drive.build_google_drive_resolver(
         token_provider=lambda **kwargs: "oauth-access-token",
-        grant_validator=lambda **kwargs: kwargs["permission"] == "read",
+        grant_validator=lambda **kwargs: kwargs["permission"] == "read" and bool(kwargs["grant_id"]),
         temp_root=tmp_path,
     )
     job = {"tenant_id": "a" * 32, "task_id": "task-1", "office_id": "editing_design"}

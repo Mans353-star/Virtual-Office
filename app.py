@@ -22,7 +22,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context
 from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
-    validate_user_session, active_tenant_db_paths,
+    validate_user_session, active_tenant_db_paths, suspend_tenant,
 )
 from mintora_security import install_security, upload_content_problem
 
@@ -150,8 +150,9 @@ def admin_create_tenant():
         try:
             init_db(tenant["db_path"])
         except Exception:
+            suspend_tenant(TENANT_REGISTRY_PATH, tenant["tenant_id"])
             app.logger.exception("Tenant database initialization failed for %s", tenant["tenant_id"])
-            return jsonify(error="تعذر تجهيز مساحة العميل؛ راجع سجل الخادم."), 500
+            return jsonify(error="تعذر تجهيز مساحة العميل؛ تم إيقاف الحساب. راجع سجل الخادم."), 500
         return jsonify(ok=True, tenant_id=tenant["tenant_id"], email=tenant["email"], name=tenant["name"]), 201
     except (ValueError, sqlite3.IntegrityError) as exc:
         return jsonify(error=str(exc)), 400

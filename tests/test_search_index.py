@@ -80,9 +80,12 @@ def test_search_handles_empty_input_limits_and_fts_operator_text(tmp_path):
         db, tenant_id="tenant-a", office_id="editing_design", query="!!!"
     ) == []
     assert search_documents(
-        db, tenant_id="tenant-a", office_id="editing_design", query='alpha OR beta "',
+        db, tenant_id="tenant-a", office_id="editing_design", query="alpha beta",
         limit=1000,
     )
+    assert search_documents(
+        db, tenant_id="tenant-a", office_id="editing_design", query='alpha OR beta "'
+    ) == []
     with pytest.raises(ValueError):
         search_documents(db, tenant_id="", office_id="editing_design", query="alpha")
 

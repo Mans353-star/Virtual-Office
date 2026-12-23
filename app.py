@@ -509,7 +509,7 @@ def gmail_list_messages():
         messages = []
         for item in data.get("messages", [])[:50]:
             if isinstance(item, dict) and item.get("id"):
-                messages.append(client.get_message(item["id"]))
+                messages.append(client.get_message(item["id"], include_body=False))
         response = jsonify(messages=messages, next_page_token=data.get("nextPageToken"), account=active["email"])
         response.headers["Cache-Control"] = "no-store"
         return response

@@ -116,17 +116,18 @@ def auth_login():
     username = str(data.get("username") or "").strip()
     password = str(data.get("password") or "")
     password_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
-    if login_is_blocked(username):
+    address = request.remote_addr or "unknown"
+    if login_is_blocked(address):
         return jsonify(error="محاولات دخول كثيرة لهذا الحساب. انتظر 15 دقيقة ثم حاول مرة أخرى.", code="login_rate_limited"), 429
     account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
     legacy_valid = bool(password_hash) and username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
     if not account and not password_hash and username == app.config["ADMIN_USERNAME"]:
         return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
     if not account and not legacy_valid:
-        if not record_login_failure(username):
+        if not record_login_failure(address):
             return jsonify(error="تعذر التحقق من حماية تسجيل الدخول. حاول لاحقاً.", code="login_protection_unavailable"), 503
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
-    clear_login_failures(username)
+    clear_login_failures(address)
     session.clear()
     session.permanent = True
     session["mintora_authenticated"] = True

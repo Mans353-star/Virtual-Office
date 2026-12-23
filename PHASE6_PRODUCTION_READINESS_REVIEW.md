@@ -1,8 +1,8 @@
 # MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Latest branch revision at this review:** `e424b120d0357c8c7b10a0c9d0744b68ce9086f5` (asset-backup implementation, tests, and external approval checklist)  
-**Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
+**Latest code validation revision:** `c0340fea9d5629a15cc0b68e38c450c37c05f8b9`  
+**Status:** CLOSED FOR LOCAL-FIRST DEVELOPMENT ONLY — NOT PRODUCTION-READY. Production, billing, and external-customer activation gates remain deferred. No merge, deployment, live customer onboarding, or production activation was performed.
 
 ## 1. Runtime topology and task recovery
 
@@ -169,3 +169,43 @@ The user has approved the architectural direction that a deliverable may be uplo
 - The system is not approved for production or billing.
 - No merge, deployment, live customer onboarding, payment, or outbound messaging was performed.
 - `main` was not modified.
+
+
+## 12. Phase 6 disposition — local-first development closure
+
+The platform owner confirmed the initial deployment target is **one Linux host with persistent local storage and SQLite**, with later expansion to multiple hosts when the budget and operational requirements allow it. The current SQLite lease and rate-limit design is single-host only; multi-host support is not claimed.
+
+### Closure evidence
+- GitHub Actions run **#242** completed successfully on code revision `c0340fea9d5629a15cc0b68e38c450c37c05f8b9`: 89 pytest tests passed; Python compilation, HTML parsing, both inline JavaScript syntax checks, application integration self-tests, Ruff, and Bandit high-severity scan passed.
+- The latest media regression was fixed by trimming and concatenating matching audio/video intervals through FFmpeg's filter graph. The integration test now checks both stream durations and audio/video duration alignment; it no longer accepts a shortened video with a full-length audio stream.
+- Tenant-scoped encrypted database/registry/asset backup and isolated staging restore primitives remain covered by tests. This is not a full service restore drill.
+- The WSGI entry point, SQLite task leases/heartbeat, multi-process atomic claim tests, and stale-task detection are present.
+
+### Explicitly accepted deferrals — do not treat as production-ready
+
+The owner has agreed that the following can remain deferred while Phase 7 is developed in a local/mock-first mode:
+
+1. **Automatic task replay:** stale tasks are recovered to a safe failed/new state and require a manual Run action. Automatic restart is deferred until durable per-step checkpoints and provider-call idempotency exist. Phase 7 must implement its media queue as the first gated work item; do not turn on unattended media execution before its crash/restart and duplicate-job tests pass.
+2. **Backup operations:** automated schedule, retention/rotation, Google Drive off-host backup adapter, key escrow/rotation/recovery, and a full registry + tenant DB + uploads + outputs restore drill remain release blockers. Google Drive is the selected first off-host destination, but no OAuth/service credentials have been supplied or connected.
+3. **Financial ledger and billing:** existing token reservations/usage records are not a complete monetary wallet/ledger. The owner does not want a mandatory daily cap imposed on customers; customers may choose optional limits. Before live paid usage, implement tenant-separated prepaid balances, provider/model price versions, idempotent charges/refunds/top-ups, reconciliation, and a documented platform emergency circuit breaker. The emergency circuit breaker is not a hidden customer quota. Billing and live top-ups remain disabled.
+4. **Security perimeter:** trusted-proxy/TLS deployment verification, malware scanning, full RBAC/IDOR/BOLA audit, and independent penetration testing remain open. External cloud URLs must not be enabled until the Phase 7 cloud adapter has strict SSRF/redirect/DNS-rebinding protections and tenant authorization tests.
+5. **Live integrations:** real AI-provider credentials, WhatsApp Meta configuration and signed webhook tests, and payment-provider selection plus sandbox credentials are still absent. Use mocks only until those are supplied; do not claim live E2E.
+6. **Mobile:** no authoritative Expo/React Native source tree was present in the supplied archive. Mobile builds remain deferred until the owner supplies the source repository and revision.
+7. **Local/production operations:** final Linux host, domain, TLS termination, trusted proxy policy, service manager, backup destination credentials, and local-to-host restore rehearsal must be verified against the actual deployment environment before public launch.
+
+### Phase boundary
+
+This closure means the **Phase 6 local-development baseline** is accepted so the project can move to Phase 7 design/implementation in a gated, mocked, local-first mode. It does **not** mean that Phase 6 production readiness is complete, that the platform can run unattended without operator intervention, or that billing/cloud/WhatsApp/payment integrations are ready.
+
+Phase 7 must begin with durable media-job dispatch, idempotency, resource reservation, and isolated FFmpeg execution. Real customer files, live provider spend, customer billing, external publication, and production deployment remain disabled until their corresponding gates pass.
+
+## 13. Owner-confirmed decisions recorded for the next phase
+
+- Initial host: one Linux server with persistent storage and SQLite; multi-host expansion later.
+- Customer token limits: no mandatory daily cap by default; optional limits are customer-controlled. Usage must still be reserved and charged against available tenant balance before provider submission.
+- Cloud backup: Google Drive is the selected first off-host destination, pending scoped OAuth/service identity and restore testing.
+- Provider keys: server-side environment variables/secret manager; never committed or exposed to the browser.
+- Customer cloud read access and deliverable write-back are separate grants. Write-back remains per-deliverable and explicitly approved.
+- WhatsApp: use the existing Business number once Meta app credentials and webhook verification/signature configuration are available.
+- Payments: processor not selected; sandbox required before live collection.
+- Margin: configurable by provider/model/package. A 10% example may be used in tests only; no public price has been approved.

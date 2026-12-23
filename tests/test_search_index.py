@@ -1,8 +1,8 @@
 import pytest
 
 from search_index import (
-    delete_document, delete_source, index_document, rebuild_index,
-    search_documents,
+    delete_document, delete_source, index_document, index_institutional_lessons,
+    rebuild_index, search_documents,
 )
 
 
@@ -99,3 +99,27 @@ def test_rebuild_index_restores_missing_fts_entries(tmp_path):
     assert search_documents(
         db, tenant_id="tenant-a", office_id="editing_design", query="rebuild"
     )
+
+
+
+def test_institutional_lessons_are_indexed_per_tenant_and_office(tmp_path):
+    db = tmp_path / "search.sqlite3"
+    count = index_institutional_lessons(
+        db, tenant_id="tenant-a", office_id="editing_design",
+        lessons=[
+            {"id": 1, "lesson": "Keep audio and video synchronized",
+             "root_cause": "Different stream timestamps"},
+            {"id": 2, "lesson": "", "root_cause": "ignored"},
+            {"lesson": "missing identity"},
+        ],
+    )
+    assert count == 1
+    result = search_documents(
+        db, tenant_id="tenant-a", office_id="editing_design",
+        query="synchronized timestamps",
+    )
+    assert result and result[0]["source_type"] == "institutional_lesson"
+    assert search_documents(
+        db, tenant_id="tenant-b", office_id="editing_design",
+        query="synchronized",
+    ) == []

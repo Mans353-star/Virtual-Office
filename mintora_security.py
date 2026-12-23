@@ -6,6 +6,7 @@ import re
 import threading
 import time
 import unicodedata
+import zipfile
 from urllib.parse import urlsplit
 
 from flask import jsonify, request
@@ -45,6 +46,52 @@ def _clean_json(value, key=""):
         return {clean_label(str(k), 100): _clean_json(v, str(k)) for k, v in list(value.items())[:500]}
     return value
 
+
+
+def upload_content_problem(upload, extension):
+    """Reject common extension/content mismatches before a file reaches storage."""
+    stream = upload.stream
+    try:
+        position = stream.tell()
+        header = stream.read(32)
+        stream.seek(position)
+    except (AttributeError, OSError):
+        return "تعذر قراءة محتوى الملف."
+    ext = (extension or "").lower()
+    signatures = {
+        "png": header.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+        "jpg": header.startswith(b"\\xff\\xd8\\xff"),
+        "jpeg": header.startswith(b"\\xff\\xd8\\xff"),
+        "webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
+        "bmp": header.startswith(b"BM"),
+        "pdf": header.startswith(b"%PDF-"),
+        "docx": header.startswith(b"PK\\x03\\x04"),
+        "mp4": len(header) >= 12 and header[4:8] == b"ftyp",
+        "mov": len(header) >= 12 and header[4:8] == b"ftyp",
+        "m4a": len(header) >= 12 and header[4:8] == b"ftyp",
+        "mkv": header.startswith(b"\\x1a\\x45\\xdf\\xa3"),
+        "webm": header.startswith(b"\\x1a\\x45\\xdf\\xa3"),
+        "avi": header.startswith(b"RIFF") and header[8:12] == b"AVI ",
+        "mp3": header.startswith(b"ID3") or (
+            len(header) > 1 and header[0] == 0xff and (header[1] & 0xe0) == 0xe0
+        ),
+        "wav": header.startswith(b"RIFF") and header[8:12] == b"WAVE",
+        "ogg": header.startswith(b"OggS"),
+        "flac": header.startswith(b"fLaC"),
+    }
+    if ext in signatures and not signatures[ext]:
+        return "امتداد الملف لا يطابق توقيعه الداخلي."
+    if ext == "docx":
+        try:
+            with zipfile.ZipFile(stream) as archive:
+                names = set(archive.namelist())
+                if "[Content_Types].xml" not in names or "word/document.xml" not in names:
+                    return "ملف Word غير صالح."
+        except (OSError, zipfile.BadZipFile):
+            return "ملف Word غير صالح."
+        finally:
+            stream.seek(position)
+    return None
 
 class SafeJSONProvider(DefaultJSONProvider):
     @staticmethod

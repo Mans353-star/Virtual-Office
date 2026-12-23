@@ -103,7 +103,7 @@ Implemented on `phase1-stabilization`:
 Verification:
 - GitHub Actions run #20 passed all configured checks, including HTML/JavaScript syntax, Python compilation, pytest, the application integration self-test, Ruff, and Bandit high-severity scan.
 - GitHub Actions run #21 also passed the same configured checks.
-- The latest run for the `.gitignore` commit completed all test and scan steps successfully at the time this report was updated; confirm its final workflow conclusion before treating the branch head as fully green.
+- GitHub Actions run #22 for the `.gitignore` commit also completed successfully, including all configured test and scan steps.
 
 Not yet verified:
 - Running the new login flow on the owner's actual local machine.

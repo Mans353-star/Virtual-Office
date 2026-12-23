@@ -8,7 +8,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-from flask.json.provider import DefaultJSONProvider
+from flask import jsonify, request\nfrom flask.json.provider import DefaultJSONProvider
 from werkzeug.routing import IntegerConverter
 
 
@@ -72,11 +72,11 @@ def install_security(app):
             ).split(",")
             if item.strip()
         }
-        if request_host := __import__("flask").request.host:
+        if request_host := request.host:
             if request_host.lower() not in allowed:
                 return jsonify(error="Host غير مسموح."), 400
 
-        req = __import__("flask").request
+        req = request
         if req.path == "/api/upload":
             if req.content_length is not None and req.content_length > 500 * 1024 * 1024:
                 return jsonify(error="حجم الرفع أكبر من الحد المسموح."), 413
@@ -128,7 +128,7 @@ def install_security(app):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
-        if req_path := __import__("flask").request.path:
+        if req_path := request.path:
             if req_path.startswith("/api/"):
                 response.headers["Cache-Control"] = "no-store"
         if response.mimetype == "text/html":

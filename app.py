@@ -2333,6 +2333,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 "agents_used": list(models.keys()),
             },
             "manager": {"approved": manager_approved, "notes": str(verdict.get("notes", ""))},
+            "approved": approved,
             "critical_gate": {
                 "required": critical_required,
                 "status": critical_gate_status,

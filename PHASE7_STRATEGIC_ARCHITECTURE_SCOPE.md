@@ -391,3 +391,14 @@ The Gmail account privacy implementation is separate from Google Cloud storage c
 - The callback rejects a response without a refresh token rather than storing an access token as a substitute. Existing-account refresh-token reuse/re-consent recovery is not yet implemented.
 - No Gmail inbox/thread read, AI reply draft, quick-reply send, or mail synchronization endpoint is yet wired. The privacy and OAuth foundations must not be described as a finished Gmail integration.
 - No real OAuth client credentials, user mailbox, or live Google API calls were used in CI.
+
+
+## 21. Gmail inbox and explicit reply workflow (2026-12-24)
+
+- `gmail_api.py` implements bounded inbox listing, metadata-only list reads, full message reads, and MIME-safe threaded replies.
+- Authenticated application routes operate only on the session's active Gmail connection. Each request revalidates the tenant-local user ACL before decrypting the stored refresh token and obtaining a short-lived access token.
+- The inbox page is separate from Settings. Account switching is done in Settings and is scoped to the current user session.
+- The owner can maintain a per-connection quick-reply allowlist. A quick reply is rejected unless the recipient is on that list. A recipient not on the list is not blocked from manual reply; manual send is allowed after a separate explicit confirmation.
+- Both quick and manual sends require an explicit confirmation flag in the API and a browser confirmation prompt. Send events are audited without storing message bodies.
+- Inbox list operations request message metadata first; the full body is retrieved only when a user opens a message.
+- No real Gmail account was connected in CI. Google OAuth consent-screen review, restricted-scope verification, token refresh against Google, message read, and actual send/reply sandbox verification remain external/live acceptance gates.

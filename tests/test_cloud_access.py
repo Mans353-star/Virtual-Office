@@ -71,6 +71,18 @@ def test_grant_expiry_scope_and_write_gate(tmp_path):
     )
     assert write_grant["revocable"] is True
     assert write_grant["approval_id"] == "human-approval-001"
+    write_scope = {
+        "token": write_grant["token"], "tenant_id": "a" * 32, "task_id": "t",
+        "office_id": "o", "agent_id": "a", "object_id": "deliverable",
+        "permission": "write", "approval_id": "human-approval-001",
+    }
+    assert not cloud_access.validate_access_grant(db, **write_scope)
+    assert not cloud_access.validate_access_grant(
+        db, **write_scope, approval_verifier=lambda **_kwargs: False,
+    )
+    assert cloud_access.validate_access_grant(
+        db, **write_scope, approval_verifier=lambda **_kwargs: True,
+    )
     grant = cloud_access.issue_access_grant(
         db, tenant_id="a" * 32, task_id="t", office_id="o",
         agent_id="a", provider="google_drive", object_id="f",

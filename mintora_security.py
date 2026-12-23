@@ -8,7 +8,8 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-from flask import jsonify, request\nfrom flask.json.provider import DefaultJSONProvider
+from flask import jsonify, request
+from flask.json.provider import DefaultJSONProvider
 from werkzeug.routing import IntegerConverter
 
 

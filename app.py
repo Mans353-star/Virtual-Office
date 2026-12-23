@@ -1960,7 +1960,7 @@ def preflight_pipeline_tokens(task_id):
 
 
 def run_pipeline(task_id, initial_reservation_id=None):
-    """الدورة الكاملة: تخطيط → تحليل → بحث → تنفيذ → مراقبة → تقرير → تواصل → اعتماد المدير → نشر."""
+    """توجيه مباشر للمهام البسيطة، أو دورة متعددة الوكلاء مع QA للمهام المتوسطة والمعقدة."""
     with db() as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:

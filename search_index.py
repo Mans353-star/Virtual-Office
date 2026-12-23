@@ -73,6 +73,12 @@ def index_document(
     init_search_index(db_path)
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT tenant_id,office_id FROM search_documents WHERE doc_id=?",
+            (doc_id,),
+        ).fetchone()
+        if existing and (existing["tenant_id"] != tenant_id or existing["office_id"] != office_id):
+            raise PermissionError("A search document ID cannot be reassigned across tenant or office scopes")
         conn.execute("DELETE FROM search_fts WHERE doc_id=?", (doc_id,))
         conn.execute(
             """INSERT INTO search_documents

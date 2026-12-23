@@ -58,7 +58,7 @@ jobs:
           print(f"HTML parsed; {len(scripts)} inline scripts passed Node syntax; required UI IDs present.")
           PY
       - name: Compile Python sources
-        run: python -m compileall -q app.py mintora_security.py quality_gate.py run_checks.py tests
+        run: python -m compileall -q app.py mintora_security.py mintora_tenants.py quality_gate.py run_checks.py tests
       - name: Run unit tests
         run: python -m pytest -q
       - name: Run application integration self-tests

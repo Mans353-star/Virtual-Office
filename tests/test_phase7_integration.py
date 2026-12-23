@@ -280,4 +280,5 @@ def test_medium_task_requires_full_qa_minimum_score_before_approval(tmp_path, mo
     assert rendered["quality"]["min_score"] == 90
     assert rendered["quality"]["score"] == 92
     assert rendered["quality"]["passed"] is True
+    assert rendered["quality"]["root_cause"] == "بيانات غير مكتملة"
     assert rendered["routing"]["direct_bypass"] is False

@@ -149,3 +149,136 @@ def test_media_job_api_is_tenant_scoped_and_accepts_only_local_files(tmp_path, m
     assert client.get(f"/api/media/jobs/{job_id}").status_code == 200
     monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: "b" * 32)
     assert client.get(f"/api/media/jobs/{job_id}").status_code == 404
+
+
+def _run_pipeline_with_fake_agents(tmp_path, monkeypatch, task_id, plan, monitor_results):
+    import app as app_module
+    import hashlib
+    import office_reference_registry
+    import search_index
+
+    task = {
+        "id": task_id, "desk_id": 4, "title": "اختبار التوجيه",
+        "description": "مهمة اختبارية",
+    }
+    office = {"id": 4, "slug": "editing_design", "specialty": "المونتاج"}
+    roles = []
+    rendered = {}
+
+    class Cursor:
+        def fetchone(self):
+            return task
+        def fetchall(self):
+            return []
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, *_args, **_kwargs):
+            return Cursor()
+
+    monkeypatch.setattr(app_module, "db", lambda: FakeConnection())
+    monkeypatch.setattr(app_module, "check_office_exists", lambda *_args, **_kwargs: office)
+    monkeypatch.setattr(app_module, "ensure_agents", lambda *_args: None)
+    monkeypatch.setattr(app_module, "attachments_for", lambda *_args: [])
+    monkeypatch.setattr(app_module, "attachments_context", lambda _atts: ("", []))
+    monkeypatch.setattr(app_module, "extra_context", lambda *_args: "")
+    monkeypatch.setattr(app_module, "heuristic_profile", lambda _text: {
+        "type": "quick", "complexity": "low",
+    })
+    monkeypatch.setattr(app_module, "initial_plan_prompt", lambda *_args: ("system", "user"))
+    monkeypatch.setattr(app_module, "log_event", lambda *_args: None)
+    monkeypatch.setattr(app_module, "record_agent_handoff", lambda *_args: None)
+    monkeypatch.setattr(app_module, "release_pending_ai_reservations", lambda *_args: None)
+    monkeypatch.setattr(app_module, "current_tenant_db_path", lambda: str(tmp_path / "tenant.sqlite3"))
+    monkeypatch.setattr(app_module, "current_search_tenant_id", lambda: "legacy")
+    monkeypatch.setattr(app_module, "now_iso", lambda: "2026-12-24T00:00:00+00:00")
+    monkeypatch.setattr(app_module, "render_markdown", lambda _task, result: rendered.update(result) or "done")
+    monkeypatch.setattr(office_reference_registry, "index_office_references", lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr(search_index, "search_documents", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(search_index, "index_institutional_lessons", lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr(search_index, "index_document", lambda *_args, **_kwargs: None)
+
+    def fake_agent_step(_task_id, _office, role, stage, *_args, **_kwargs):
+        roles.append((role, stage))
+        if role == "manager" and stage == "planning":
+            return plan, "manager-model"
+        if role == "manager" and stage == "manager_review":
+            return {"approved": True, "notes": "approved"}, "manager-model"
+        if role == "monitor":
+            return monitor_results.pop(0), "monitor-model"
+        if role == "reporter":
+            return {
+                "title": "تقرير", "summary": "ملخص",
+                "sections": [{"heading": "النتيجة", "body": "تم"}],
+            }, "reporter-model"
+        if role == "communicator":
+            return {"headline": "تم", "message": "تم التنفيذ"}, "communicator-model"
+        return {"output": "مخرج مكتمل"}, f"{role}-model"
+
+    monkeypatch.setattr(app_module, "agent_step", fake_agent_step)
+    result = app_module.run_pipeline(task_id)
+    return result, roles, rendered
+
+
+def test_simple_high_confidence_task_bypasses_seven_agent_pipeline(tmp_path, monkeypatch):
+    import hashlib
+    task_id = next(
+        value for value in range(1, 500)
+        if int(hashlib.sha256(str(value).encode()).hexdigest()[:8], 16) % 100 >= 15
+    )
+    plan = {
+        "type": "quick", "complexity": "simple", "routing_confidence": 0.95,
+        "min_score": 80, "brief": {"executor": "نفّذ مباشرة"},
+    }
+    result, roles, rendered = _run_pipeline_with_fake_agents(
+        tmp_path, monkeypatch, task_id, plan, [],
+    )
+    assert result == (True, "")
+    assert [role for role, _stage in roles] == ["manager", "executor"]
+    assert rendered["routing"]["direct_bypass"] is True
+    assert rendered["routing"]["sampled_qa"] is False
+    assert rendered["quality"]["passed"] is True
+
+
+def test_simple_task_uses_sampled_light_qa_for_fifteen_percent_bucket(tmp_path, monkeypatch):
+    import hashlib
+    task_id = next(
+        value for value in range(1, 500)
+        if int(hashlib.sha256(str(value).encode()).hexdigest()[:8], 16) % 100 < 15
+    )
+    plan = {
+        "type": "quick", "complexity": "simple", "routing_confidence": 0.90,
+        "min_score": 80, "brief": {"executor": "نفّذ مباشرة"},
+    }
+    result, roles, rendered = _run_pipeline_with_fake_agents(
+        tmp_path, monkeypatch, task_id, plan,
+        [{"passed": True, "score": 90, "issues": "", "root_cause": ""}],
+    )
+    assert result == (True, "")
+    assert [role for role, _stage in roles] == ["manager", "executor", "monitor"]
+    assert rendered["routing"]["sampled_qa"] is True
+    assert rendered["quality"]["score"] == 90
+
+
+def test_medium_task_requires_full_qa_minimum_score_before_approval(tmp_path, monkeypatch):
+    plan = {
+        "type": "analytical", "complexity": "medium", "routing_confidence": 0.95,
+        "min_score": 90, "brief": {},
+    }
+    result, roles, rendered = _run_pipeline_with_fake_agents(
+        tmp_path, monkeypatch, 901,
+        plan,
+        [
+            {"passed": True, "score": 85, "issues": "تفصيل ناقص", "root_cause": "بيانات غير مكتملة"},
+            {"passed": True, "score": 92, "issues": "", "root_cause": ""},
+        ],
+    )
+    assert result == (True, "")
+    assert [role for role, _stage in roles].count("monitor") == 2
+    assert [role for role, _stage in roles].count("executor") == 2
+    assert rendered["quality"]["min_score"] == 90
+    assert rendered["quality"]["score"] == 92
+    assert rendered["quality"]["passed"] is True
+    assert rendered["routing"]["direct_bypass"] is False

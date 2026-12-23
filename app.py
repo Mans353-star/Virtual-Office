@@ -2387,7 +2387,8 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     "awaiting_human_approval" if human_gate_pending else (
                         "published" if approved else ("qa_failed" if not passed else "manager_rejected")
                     ),
-                    now, None if human_gate_pending else (1 if approved else 0), task_id,
+                    None if human_gate_pending else now,
+                    None if human_gate_pending else (1 if approved else 0), task_id,
                 ),
             )
             conn.execute(
@@ -2926,9 +2927,10 @@ def resolve_task_human_approval(task_id):
             (status, approver_id, role, now, task_id),
         )
         conn.execute(
-            "UPDATE tasks SET approved=?,stage=? WHERE id=?",
+            "UPDATE tasks SET approved=?,stage=?,published_at=? WHERE id=?",
             (1 if decision == "approve" else 0,
-             "human_approved" if decision == "approve" else "human_rejected", task_id),
+             "human_approved" if decision == "approve" else "human_rejected",
+             now if decision == "approve" else None, task_id),
         )
         log_event(
             conn, task_id, "human_approval_" + status,

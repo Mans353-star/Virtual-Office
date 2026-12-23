@@ -18,7 +18,9 @@ from media_proxy import (
 from search_index import index_document
 
 
-def resolve_local_source(source_ref: dict, tenant_root: str | Path) -> Path:
+def resolve_local_source(
+    source_ref: dict, tenant_root: str | Path, job: dict | None = None,
+) -> Path:
     if source_ref.get("provider") != "local_file":
         raise PermissionError("No external cloud provider resolver is configured")
     root = Path(tenant_root).resolve()
@@ -71,7 +73,7 @@ class MediaWorker:
         heartbeat_thread.start()
         try:
             source_ref = json.loads(job["source_ref_json"])
-            source_path = self.source_resolver(source_ref, self.tenant_root)
+            source_path = self.source_resolver(source_ref, self.tenant_root, job)
             probe = probe_media(source_path)
             proxy = create_proxy(source_path, self.temp_root)
             keyframes = extract_keyframes(source_path, self.temp_root)

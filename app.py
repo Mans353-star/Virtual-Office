@@ -22,7 +22,7 @@ from secrets import token_hex, token_urlsafe
 import mintora_env
 
 from werkzeug.security import check_password_hash, generate_password_hash
-from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context
+from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
 from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
     validate_user_session, active_tenant_db_paths, suspend_tenant,
@@ -439,9 +439,7 @@ def gmail_oauth_callback():
                         "https://www.googleapis.com/auth/gmail.send"],
             )
         session["active_gmail_connection_id"] = connection_id
-        response = jsonify(ok=True, connected=True, email=identity["email"], visibility="private")
-        response.headers["Cache-Control"] = "no-store"
-        return response, 201
+        return redirect("/?gmail=connected", code=303)
     except sqlite3.IntegrityError:
         return jsonify(error="حساب Gmail هذا مرتبط بالفعل داخل مساحة العمل."), 409
     except (ValueError, PermissionError) as exc:

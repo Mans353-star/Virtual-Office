@@ -3537,11 +3537,29 @@ def run_task(task_id):
 
 @app.route("/api/tasks/<int:task_id>", methods=["DELETE"])
 def delete_task(task_id):
+    office_slug = None
     with db() as conn:
+        row = conn.execute(
+            """SELECT o.slug FROM tasks t LEFT JOIN offices o ON o.id=t.desk_id
+               WHERE t.id=?""", (task_id,),
+        ).fetchone()
+        if not row:
+            return jsonify(error="المهمة مش موجودة."), 404
+        office_slug = row["slug"]
         remove_task_files(conn, task_id)
         conn.execute("DELETE FROM agent_runs WHERE task_id=?", (task_id,))
         conn.execute("DELETE FROM task_log WHERE task_id=?", (task_id,))
         conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+    if office_slug:
+        try:
+            from search_index import delete_source
+            delete_source(
+                current_tenant_db_path(), tenant_id=current_search_tenant_id(),
+                office_id=office_slug, source_type="task_result", source_id=str(task_id),
+            )
+        except Exception:
+            app.logger.exception("تعذر حذف فهرس نتيجة المهمة %s", task_id)
+            return jsonify(error="حُذفت المهمة لكن تعذر تنظيف فهرس البحث؛ يلزم إعادة بناء الفهرس.", code="search_cleanup_required"), 500
     return jsonify(ok=True)
 
 

@@ -37,11 +37,15 @@ from gmail_account_access import (
     init_gmail_access_schema, list_visible_connections, activate_connection,
     set_visibility as set_gmail_visibility, grant_connection_access,
     revoke_connection_access, revoke_connection as revoke_gmail_connection,
-    register_connection as register_gmail_connection,
+    register_connection as register_gmail_connection, get_active_connection,
+    get_connection_ciphertext, set_quick_reply_allowed, list_quick_reply_allowlist,
+    is_quick_reply_allowed,
 )
+from gmail_api import GmailApiClient
 from gmail_oauth import (
     authorization_url as gmail_authorization_url, new_pkce_pair,
     exchange_authorization_code, fetch_google_identity, encrypt_refresh_token,
+    decrypt_refresh_token, refresh_access_token,
 )
 
 app = Flask(__name__)
@@ -448,6 +452,144 @@ def gmail_oauth_callback():
     except Exception:
         app.logger.exception("Gmail OAuth callback failed")
         return jsonify(error="فشل ربط Gmail؛ لم يتم حفظ بيانات اعتماد غير مكتملة."), 502
+
+
+def _active_gmail_client():
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return None, None
+    with db() as conn:
+        active = get_active_connection(conn, user_id=user_id, session_state=session)
+        if not active:
+            return None, None
+        ciphertext = get_connection_ciphertext(
+            conn, connection_id=active["id"], user_id=user_id,
+        )
+    if not ciphertext:
+        return None, None
+    if "https://www.googleapis.com/auth/gmail.readonly" not in active["scopes"]:
+        return None, None
+    try:
+        refresh = decrypt_refresh_token(ciphertext)
+        tokens = refresh_access_token(
+            refresh_token=refresh,
+            client_id=os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
+            client_secret=os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(),
+        )
+        return GmailApiClient(tokens["access_token"]), active
+    except Exception as exc:
+        app.logger.warning("Gmail token refresh failed: %s", type(exc).__name__)
+        return None, None
+
+
+@app.route("/api/gmail/messages", methods=["GET"])
+def gmail_list_messages():
+    client, active = _active_gmail_client()
+    if not client:
+        return jsonify(error="اختر حساب Gmail متاحًا وتأكد من صلاحيات القراءة.", code="gmail_account_not_ready"), 409
+    try:
+        data = client.list_messages(
+            query=request.args.get("q", "")[:500],
+            max_results=min(50, max(1, int(request.args.get("limit", "20")))),
+            page_token=request.args.get("page_token"),
+        )
+        messages = []
+        for item in data.get("messages", [])[:50]:
+            if isinstance(item, dict) and item.get("id"):
+                messages.append(client.get_message(item["id"]))
+        response = jsonify(messages=messages, next_page_token=data.get("nextPageToken"), account=active["email"])
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except (ValueError, PermissionError) as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Gmail inbox read failed")
+        return jsonify(error="تعذر تحميل رسائل Gmail."), 502
+
+
+@app.route("/api/gmail/messages/<message_id>", methods=["GET"])
+def gmail_get_message(message_id):
+    client, _active = _active_gmail_client()
+    if not client:
+        return jsonify(error="حساب Gmail النشط غير متاح.", code="gmail_account_not_ready"), 409
+    try:
+        response = jsonify(message=client.get_message(message_id))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Gmail message read failed")
+        return jsonify(error="تعذر فتح رسالة Gmail."), 502
+
+
+@app.route("/api/gmail/messages/<message_id>/reply", methods=["POST"])
+def gmail_reply_message(message_id):
+    data = request.get_json(silent=True) or {}
+    if data.get("confirmed") is not True:
+        return jsonify(error="يلزم تأكيد الإرسال صراحة قبل إرسال البريد.", code="human_confirmation_required"), 409
+    client, active = _active_gmail_client()
+    if not client or not active or "https://www.googleapis.com/auth/gmail.send" not in active["scopes"]:
+        return jsonify(error="حساب Gmail النشط غير متاح للإرسال.", code="gmail_send_not_authorized"), 409
+    try:
+        original = client.get_message(message_id)
+        recipient = str(data.get("to") or original["from"]).strip()
+        quick_reply = data.get("quick_reply") is True
+        if quick_reply:
+            user_id = session.get("tenant_user_id")
+            with db() as conn:
+                allowed = is_quick_reply_allowed(
+                    conn, connection_id=active["id"], email=recipient,
+                )
+            if not allowed:
+                return jsonify(error="العنوان غير موجود في قائمة الرد السريع. يمكنك استخدام الرد اليدوي بعد التأكيد."), 403
+        result = client.send_reply(
+            thread_id=original["thread_id"], to=recipient,
+            subject=original["subject"], body=data.get("body", ""),
+            in_reply_to=original.get("message_id_header", ""),
+            references=original.get("references", ""),
+        )
+        with db() as conn:
+            conn.execute(
+                """INSERT INTO gmail_access_audit
+                   (connection_id,actor_user_id,action,detail,created_at)
+                   VALUES(?,?,?,?,?)""",
+                (active["id"], session.get("tenant_user_id"), "message_sent",
+                 "recipient=" + recipient[:320] + "; quick_reply=" + str(quick_reply), now_iso()),
+            )
+        return jsonify(ok=True, sent=True, message_id=result.get("id"), thread_id=result.get("threadId"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Gmail reply send failed")
+        return jsonify(error="تعذر إرسال رد Gmail."), 502
+
+
+@app.route("/api/gmail/accounts/<connection_id>/quick-reply-allowlist", methods=["GET", "POST", "DELETE"])
+def gmail_quick_reply_allowlist(connection_id):
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return jsonify(error="غير مصرح بإدارة قائمة الرد السريع."), 403
+    if request.method == "GET":
+        with db() as conn:
+            entries = list_quick_reply_allowlist(conn, connection_id=connection_id, owner_user_id=user_id)
+        if entries is None:
+            return jsonify(error="القائمة غير متاحة لهذا المستخدم."), 404
+        return jsonify(addresses=entries)
+    if session.get("tenant_role") != "owner":
+        return jsonify(error="تعديل قائمة الرد السريع متاح لمالك الحساب فقط."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        with db() as conn:
+            changed = set_quick_reply_allowed(
+                conn, connection_id=connection_id, owner_user_id=user_id,
+                email=data.get("email"), allowed=request.method == "POST",
+            )
+        if not changed:
+            return jsonify(error="حساب Gmail غير موجود أو لا تملكه."), 404
+        return jsonify(ok=True)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @app.route("/api/gmail/accounts", methods=["GET"])

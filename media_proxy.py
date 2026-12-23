@@ -333,23 +333,26 @@ def extract_keyframes(
          "-frames:v", str(int(max_frames)), "-q:v", "4", "-threads", "1", str(pattern)],
         capture_output=True, text=True, timeout=300, check=False,
     )
-    if result.returncode:
-        shutil.rmtree(out_dir, ignore_errors=True)
-        raise RuntimeError("Keyframe extraction failed: " + result.stderr[-300:])
     files = sorted(out_dir.glob("frame-*.jpg"))
     timestamps = [
-        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\.[0-9]+)?)", result.stderr)
+        float(value) for value in re.findall(r"pts_time:([0-9]+(?:\\.[0-9]+)?)", result.stderr)
     ]
+    if result.returncode and files:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise RuntimeError("Keyframe extraction failed: " + result.stderr[-300:])
     if not files:
         fallback = out_dir / "frame-001.jpg"
         fallback_result = subprocess.run(
             [binary, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
-             "-frames:v", "1", str(fallback)],
+             "-frames:v", "1", "-threads", "1", str(fallback)],
             capture_output=True, text=True, timeout=120, check=False,
         )
         if fallback_result.returncode == 0 and fallback.is_file():
             files = [fallback]
             timestamps = [0.0]
+        else:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            raise RuntimeError("Keyframe extraction failed: " + result.stderr[-300:])
     return [
         {"reference": str(path), "timestamp_seconds": timestamps[index] if index < len(timestamps) else 0.0}
         for index, path in enumerate(files)

@@ -14,7 +14,9 @@
     ]},
     {"office_id":"automotive_engineering","title":"هندسة السيارات","references":[]},
     {"office_id":"data_science_ai","title":"البيانات والذكاء الاصطناعي","references":[]},
-    {"office_id":"ui_ux","title":"تجربة وواجهة المستخدم","references":[]},
+    {"office_id":"ui_ux","title":"تجربة وواجهة المستخدم","references":[
+      {"reference_id":"awesome-design-md","title":"Awesome DESIGN.md","url":"https://github.com/VoltAgent/awesome-design-md","repository":"https://github.com/VoltAgent/awesome-design-md","publisher":"VoltAgent community","version":null,"reviewed_at":null,"trust_status":"candidate","scope":"Candidate collection of text-based design-system examples; verify license, provenance and fit before adoption"}
+    ]},
     {"office_id":"cyber_security","title":"الأمن السيبراني","references":[
       {"reference_id":"owasp-asvs","title":"OWASP Application Security Verification Standard","url":"https://owasp.org/www-project-application-security-verification-standard/","repository":null,"publisher":"OWASP","version":null,"reviewed_at":"2026-12-24","trust_status":"approved","scope":"Application security verification"}
     ]},

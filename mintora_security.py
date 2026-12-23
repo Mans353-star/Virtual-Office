@@ -1,10 +1,10 @@
 """Defense-in-depth request hardening for Mintora's Flask API."""
-import json
 import hashlib
-import sqlite3
+import json
 import math
 import os
 import re
+import sqlite3
 import threading
 import time
 import unicodedata
@@ -119,6 +119,10 @@ def record_login_failure(username):
         with sqlite3.connect(RATE_LIMIT_DB, timeout=15) as conn:
             conn.execute("PRAGMA busy_timeout=15000")
             conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM mintora_auth_failures WHERE window_started_at < ?",
+                (now - 2 * _AUTH_WINDOW_SECONDS,),
+            )
             row = conn.execute(
                 "SELECT failures, window_started_at FROM mintora_auth_failures WHERE bucket_key=?",
                 (key,),

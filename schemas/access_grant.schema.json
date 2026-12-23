@@ -14,6 +14,7 @@
     "provider": {"enum": ["google_drive", "s3", "r2", "signed_url"]},
     "object_id": {"type": "string", "minLength": 1},
     "permission": {"enum": ["read", "write"]},
+    "token": {"type": "string", "minLength": 32, "writeOnly": true},
     "expires_at": {"type": "string", "format": "date-time"},
     "revocable": {"type": "boolean", "const": true},
     "approval_id": {"type": ["string", "null"]},

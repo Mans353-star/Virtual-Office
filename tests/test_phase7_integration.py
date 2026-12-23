@@ -379,3 +379,19 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
         ).fetchone()
     assert task == (1, "human_approved")
     assert approval == ("approved", "platform-admin", "superadmin")
+
+
+def test_critical_task_with_failed_qa_is_blocked_before_human_approval(tmp_path, monkeypatch):
+    plan = {
+        "type": "analytical", "complexity": "medium", "routing_confidence": 0.95,
+        "requires_human_approval": True, "critical_reason": "قرار قانوني",
+        "min_score": 90, "brief": {},
+    }
+    result, _roles, rendered = _run_pipeline_with_fake_agents(
+        tmp_path, monkeypatch, 1902, plan,
+        [{"passed": False, "score": 55, "issues": "مخاطر غير محلولة", "root_cause": "بيانات ناقصة"}],
+    )
+    assert result == (True, "")
+    assert rendered["quality"]["passed"] is False
+    assert rendered["critical_gate"]["status"] == "blocked_by_qa"
+    assert rendered["approved"] is False

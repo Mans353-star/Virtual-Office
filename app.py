@@ -1996,7 +1996,12 @@ def run_pipeline(task_id, initial_reservation_id=None):
     ctx_block = ("\n\n" + clip(ctx, MAX_TEXT_CHARS)) if ctx else ""
     search_context = ""
     try:
+        from office_reference_registry import index_office_references
         from search_index import search_documents
+        index_office_references(
+            current_tenant_db_path(), tenant_id=current_search_tenant_id(),
+            office_id=office["slug"],
+        )
         matches = search_documents(
             current_tenant_db_path(), tenant_id=current_search_tenant_id(),
             office_id=office["slug"], query=text, limit=5,

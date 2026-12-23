@@ -123,7 +123,8 @@ def auth_login():
     if not account and not password_hash and username == app.config["ADMIN_USERNAME"]:
         return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
     if not account and not legacy_valid:
-        record_login_failure(username)
+        if not record_login_failure(username):
+            return jsonify(error="تعذر التحقق من حماية تسجيل الدخول. حاول لاحقاً.", code="login_protection_unavailable"), 503
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
     clear_login_failures(username)
     session.clear()

@@ -97,3 +97,111 @@ def test_worker_rejects_cross_tenant_jobs_and_provider_without_resolver(tmp_path
     assert store.get(job["job_id"], "b" * 32)["status"] == "failed"
     with pytest.raises(ValueError):
         run_worker_loop(worker, "worker", idle_seconds=0)
+
+
+def test_local_resolver_rejects_symlink_and_directory(tmp_path):
+    root = tmp_path / "tenant"
+    uploads = root / "uploads"
+    uploads.mkdir(parents=True)
+    target = uploads / "real.mp4"
+    target.write_bytes(b"data")
+    link = uploads / "link.mp4"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation unavailable")
+    with pytest.raises(ValueError, match="Symbolic-link"):
+        resolve_local_source(
+            {"provider": "local_file", "object_id": "uploads/link.mp4"}, root
+        )
+    (uploads / "folder").mkdir()
+    with pytest.raises(ValueError, match="regular file"):
+        resolve_local_source(
+            {"provider": "local_file", "object_id": "uploads/folder"}, root
+        )
+
+
+def test_worker_heartbeat_and_lost_lease_paths(tmp_path, monkeypatch):
+    import threading
+    import media_worker
+
+    tenant_id = "c" * 32
+    root = tmp_path / "tenant"
+    (root / "uploads").mkdir(parents=True)
+    (root / "uploads" / "input.mp4").write_bytes(b"input")
+    db = tmp_path / "tenant.sqlite3"
+    store = MediaJobStore(db, lease_seconds=30)
+    job = store.enqueue(
+        tenant_id=tenant_id, task_id="t", office_id="editing_design",
+        idempotency_key="heartbeat", source_ref={
+            "provider": "local_file", "object_id": "uploads/input.mp4",
+        },
+    )
+    worker = MediaWorker(
+        db_path=db, tenant_id=tenant_id, tenant_root=root,
+        temp_root=tmp_path / "temp", lease_seconds=30,
+    )
+    monkeypatch.setattr(media_worker, "probe_media", lambda *_args: {
+        "duration_seconds": 1, "width": 160, "height": 90, "fps": 10,
+        "size_bytes": 5, "video_codec": "h264", "audio_codec": "aac", "streams": [],
+    })
+    monkeypatch.setattr(media_worker, "create_proxy", lambda *_args: {
+        "path": str(tmp_path / "proxy.mp4"), "size_bytes": 5,
+    })
+    monkeypatch.setattr(media_worker, "extract_keyframes", lambda *_args: [])
+    waits = {"count": 0}
+    def fake_wait(_event, _timeout=None):
+        waits["count"] += 1
+        return waits["count"] > 1
+    monkeypatch.setattr(threading.Event, "wait", fake_wait)
+    heartbeat_calls = []
+    original_heartbeat = store.heartbeat
+    def tracked_heartbeat(job_id, worker_id, now=None):
+        heartbeat_calls.append(job_id)
+        return original_heartbeat(job_id, worker_id, now)
+    monkeypatch.setattr(store, "heartbeat", tracked_heartbeat)
+    result = worker.run_once("worker")
+    assert result["status"] == "ready"
+    assert heartbeat_calls == [job["job_id"]]
+
+    second = store.enqueue(
+        tenant_id=tenant_id, task_id="t2", office_id="editing_design",
+        idempotency_key="lost-lease", source_ref={
+            "provider": "local_file", "object_id": "uploads/input.mp4",
+        },
+    )
+    monkeypatch.setattr(store, "complete", lambda *_args: False)
+    result = worker.run_once("worker")
+    assert result["job_id"] == second["job_id"]
+    assert result["status"] == "failed"
+
+
+def test_worker_loop_and_once_cli(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import media_worker
+
+    class IdleWorker:
+        def run_once(self, _worker_id):
+            return None
+    monkeypatch.setattr(
+        media_worker.time, "sleep",
+        lambda _seconds: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        run_worker_loop(IdleWorker(), "worker", idle_seconds=0.1)
+
+    env = os.environ.copy()
+    env.update({
+        "MINTORA_MEDIA_DB": str(tmp_path / "worker.sqlite3"),
+        "MINTORA_MEDIA_TENANT_ID": "d" * 32,
+        "MINTORA_MEDIA_TENANT_ROOT": str(tmp_path / "tenant"),
+        "MINTORA_MEDIA_TEMP_ROOT": str(tmp_path / "temp"),
+    })
+    result = subprocess.run(
+        [sys.executable, "-m", "media_worker", "--once"],
+        capture_output=True, text=True, env=env, timeout=30,
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == "null"

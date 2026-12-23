@@ -47,6 +47,29 @@ def secured_client(tmp_path):
     mintora_app._AUTH_FAILURES.clear()
 
 
+def test_manager_route_uses_deterministic_fallback_when_ai_is_unavailable(secured_client, monkeypatch):
+    client, headers = secured_client
+    old_auto_run = mintora_app.AUTO_RUN
+    mintora_app.AUTO_RUN = False
+
+    def unavailable(*args, **kwargs):
+        raise mintora_app.AIError("provider unavailable")
+
+    monkeypatch.setattr(mintora_app, "call_with_fallback", unavailable)
+    try:
+        response = client.post(
+            "/api/manager/route",
+            json={"task": "software engineering task"},
+            headers=headers,
+        )
+    finally:
+        mintora_app.AUTO_RUN = old_auto_run
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["routing_mode"] == "deterministic_fallback"
+    assert payload["matched_specialty"]
+
+
 def test_feedback_requires_existing_task_and_valid_payload(secured_client):
     client, headers = secured_client
     missing = client.post(

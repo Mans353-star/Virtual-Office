@@ -17,7 +17,7 @@ def test_registry_has_fourteen_offices_and_approved_office_references():
     assert "FFmpeg Documentation" in prompt
     assert "quality-pytest" in prompt
     assert approved_references("not-an-office") == []
-    assert "awesome-design-md" not in build_reference_prompt("ui_ux")
+    assert "[CANDIDATE] awesome-design-md" in build_reference_prompt("ui_ux")
 
 
 def test_reference_validation_accepts_only_approved_ids():
@@ -26,6 +26,11 @@ def test_reference_validation_accepts_only_approved_ids():
     )
     assert valid == ["python-docs"]
     assert invalid == ["unknown"]
+    candidate_valid, candidate_invalid = validate_reference_ids(
+        "ui_ux", ["awesome-design-md"]
+    )
+    assert candidate_valid == []
+    assert candidate_invalid == ["awesome-design-md"]
 
 
 def test_registry_rejects_missing_invalid_and_non_https_sources(tmp_path):

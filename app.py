@@ -2913,6 +2913,9 @@ def resolve_task_human_approval(task_id):
     approver_id = str(
         session.get("tenant_user_id") or session.get("username") or "authenticated-owner"
     )
+    task_output = None
+    office = None
+    atts = []
     with db() as conn:
         approval = conn.execute(
             "SELECT * FROM human_approvals WHERE task_id=? AND status='pending'",
@@ -2932,14 +2935,43 @@ def resolve_task_human_approval(task_id):
              "human_approved" if decision == "approve" else "human_rejected",
              now if decision == "approve" else None, task_id),
         )
+        if decision == "approve":
+            task_row = conn.execute(
+                "SELECT * FROM tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if task_row and task_row["result_json"]:
+                task_output = dict(task_row)
+                office = check_office_exists(conn, task_output["desk_id"])
+                atts = attachments_for(conn, task_id)
         log_event(
             conn, task_id, "human_approval_" + status,
             "بوابة الاعتماد البشري",
             f"approver={approver_id}; role={role}; scope={approval['scope']}",
         )
+    deliverables_status = "none"
+    if decision == "approve" and task_output and office and atts:
+        try:
+            structured = json.loads(task_output["result_json"])
+            draft = structured.get("draft") if isinstance(structured, dict) else {}
+            draft_output = draft.get("output", "") if isinstance(draft, dict) else str(draft or "")
+            profile = structured.get("profile") or heuristic_profile(task_output.get("description", ""))
+            build_deliverables(
+                task_id, task_output, office, structured,
+                task_output.get("result", ""), draft_output, atts, profile,
+            )
+            deliverables_status = "created"
+        except Exception as exc:
+            app.logger.exception("تعذر إنشاء المخرجات بعد الاعتماد البشري")
+            with db() as conn:
+                log_event(
+                    conn, task_id, "human_approved_deliverables_failed",
+                    "بوابة الاعتماد البشري", type(exc).__name__,
+                )
+            deliverables_status = "failed"
     return jsonify(
         ok=True, task_id=task_id, status=status,
         approver_id=approver_id, scope=approval["scope"],
+        deliverables_status=deliverables_status,
     )
 
 

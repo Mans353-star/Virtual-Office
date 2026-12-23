@@ -86,3 +86,10 @@ Phase 1 is not complete until:
 ## 6. Explicit exclusions
 
 This branch does not merge into `main` or the baseline branch. This checkpoint does not claim that the P0/P1 findings have been fixed. No new offices, mobile source, cloud customer service, lead generation, competitor-monitoring office, or production deployment are included in Phase 1.
+
+
+## 7. Finding confirmed in the web interface
+
+The login form in `index.html` currently compares the username and password in browser-side JavaScript against the literal values `admin` and `ChangeMe123!`. This is not authentication: anyone who can load the page can inspect the JavaScript and bypass the screen or recover the password. The current screen must not be treated as protecting the backend or customer data.
+
+The Phase 1 authentication repair must remove the literal credential from the frontend and move login verification to the Flask server using a password hash supplied/configured outside the repository, a strong session secret, secure cookie settings, server-side session checks, and route-level default-deny protection. Add logout/session-expiry and access-control regression tests. Do not commit a real password or secret to GitHub.

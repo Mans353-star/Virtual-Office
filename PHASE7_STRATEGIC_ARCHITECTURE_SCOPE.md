@@ -223,3 +223,57 @@ Phase 7 is not complete until:
 - Temporary media retention duration, storage region, and deletion verification policy.
 - Whether the expected first deployment is single-host or multi-host.
 
+
+## 14. Confirmed deployment and commercial design decisions
+
+The following decisions were confirmed by the platform owner for the first implementation target:
+
+- **Initial runtime:** one Linux host with persistent local storage and SQLite. Keep interfaces and storage boundaries portable so a later multi-host migration is possible; do not claim multi-host support while SQLite is the coordination layer.
+- **Cloud integration order:** Google Drive first. S3-compatible storage and Cloudflare R2 remain later adapters, not first-release requirements.
+- **Customer cloud access:** read-only access to the specifically selected file by default, using a short-lived/revocable grant. Uploading a deliverable back to a customer's Drive is a separate write grant and requires confirmation for that deliverable.
+- **Customer usage controls:** no platform-imposed daily token cap by default. Customers may set optional daily/monthly/task limits themselves. Before each provider call, the platform must reserve against that tenant's prepaid/available balance and record actual usage. A platform-wide emergency circuit breaker is an operator safety control, not a hidden per-customer usage cap; it must be separately documented and must not silently change customer package entitlements.
+- **Commercial accounting:** maintain tenant-separated wallet/credit and usage ledgers, provider/model price versions, payment references, idempotent top-ups, charges, reversals/refunds, and reconciliation. Margin is configurable by product/provider/model; the example 10% margin is a test default only, not an approved public price.
+- **Secrets:** provider credentials are injected server-side through environment variables or a secret manager. Never place credentials in source control, browser code, logs, or chat.
+- **WhatsApp:** use the owner's existing Business number after the Meta app, phone-number identity, callback URL, access token, and webhook verification/signature configuration are supplied.
+- **Payments:** provider selection remains open. Build against a provider adapter and sandbox first; do not enable live collection until the provider, merchant account, sandbox credentials, webhook verification, and reconciliation tests are approved.
+- **Mobile:** no mobile implementation/build until the authoritative Expo/React Native source and revision are supplied.
+
+## 15. Automatic FFmpeg enhancement and final-video QA gate
+
+Every video deliverable produced by the editing office must pass through a post-render FFmpeg enhancement and validation pipeline before it can be marked ready for customer approval. This applies to **video deliverables**, not documents or unrelated file types.
+
+### Processing stages
+
+1. **Probe and baseline:** use ffprobe to record duration, frame size, frame rate, pixel format, video/audio codecs, audio stream count, and stream durations.
+2. **Analyze before enhancing:** detect orientation/aspect ratio, exposure and contrast problems, color cast, noise, shake/jitter, frame-rate characteristics, clipping, black frames, silence, and audio/video offset where measurable.
+3. **Adaptive technical correction:** select only relevant, bounded corrections:
+   - motion: stabilization when shake is detected; optional frame interpolation/smoothing only when the source and compute budget justify it;
+   - lighting/color: bounded exposure, brightness, contrast, white balance/color correction, and highlight/shadow recovery;
+   - image clarity: conservative denoise and sharpening when analysis indicates a need;
+   - visual finish: approved transitions, fades, and effects requested by the task.
+4. **Render:** run FFmpeg asynchronously with argument arrays (never shell=True), isolated temporary paths, strict timeouts, CPU/memory/duration limits, bounded retries, and idempotent job identifiers. Preserve the original source and render to a new output.
+5. **Post-render verification:** run ffprobe again and validate playable container/streams, expected dimensions/aspect ratio, frame rate, duration, audio/video synchronization, audio loudness/clipping, and the requested edits. Run black-frame/freeze/silence checks where applicable.
+6. **QA decision:** only a passing render is marked ready. If an enhancement makes quality worse, fails validation, or exceeds resource limits, retain the original and either retry with a safer profile or mark the deliverable failed with a clear report. Do not silently publish a degraded result.
+7. **Audit and cost attribution:** record the selected enhancement profile, exact filters/settings, input/output hashes, FFmpeg version, probe results, QA findings, worker/job ID, tenant, task, office, and measured resource usage.
+
+### Safety and quality constraints
+
+- Do not apply the same aggressive filter chain blindly to every video. The requirement is that every video receives the analysis and QA pipeline; actual enhancement filters are selected adaptively.
+- Do not upscale, oversharpen, over-saturate, denoise away important detail, or interpolate frames by default when source quality or resource cost makes that harmful.
+- Keep stylized or content-changing effects limited to the task request or an explicitly approved preset. The critical human approval gate still applies to external publication and irreversible actions.
+- Temporary proxies and intermediate renders are tenant-scoped and removed after the configured retention period; cleanup is verified and audited.
+- Tests must cover multiple codecs, portrait/landscape sources, missing audio, variable frame rate, offset audio, silent sections, malformed media, oversized duration/resolution, interrupted renders, duplicate jobs, cleanup after success/failure, and QA rejection of corrupted or out-of-sync output.
+- The media QA gate must include a regression test proving both video and audio segments are trimmed and concatenated consistently when silence removal is requested. Checking only the container duration or video stream is insufficient.
+
+## 16. Phase 7 implementation sequencing
+
+1. Establish tenant-safe media job records, durable single-host dispatch/leases, idempotency, and resource reservations before enabling FFmpeg jobs.
+2. Implement and test tenant cloud grant validation and SSRF protections before enabling external file retrieval. Google Drive OAuth/file-ID access is the first provider adapter.
+3. Implement media_proxy.py and the adaptive FFmpeg enhancement/QA pipeline; validate synchronization and cleanup under worker interruption.
+4. Implement media_manifest schema validation and the tenant/office-scoped FTS5 index.
+5. Implement and validate the office reference registry and AI Router context adapter.
+6. Add commercial wallet/usage ledger and payment-provider sandbox adapter before enabling paid customer usage or top-ups.
+7. Add WhatsApp sandbox/webhook integration after Meta configuration is available.
+8. Keep mobile builds and independent penetration testing as external release gates until the required source and test scope are supplied.
+
+A feature may be developed with deterministic fixtures and mocked cloud/provider services, but it must remain disabled for real customer data or live billing until its external credentials and release gates are verified.

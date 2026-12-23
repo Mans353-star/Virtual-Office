@@ -74,10 +74,12 @@ class GmailApiClient:
             params["pageToken"] = str(page_token)[:2000]
         return _request("/messages?" + urlencode(params), access_token=self.access_token, opener=self.opener)
 
-    def get_message(self, message_id: str) -> dict:
+    def get_message(self, message_id: str, *, include_body: bool = True) -> dict:
         if not isinstance(message_id, str) or not message_id or len(message_id) > 200 or not message_id.replace("-", "").replace("_", "").isalnum():
             raise ValueError("Invalid Gmail message ID")
-        raw = _request("/messages/" + quote(message_id, safe="") + "?format=full",
+        fmt = "full" if include_body else "metadata"
+        raw = _request("/messages/" + quote(message_id, safe="") + "?format=" + fmt +
+                       ("&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=References" if not include_body else ""),
                        access_token=self.access_token, opener=self.opener)
         payload = raw.get("payload") or {}
         headers = _headers(payload)
@@ -91,7 +93,7 @@ class GmailApiClient:
             "message_id_header": headers.get("message-id", ""),
             "references": headers.get("references", ""),
             "snippet": raw.get("snippet", ""),
-            "body_text": _body_text(payload)[:50000],
+            "body_text": _body_text(payload)[:50000] if include_body else "",
         }
 
     def send_reply(

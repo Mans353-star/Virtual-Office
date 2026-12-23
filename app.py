@@ -414,6 +414,23 @@ def init_db(db_path=None):
                 conn.execute(f"ALTER TABLE offices ADD COLUMN {col} TEXT")
 
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS human_approvals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL UNIQUE,
+                scope TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','approved','rejected')),
+                requester_id TEXT,
+                approver_id TEXT,
+                approver_role TEXT,
+                created_at TEXT NOT NULL,
+                decided_at TEXT,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            )"""
+        )
+
+        conn.execute(
             """CREATE TABLE IF NOT EXISTS manager_reviews (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 suggested_specialty TEXT NOT NULL,
@@ -1925,14 +1942,35 @@ def parse_report(text):
     return d
 
 
+def critical_human_approval_required(task_text: str, plan: dict) -> tuple[bool, str]:
+    if isinstance(plan, dict) and plan.get("requires_human_approval") is True:
+        return True, str(plan.get("critical_reason") or "قرار حساس حدده مدير التوجيه").strip()
+    patterns = (
+        r"(?:حذف|مسح).{0,24}(?:نهائي|نهائياً|بشكل نهائي)",
+        r"(?:تحويل مالي|ادفع|دفع مبلغ|تحصيل مبلغ|خصم مالي)",
+        r"(?:نشر خارجي|انشر علناً|نشر على الإنترنت|publish externally|publish publicly)",
+        r"(?:تغيير الصلاحيات|منح صلاحيات|ترقية صلاحية|permission escalation|grant admin)",
+        r"(?:اختبار اختراق|استغلال ثغرة على نظام|penetration test|exploit a live)",
+        r"(?:قرار قانوني|إجراء قانوني|legal filing|legal decision)",
+        r"(?:قرار أمني|security-sensitive decision)",
+    )
+    for pattern in patterns:
+        if re.search(pattern, str(task_text or ""), flags=re.IGNORECASE):
+            return True, "تم رصد إجراء مالي/قانوني/أمني أو إجراء غير قابل للتراجع يحتاج موافقة بشرية."
+    return False, ""
+
+
 def initial_plan_prompt(task, office, atts):
     system = agent_system(
         "manager", office,
         "حلّل المهمة، وحدّد نوعها (coding | analytical | creative | quick | general) وتعقيدها "
         "(simple | medium | complex)، وقدّر routing_confidence من 0 إلى 1. "
         "إذا كانت simple وثقة التوجيه 0.85 أو أكثر فاختر مساراً مباشراً لوكيل أو وكيلين فقط. "
+        "حدّد requires_human_approval=true لأي قرار مالي أو قانوني أو أمني حساس أو حذف نهائي أو نشر خارجي "
+        "أو تغيير صلاحيات أو إجراء لا يمكن التراجع عنه، واشرح critical_reason. "
         "للمهام medium/complex حدّد min_score بين 80 و95، ثم قسّم العمل بتعليمة قصيرة لكل وكيل.",
-        '{"type": "...", "complexity": "simple|medium|complex", "routing_confidence": 0.0, "min_score": 85, "brief": {"analyst": "...", "research": "...", '
+        '{"type": "...", "complexity": "simple|medium|complex", "routing_confidence": 0.0, '
+        '"requires_human_approval": false, "critical_reason": "", "min_score": 85, "brief": {"analyst": "...", "research": "...", '
         '"executor": "...", "monitor": "...", "reporter": "...", "communicator": "..."}}',
     )
     att_names = ("\n\nالملفات المرفقة: " + "، ".join(f"{a['name']} ({a['kind']})" for a in atts)) if atts else ""
@@ -2077,7 +2115,11 @@ def run_pipeline(task_id, initial_reservation_id=None):
         if routing_confidence > 1:
             routing_confidence /= 100.0
         routing_confidence = max(0.0, min(1.0, routing_confidence))
-        simple_route = complexity_value in ("simple", "low") and routing_confidence >= 0.85
+        critical_required, critical_reason = critical_human_approval_required(text, plan)
+        simple_route = (
+            complexity_value in ("simple", "low")
+            and routing_confidence >= 0.85 and not critical_required
+        )
         try:
             min_score = int(plan.get("min_score", 85 if profile["complexity"] == "high" else 80))
         except (TypeError, ValueError):
@@ -2262,7 +2304,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 f"المهمة:\n{text}\n\nالتقرير:\n{report['title']}\n{report['summary']}\n\nدرجة الجودة: {score}/100\nملاحظات المراقب: {issues}",
                 profile, parse=need("approved"), handoff_from="communicator",
             )
-            approved = _as_bool(verdict.get("approved")) and passed
+            approved = _as_bool(verdict.get("approved")) and passed and not critical_required
         now = now_iso()
         structured = {
             "title": str(report["title"]),
@@ -2281,6 +2323,11 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 "agents_used": list(models.keys()),
             },
             "manager": {"approved": approved, "notes": str(verdict.get("notes", ""))},
+            "critical_gate": {
+                "required": critical_required,
+                "status": "pending_human" if critical_required else "not_required",
+                "reason": critical_reason,
+            },
             "profile": profile,
             "models": {k: v for k, v in models.items() if k != "manager_review"},
             "office": office["specialty"],
@@ -2288,7 +2335,26 @@ def run_pipeline(task_id, initial_reservation_id=None):
             "published_at": now,
         }
         markdown = render_markdown(task, structured)
-        if atts and approved and passed:
+        if critical_required:
+            with db() as approval_conn:
+                approval_conn.execute(
+                    """INSERT INTO human_approvals
+                       (task_id,scope,reason,status,requester_id,created_at)
+                       VALUES(?,?,?,'pending',?,?)
+                       ON CONFLICT(task_id) DO UPDATE SET
+                         scope=excluded.scope, reason=excluded.reason, status='pending',
+                         requester_id=excluded.requester_id, approver_id=NULL,
+                         approver_role=NULL, created_at=excluded.created_at, decided_at=NULL""",
+                    (
+                        task_id, f"task:{task_id}:office:{office['slug']}", critical_reason,
+                        str(task.get("created_by") or "system"), now,
+                    ),
+                )
+                log_event(
+                    approval_conn, task_id, "human_approval_required",
+                    "بوابة الاعتماد البشري", critical_reason[:400],
+                )
+        if atts and approved and passed and not critical_required:
             try:
                 build_deliverables(task_id, task, office, structured, markdown, draft_output, atts, profile)
             except Exception as e:
@@ -2304,8 +2370,12 @@ def run_pipeline(task_id, initial_reservation_id=None):
         with db() as conn:
             conn.execute(
                 """UPDATE tasks SET result=?, result_json=?, result_model=?, status='done', progress=100,
-                   stage='published', published_at=?, approved=? WHERE id=?""",
-                (markdown, json.dumps(structured, ensure_ascii=False), models.get("executor"), now, 1 if approved else 0, task_id),
+                   stage=?, published_at=?, approved=? WHERE id=?""",
+                (
+                    markdown, json.dumps(structured, ensure_ascii=False), models.get("executor"),
+                    "awaiting_human_approval" if critical_required else "published",
+                    now, None if critical_required else (1 if approved else 0), task_id,
+                ),
             )
             conn.execute(
                 """INSERT INTO quality_evaluations
@@ -2801,6 +2871,48 @@ def create_institutional_lesson():
         )
         lesson_id = cur.lastrowid
     return jsonify(ok=True, lesson_id=lesson_id), 201
+
+
+@app.route("/api/tasks/<int:task_id>/human-approval", methods=["POST"])
+def resolve_task_human_approval(task_id):
+    role = session.get("tenant_role")
+    if role not in ("owner", "superadmin"):
+        return jsonify(error="موافقة القرارات الحساسة متاحة لمالك الحساب أو مدير المنصة فقط."), 403
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or "").strip().lower()
+    if decision not in ("approve", "reject"):
+        return jsonify(error="القرار يجب أن يكون approve أو reject."), 400
+    now = now_iso()
+    approver_id = str(
+        session.get("tenant_user_id") or session.get("username") or "authenticated-owner"
+    )
+    with db() as conn:
+        approval = conn.execute(
+            "SELECT * FROM human_approvals WHERE task_id=? AND status='pending'",
+            (task_id,),
+        ).fetchone()
+        if not approval:
+            return jsonify(error="لا توجد موافقة بشرية معلّقة لهذه المهمة."), 404
+        status = "approved" if decision == "approve" else "rejected"
+        conn.execute(
+            """UPDATE human_approvals SET status=?,approver_id=?,approver_role=?,decided_at=?
+               WHERE task_id=? AND status='pending'""",
+            (status, approver_id, role, now, task_id),
+        )
+        conn.execute(
+            "UPDATE tasks SET approved=?,stage=? WHERE id=?",
+            (1 if decision == "approve" else 0,
+             "human_approved" if decision == "approve" else "human_rejected", task_id),
+        )
+        log_event(
+            conn, task_id, "human_approval_" + status,
+            "بوابة الاعتماد البشري",
+            f"approver={approver_id}; role={role}; scope={approval['scope']}",
+        )
+    return jsonify(
+        ok=True, task_id=task_id, status=status,
+        approver_id=approver_id, scope=approval["scope"],
+    )
 
 
 @app.route("/api/media/jobs", methods=["POST"])

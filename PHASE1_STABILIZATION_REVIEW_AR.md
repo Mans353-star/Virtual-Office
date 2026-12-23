@@ -85,7 +85,35 @@ Phase 1 is not complete until:
 
 ## 6. Explicit exclusions
 
-This branch does not merge into `main` or the baseline branch. This checkpoint does not claim that the P0/P1 findings have been fixed. No new offices, mobile source, cloud customer service, lead generation, competitor-monitoring office, or production deployment are included in Phase 1.
+This branch does not merge into `main` or the baseline branch. The owner-authentication and API-boundary P0 finding described above has now been implemented on this branch and passed the configured CI checks. Upload content inspection, malware scanning, production deployment hardening, and the remaining P1 items are still open. No new offices, mobile source, cloud customer service, lead generation, or competitor-monitoring office are included in Phase 1.
+
+## 8. Implementation status — 2026-12-23
+
+Implemented on `phase1-stabilization`:
+- Removed the browser-side hardcoded password check from `index.html`.
+- Added Flask login/logout/session endpoints with server-side Werkzeug password-hash verification.
+- Protected all `/api/*` routes by default; only login and session-status endpoints are public.
+- Added eight-hour owner sessions, HttpOnly/SameSite cookies, configurable Secure cookies, and CSRF validation for state-changing API requests.
+- Added a five-failure / 15-minute in-process login cooldown.
+- Updated the frontend to restore the authenticated session, attach CSRF tokens to API and upload requests, and call the server on logout.
+- Added regression tests for anonymous API/file denial, successful login, CSRF rejection, logout, invalid credentials, and missing password-hash configuration.
+- Added `SECURITY_SETUP.md` and `.gitignore` rules for secrets and local runtime data.
+- Updated the GitHub Actions workflow to run on this stabilization branch.
+
+Verification:
+- GitHub Actions run #20 passed all configured checks, including HTML/JavaScript syntax, Python compilation, pytest, the application integration self-test, Ruff, and Bandit high-severity scan.
+- GitHub Actions run #21 also passed the same configured checks.
+- The latest run for the `.gitignore` commit completed all test and scan steps successfully at the time this report was updated; confirm its final workflow conclusion before treating the branch head as fully green.
+
+Not yet verified:
+- Running the new login flow on the owner's actual local machine.
+- Real deployment behind HTTPS/reverse proxy.
+- Shared rate limiting across multiple workers.
+- Upload file content/MIME verification and malware scanning.
+- Backup/restore, dependency audit, and external penetration testing.
+- Live AI provider and WhatsApp end-to-end workflows.
+
+The application is not approved for public internet exposure solely on the basis of these checks.
 
 
 ## 7. Finding confirmed in the web interface

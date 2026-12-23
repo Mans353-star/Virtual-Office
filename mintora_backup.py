@@ -6,6 +6,9 @@ an isolated staging directory and must be reviewed before any operational cutove
 from __future__ import annotations
 
 import argparse
+import io
+import json
+import tarfile
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -177,6 +180,178 @@ def restore_to_staging(
         shutil.rmtree(destination_dir, ignore_errors=True)
         raise
 
+
+
+ASSET_DIRS = ("uploads", "outputs")
+ASSET_FILES = ("offices_config.json",)
+MAX_ASSET_ARCHIVE_BYTES = 10 * 1024 * 1024 * 1024
+
+
+def _asset_root(tenant_id: str, tenant_root: str | Path) -> Path:
+    tenant_id = _validate_tenant_id(tenant_id)
+    root = Path(tenant_root).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Tenant asset directory does not exist: {root}")
+    return root
+
+
+def backup_assets(
+    tenant_id: str,
+    tenant_root: str | Path,
+    backup_root: str | Path,
+    encryption_key: str | bytes,
+) -> Path:
+    """Create an encrypted tenant-scoped archive of uploads, outputs and office config."""
+    tenant_id = _validate_tenant_id(tenant_id)
+    source_root = _asset_root(tenant_id, tenant_root)
+    root = Path(backup_root).resolve()
+    target_dir = root / tenant_id
+    _secure_directory(root)
+    _secure_directory(target_dir)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = target_dir / f"{tenant_id}_{stamp}_{uuid.uuid4().hex[:8]}.assets.tar.fernet"
+
+    with tempfile.TemporaryDirectory(prefix="mintora-assets-") as tmp:
+        archive_path = Path(tmp) / "assets.tar"
+        manifest = {"tenant_id": tenant_id, "created_at": _now(), "entries": []}
+        with tarfile.open(archive_path, "w") as archive:
+            for name in (*ASSET_DIRS, *ASSET_FILES):
+                candidate = source_root / name
+                if not candidate.exists():
+                    continue
+                if candidate.is_symlink():
+                    raise ValueError(f"Symbolic links are not allowed in tenant assets: {name}")
+                paths = [candidate] if candidate.is_file() else sorted(candidate.rglob("*"))
+                for path in paths:
+                    if path.is_symlink():
+                        raise ValueError(f"Symbolic links are not allowed in tenant assets: {path}")
+                    if not path.is_file() and not path.is_dir():
+                        continue
+                    relative = path.relative_to(source_root).as_posix()
+                    if not (relative == name or relative.startswith(name + "/")):
+                        raise ValueError("Asset path escaped the allowed tenant directories")
+                    info = archive.gettarinfo(str(path), arcname=relative)
+                    if not (info.isfile() or info.isdir()):
+                        raise ValueError("Only regular files and directories may be backed up")
+                    if info.isfile():
+                        manifest["entries"].append({"path": relative, "size": info.size})
+                        with path.open("rb") as stream:
+                            archive.addfile(info, stream)
+                    else:
+                        archive.addfile(info)
+            payload = json.dumps(manifest, sort_keys=True).encode("utf-8")
+            info = tarfile.TarInfo("_mintora_assets_manifest.json")
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+
+        raw = archive_path.read_bytes()
+        if len(raw) > MAX_ASSET_ARCHIVE_BYTES:
+            raise ValueError("Tenant asset archive exceeds the configured backup size limit")
+        encrypted = _fernet(encryption_key).encrypt(raw)
+        temporary = target.with_suffix(target.suffix + ".tmp")
+        temporary.write_bytes(encrypted)
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        os.replace(temporary, target)
+    return target
+
+
+def _read_asset_archive(backup_file: str | Path, tenant_id: str, encryption_key: str | bytes):
+    tenant_id = _validate_tenant_id(tenant_id)
+    path = Path(backup_file).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Asset backup does not exist: {path}")
+    try:
+        raw = _fernet(encryption_key).decrypt(path.read_bytes())
+    except InvalidToken as exc:
+        raise ValueError("Asset backup authentication failed: wrong key or modified file") from exc
+    if len(raw) > MAX_ASSET_ARCHIVE_BYTES:
+        raise ValueError("Asset backup exceeds the configured size limit")
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        members = archive.getmembers()
+        manifest_members = [m for m in members if m.name == "_mintora_assets_manifest.json"]
+        if len(manifest_members) != 1 or not manifest_members[0].isfile():
+            raise ValueError("Asset backup manifest is missing or invalid")
+        manifest_stream = archive.extractfile(manifest_members[0])
+        manifest = json.loads(manifest_stream.read().decode("utf-8"))
+        if manifest.get("tenant_id") != tenant_id:
+            raise ValueError("Asset backup tenant identity does not match")
+        allowed = set(ASSET_DIRS) | set(ASSET_FILES)
+        total_size = 0
+        for member in members:
+            if member.name == "_mintora_assets_manifest.json":
+                continue
+            pure = Path(member.name)
+            if pure.is_absolute() or ".." in pure.parts or not pure.parts:
+                raise ValueError("Asset archive contains an unsafe path")
+            if pure.parts[0] not in allowed:
+                raise ValueError("Asset archive contains a path outside tenant asset folders")
+            if not (member.isfile() or member.isdir()):
+                raise ValueError("Asset archive contains a link or special file")
+            if member.isfile():
+                total_size += member.size
+                if member.size < 0 or total_size > MAX_ASSET_ARCHIVE_BYTES:
+                    raise ValueError("Asset archive expanded size exceeds the configured limit")
+        expected = {entry["path"]: int(entry["size"]) for entry in manifest.get("entries", [])}
+        actual = {m.name: m.size for m in members if m.isfile() and m.name != "_mintora_assets_manifest.json"}
+        if expected != actual:
+            raise ValueError("Asset archive contents do not match its manifest")
+        return raw, manifest
+
+
+def verify_assets_backup(
+    backup_file: str | Path, expected_tenant_id: str, encryption_key: str | bytes
+) -> dict:
+    _, manifest = _read_asset_archive(backup_file, expected_tenant_id, encryption_key)
+    return manifest
+
+
+def restore_assets_to_staging(
+    backup_file: str | Path,
+    expected_tenant_id: str,
+    staging_root: str | Path,
+    encryption_key: str | bytes,
+) -> Path:
+    """Extract verified tenant assets into a new isolated staging directory only."""
+    expected_tenant_id = _validate_tenant_id(expected_tenant_id)
+    raw, manifest = _read_asset_archive(backup_file, expected_tenant_id, encryption_key)
+    root = Path(staging_root).resolve()
+    tenant_root = root / expected_tenant_id
+    _secure_directory(root)
+    _secure_directory(tenant_root)
+    destination = tenant_root / f"assets-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+    _secure_directory(destination)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+            for member in archive.getmembers():
+                if member.name == "_mintora_assets_manifest.json":
+                    continue
+                target = (destination / member.name).resolve()
+                if os.path.commonpath((str(destination.resolve()), str(target))) != str(destination.resolve()):
+                    raise ValueError("Asset restore path escaped staging directory")
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    try:
+                        os.chmod(target, 0o700)
+                    except OSError:
+                        pass
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    source = archive.extractfile(member)
+                    if source is None:
+                        raise ValueError("Unable to read asset archive member")
+                    with source, target.open("xb") as output:
+                        shutil.copyfileobj(source, output)
+                    try:
+                        os.chmod(target, 0o600)
+                    except OSError:
+                        pass
+        return destination
+    except Exception:
+        shutil.rmtree(destination, ignore_errors=True)
+        raise
 
 def registered_tenant_db_path(registry_path: str | Path, data_dir: str | Path, tenant_id: str) -> Path:
     tenant_id = _validate_tenant_id(tenant_id)

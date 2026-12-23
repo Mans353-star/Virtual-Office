@@ -2622,8 +2622,33 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 profile, parse=need("approved"), handoff_from="communicator",
             )
             manager_approved = _as_bool(verdict.get("approved")) and passed
-        approved = manager_approved and not critical_required
-        human_gate_pending = critical_required and manager_approved
+        reference_gate = {"required": False, "passed": True, "reason": "simple_task"}
+        if not simple_route:
+            try:
+                from office_reference_registry import evaluate_reference_gate
+                with db() as reference_conn:
+                    reference_gate = evaluate_reference_gate(
+                        reference_conn, task_id=task_id, office_id=office["id"],
+                        office_slug=office["slug"], complexity=profile.get("complexity", ""),
+                    )
+            except Exception as reference_error:
+                app.logger.exception("Reference QA gate failed for task %s", task_id)
+                reference_gate = {
+                    "required": True, "passed": False,
+                    "reason": "reference_gate_error:" + type(reference_error).__name__,
+                }
+            if reference_gate.get("required") and not reference_gate.get("passed"):
+                passed = False
+                manager_approved = False
+                root_cause = "لم يثبت الوكلاء استخدام مرجع معتمد للمهمة المتوسطة/المعقدة."
+                issues = (str(issues) + " | فشل بوابة المراجع: " + str(reference_gate.get("reason", "")))[:1500]
+                with db() as reference_conn:
+                    log_event(
+                        reference_conn, task_id, "reference_gate_failed",
+                        "بوابة جودة المراجع", str(reference_gate.get("reason", ""))[:300],
+                    )
+        approved = manager_approved and not critical_required and passed
+        human_gate_pending = critical_required and manager_approved and passed
         if critical_required and not passed:
             critical_gate_status = "blocked_by_qa"
         elif critical_required and not manager_approved:
@@ -2651,6 +2676,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
             },
             "manager": {"approved": manager_approved, "notes": str(verdict.get("notes", ""))},
             "approved": approved,
+            "reference_gate": reference_gate,
             "critical_gate": {
                 "required": critical_required,
                 "status": critical_gate_status,

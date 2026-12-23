@@ -301,14 +301,15 @@ def download_signed_url(
 
 def cleanup_temporary_file(path: str | Path, temp_root: str | Path) -> bool:
     root = Path(temp_root).resolve()
-    target = Path(path).resolve()
+    raw_target = Path(path)
+    if raw_target.is_symlink():
+        raise ValueError("Refusing to remove a symbolic link")
+    target = raw_target.resolve()
     try:
         if os.path.commonpath((str(root), str(target))) != str(root):
             raise ValueError("Temporary file path escaped its tenant temp directory")
     except ValueError as exc:
         raise ValueError("Temporary file path escaped its tenant temp directory") from exc
-    if target.is_symlink():
-        raise ValueError("Refusing to remove a symbolic link")
     if not target.exists():
         return False
     if not target.is_file():

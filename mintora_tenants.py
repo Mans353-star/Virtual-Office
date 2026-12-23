@@ -226,8 +226,18 @@ def set_tenant_status(registry_path: str, tenant_id: str, status: str) -> bool:
     if status not in ("active", "suspended"):
         raise ValueError("Tenant status must be active or suspended")
     with _connect(registry_path) as conn:
-        cur = conn.execute("UPDATE tenants SET status=? WHERE id=?", (status, tenant_id))
-    return cur.rowcount == 1
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM tenants WHERE id=?", (tenant_id,)).fetchone()
+        if not row:
+            return False
+        if row["status"] != status:
+            conn.execute("UPDATE tenants SET status=? WHERE id=?", (status, tenant_id))
+            # Revocation must survive reactivation: never resurrect previously issued sessions.
+            conn.execute(
+                "UPDATE tenant_users SET token_version=token_version+1 WHERE tenant_id=?",
+                (tenant_id,),
+            )
+    return True
 
 
 def reset_user_password(registry_path: str, tenant_id: str, user_id: str, new_password: str) -> bool:

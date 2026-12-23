@@ -1,5 +1,6 @@
 """Regression coverage for request-hardening protections added after the red-team review."""
 import io
+import multiprocessing
 import os
 import sys
 
@@ -14,6 +15,12 @@ import app as mintora_app  # noqa: E402
 import mintora_security  # noqa: E402
 
 
+def _consume_shared_rate_slot(db_path, barrier, results):
+    mintora_security.RATE_LIMIT_DB = db_path
+    barrier.wait(timeout=10)
+    results.put(mintora_security.consume_rate_limit("test-write", "same-client", 1, 60))
+
+
 @pytest.fixture
 def secured_client(tmp_path):
     old = {
@@ -25,7 +32,9 @@ def secured_client(tmp_path):
         "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
         "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
         "TESTING": mintora_app.app.config.get("TESTING", False),
+        "RATE_LIMIT_DB": mintora_security.RATE_LIMIT_DB,
     }
+    mintora_security.RATE_LIMIT_DB = str(tmp_path / "rate-limits.sqlite3")
     mintora_app.DB_PATH = str(tmp_path / "security-test.db")
     mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
     mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
@@ -37,8 +46,6 @@ def secured_client(tmp_path):
         TESTING=False,
     )
     mintora_app.init_db()
-    mintora_security._RATE.clear()
-    mintora_app._AUTH_FAILURES.clear()
     with mintora_app.app.test_client() as client:
         response = client.post(
             "/api/auth/login",
@@ -48,6 +55,7 @@ def secured_client(tmp_path):
         assert response.status_code == 200
         csrf = response.get_json()["csrf_token"]
         yield client, {"Host": "127.0.0.1", "X-CSRF-Token": csrf}
+    mintora_security.RATE_LIMIT_DB = old["RATE_LIMIT_DB"]
     mintora_app.DB_PATH = old["DB_PATH"]
     mintora_app.OFFICES_CONFIG = old["OFFICES_CONFIG"]
     mintora_app.UPLOAD_DIR = old["UPLOAD_DIR"]
@@ -175,3 +183,40 @@ def test_upload_rejects_fake_media_signature(secured_client):
     )
     assert response.status_code == 400
     assert not (response.get_json() or {}).get("files")
+
+
+
+def test_login_failures_are_shared_and_lock_the_account(secured_client):
+    client, _headers = secured_client
+    for _ in range(mintora_security._AUTH_MAX_FAILURES):
+        response = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "wrong-password"},
+            headers={"Host": "127.0.0.1"},
+        )
+        assert response.status_code == 401
+    blocked = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "security-test-password"},
+        headers={"Host": "127.0.0.1"},
+    )
+    assert blocked.status_code == 429
+
+
+@pytest.mark.skipif("fork" not in multiprocessing.get_all_start_methods(), reason="requires fork")
+def test_write_rate_limit_is_shared_between_worker_processes(tmp_path):
+    ctx = multiprocessing.get_context("fork")
+    db_path = str(tmp_path / "shared-rate-limit.sqlite3")
+    barrier = ctx.Barrier(2)
+    results = ctx.Queue()
+    workers = [
+        ctx.Process(target=_consume_shared_rate_slot, args=(db_path, barrier, results))
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    outcomes = [results.get(timeout=15), results.get(timeout=15)]
+    for worker in workers:
+        worker.join(timeout=15)
+        assert worker.exitcode == 0
+    assert sorted(outcomes) == [False, True]

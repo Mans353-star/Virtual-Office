@@ -12,10 +12,89 @@ import sys
 from html import escape as html_escape
 from urllib.parse import quote
 import sqlite3
-from datetime import datetime
-from flask import Flask, request, jsonify, send_from_directory, Response, send_file
+from datetime import datetime, timedelta
+import hmac
+from secrets import token_hex, token_urlsafe
+from werkzeug.security import check_password_hash, generate_password_hash
+from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session
 
 app = Flask(__name__)
+_is_production = os.environ.get("MINTORA_ENV", "").strip().lower() == "production"
+_session_secret = os.environ.get("MINTORA_SESSION_SECRET", "").strip()
+if _is_production and len(_session_secret) < 32:
+    raise RuntimeError("MINTORA_SESSION_SECRET must be set to a strong random value (at least 32 characters) in production.")
+app.config.update(
+    SECRET_KEY=_session_secret or token_hex(32),
+    ADMIN_USERNAME=os.environ.get("MINTORA_ADMIN_USERNAME", "admin").strip(),
+    ADMIN_PASSWORD_HASH=os.environ.get("MINTORA_ADMIN_PASSWORD_HASH", "").strip(),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=_is_production or os.environ.get("MINTORA_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+)
+_AUTH_FAILURES = {}
+_AUTH_MAX_FAILURES = 5
+_AUTH_LOCK_SECONDS = 15 * 60
+
+
+@app.before_request
+def require_owner_session():
+    """Deny access to every private API route unless an owner session is valid."""
+    if request.path == "/" or request.path.startswith("/static/"):
+        return None
+    if request.path in ("/api/auth/login", "/api/auth/session"):
+        return None
+    if not request.path.startswith("/api/"):
+        return None
+    if not session.get("mintora_authenticated"):
+        return jsonify(error="يلزم تسجيل الدخول أولاً.", code="authentication_required"), 401
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        supplied = request.headers.get("X-CSRF-Token", "")
+        expected = session.get("mintora_csrf", "")
+        if not expected or not supplied or not hmac.compare_digest(supplied, expected):
+            return jsonify(error="رمز حماية الطلب غير صالح. حدّث الصفحة وحاول مرة أخرى.", code="csrf_failed"), 403
+    return None
+
+
+@app.route("/api/auth/session", methods=["GET"])
+def auth_session():
+    authenticated = bool(session.get("mintora_authenticated"))
+    return jsonify(authenticated=authenticated, username=app.config["ADMIN_USERNAME"] if authenticated else None,
+                   csrf_token=session.get("mintora_csrf") if authenticated else None)
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    password_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
+    if not password_hash:
+        return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
+    now = time.monotonic()
+    address = request.remote_addr or "unknown"
+    failures, until = _AUTH_FAILURES.get(address, (0, 0))
+    if until > now:
+        return jsonify(error="محاولات دخول كثيرة. انتظر قليلاً ثم حاول مرة أخرى.", code="login_rate_limited"), 429
+    valid = username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
+    if not valid:
+        failures += 1
+        _AUTH_FAILURES[address] = (0, now + _AUTH_LOCK_SECONDS) if failures >= _AUTH_MAX_FAILURES else (failures, 0)
+        return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
+    _AUTH_FAILURES.pop(address, None)
+    session.clear()
+    session.permanent = True
+    session["mintora_authenticated"] = True
+    session["mintora_csrf"] = token_urlsafe(32)
+    return jsonify(ok=True, authenticated=True, csrf_token=session["mintora_csrf"])
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    session.clear()
+    response = jsonify(ok=True, authenticated=False)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "office.db")
@@ -2818,7 +2897,12 @@ def run_tests():
 
     PROVIDERS["mock_software"] = fake_ai_software
     PROVIDERS["mock_unclassified"] = fake_ai_unclassified
+    saved_auth_config = {key: app.config.get(key) for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH")}
+    app.config.update(SECRET_KEY="mintora-integration-test-secret", ADMIN_USERNAME="admin",
+                      ADMIN_PASSWORD_HASH=generate_password_hash("mintora-test-password"))
     client = app.test_client()
+    login_response = client.post("/api/auth/login", json={"username": "admin", "password": "mintora-test-password"})
+    assert login_response.status_code == 200, login_response.get_json()
 
     def get_task(tid):
         return next(t for t in client.get("/api/tasks").get_json()["tasks"] if t["id"] == tid)
@@ -3099,6 +3183,11 @@ def run_tests():
         PROVIDERS.pop("mock_software", None)
         PROVIDERS.pop("mock_unclassified", None)
         DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR = original
+        for key, value in saved_auth_config.items():
+            if value is None:
+                app.config.pop(key, None)
+            else:
+                app.config[key] = value
         shutil.rmtree(work, ignore_errors=True)
         if os.path.exists(test_db):
             os.remove(test_db)

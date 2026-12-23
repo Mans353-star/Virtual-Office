@@ -52,3 +52,22 @@ def test_backup_refuses_invalid_tenant_identifiers_and_missing_databases(tmp_pat
         backup_database("../other", tmp_path / "missing.db", tmp_path / "backups", key)
     with pytest.raises(FileNotFoundError):
         backup_database("d" * 32, tmp_path / "missing.db", tmp_path / "backups", key)
+
+
+
+def test_registry_backup_and_staging_restore(tmp_path):
+    source = tmp_path / "registry.sqlite3"
+    with sqlite3.connect(source) as conn:
+        conn.execute("CREATE TABLE tenants (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
+        conn.execute("INSERT INTO tenants(id, created_at) VALUES('e' || printf('%031d', 1), '2026-12-23T00:00:00Z')")
+    key = Fernet.generate_key()
+    backup = backup_database("registry", source, tmp_path / "backups", key)
+
+    metadata = verify_backup(backup, "registry", key)
+    restored = restore_to_staging(backup, "registry", tmp_path / "staging", key)
+    with sqlite3.connect(restored) as conn:
+        tenant_count = conn.execute("SELECT COUNT(*) FROM tenants").fetchone()[0]
+
+    assert metadata["tenant_id"] == "registry"
+    assert restored.name == "registry.sqlite3"
+    assert tenant_count == 1

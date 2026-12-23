@@ -200,3 +200,9 @@ def tenant_label(registry_path: str, tenant_id: str) -> str | None:
             "SELECT name FROM tenants WHERE id=? AND status='active'", (tenant_id,)
         ).fetchone()
     return row["name"] if row else None
+
+def suspend_tenant(registry_path: str, tenant_id: str) -> None:
+    if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+        return
+    with _connect(registry_path) as conn:
+        conn.execute("UPDATE tenants SET status='suspended' WHERE id=?", (tenant_id,))

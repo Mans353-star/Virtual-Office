@@ -1,0 +1,135 @@
+"""Regression coverage for request-hardening protections added after the red-team review."""
+import os
+import sys
+
+import pytest
+from werkzeug.security import generate_password_hash
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import app as mintora_app  # noqa: E402
+import mintora_security  # noqa: E402
+
+
+@pytest.fixture
+def secured_client(tmp_path):
+    old = {
+        "DB_PATH": mintora_app.DB_PATH,
+        "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
+        "UPLOAD_DIR": mintora_app.UPLOAD_DIR,
+        "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
+        "SECRET_KEY": mintora_app.app.config.get("SECRET_KEY"),
+        "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
+        "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
+        "TESTING": mintora_app.app.config.get("TESTING", False),
+    }
+    mintora_app.DB_PATH = str(tmp_path / "security-test.db")
+    mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
+    mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
+    mintora_app.OUTPUT_DIR = str(tmp_path / "outputs")
+    mintora_app.app.config.update(
+        SECRET_KEY="security-test-session-secret",
+        ADMIN_USERNAME="admin",
+        ADMIN_PASSWORD_HASH=generate_password_hash("security-test-password"),
+        TESTING=False,
+    )
+    mintora_app.init_db()
+    mintora_security._RATE.clear()
+    mintora_app._AUTH_FAILURES.clear()
+    with mintora_app.app.test_client() as client:
+        response = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "security-test-password"},
+            headers={"Host": "127.0.0.1"},
+        )
+        assert response.status_code == 200
+        csrf = response.get_json()["csrf_token"]
+        yield client, {"Host": "127.0.0.1", "X-CSRF-Token": csrf}
+    mintora_app.DB_PATH = old["DB_PATH"]
+    mintora_app.OFFICES_CONFIG = old["OFFICES_CONFIG"]
+    mintora_app.UPLOAD_DIR = old["UPLOAD_DIR"]
+    mintora_app.OUTPUT_DIR = old["OUTPUT_DIR"]
+    for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING"):
+        mintora_app.app.config[key] = old[key]
+    mintora_security._RATE.clear()
+    mintora_app._AUTH_FAILURES.clear()
+
+
+def test_numeric_route_ids_reject_overflow_and_non_ascii_digits(secured_client):
+    client, headers = secured_client
+    huge = client.get("/api/tasks/9223372036854775808/result", headers=headers)
+    arabic = client.get("/api/tasks/٣/log", headers=headers)
+    wide = client.get("/api/tasks/２/log", headers=headers)
+    assert huge.status_code == 404
+    assert arabic.status_code == 404
+    assert wide.status_code == 404
+
+
+@pytest.mark.parametrize("body", [b"[]", b"123", b'"text"', b"null", b"{", b'{"task":1e999}'])
+def test_non_object_or_malformed_json_never_causes_server_error(secured_client, body):
+    client, headers = secured_client
+    response = client.post(
+        "/api/voice",
+        data=body,
+        content_type="application/json",
+        headers=headers,
+    )
+    assert response.status_code in (200, 400, 413, 422)
+    assert response.status_code < 500
+
+
+def test_ai_prompt_fields_have_a_hard_length_limit(secured_client):
+    client, headers = secured_client
+    response = client.post(
+        "/api/manager/route",
+        json={"task": "x" * (mintora_security.MAX_TEXT_CHARS + 1)},
+        headers=headers,
+    )
+    assert response.status_code == 413
+
+
+def test_host_and_cross_origin_mutations_are_rejected(secured_client):
+    client, headers = secured_client
+    bad_host = client.get("/api/tasks", headers={"Host": "attacker.example"})
+    assert bad_host.status_code == 400
+    cross_origin = client.post(
+        "/api/voice",
+        json={"text": "test"},
+        headers={**headers, "Origin": "https://attacker.example"},
+    )
+    assert cross_origin.status_code == 403
+
+
+def test_api_security_headers_and_private_cache_policy(secured_client):
+    client, headers = secured_client
+    response = client.get("/api/auth/session", headers=headers)
+    assert response.headers.get("X-Content-Type-Options") == "nosniff"
+    assert response.headers.get("X-Frame-Options") == "DENY"
+    assert response.headers.get("Referrer-Policy")
+    assert response.headers.get("Cross-Origin-Resource-Policy") == "same-origin"
+    assert "no-store" in response.headers.get("Cache-Control", "")
+
+
+def test_write_rate_limit_returns_429(secured_client, monkeypatch):
+    client, headers = secured_client
+    monkeypatch.setattr(mintora_security, "WRITE_LIMIT", 1)
+    first = client.post("/api/voice", json={"text": "one"}, headers=headers)
+    second = client.post("/api/voice", json={"text": "two"}, headers=headers)
+    assert first.status_code < 500
+    assert second.status_code == 429
+
+
+def test_json_cleaner_coerces_wrong_scalar_types_and_strips_label_controls():
+    cleaned = mintora_security._clean_json({
+        "task": ["unexpected", "list"],
+        "provider": {"name": "gemini"},
+        "specialty": "team\r\n\u202eadmin\u200b",
+    })
+    assert isinstance(cleaned["task"], str)
+    assert isinstance(cleaned["provider"], str)
+    assert "\r" not in cleaned["specialty"]
+    assert "\n" not in cleaned["specialty"]
+    assert "\u202e" not in cleaned["specialty"]
+    assert "\u200b" not in cleaned["specialty"]

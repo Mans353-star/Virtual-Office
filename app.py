@@ -630,22 +630,20 @@ def transition_ai_reservation(reservation_id, new_state, expected_state="pending
         return True
 
 
-def release_pending_ai_reservations(task_id, cancelled=False, conn=None):
-    """Release only pending reservations; submitted attempts remain charged/uncertain."""
+def release_pending_ai_reservations(task_id=None, cancelled=False, conn=None):
+    """Release only proven-unsent pending reservations; submitted attempts remain charged/uncertain."""
     target = "cancelled" if cancelled else "released"
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if task_id is None:
+        query = "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE state='pending'"
+        params = (target, now)
+    else:
+        query = "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE task_id=? AND state='pending'"
+        params = (target, now, int(task_id))
     if conn is not None:
-        cursor = conn.execute(
-            "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE task_id=? AND state='pending'",
-            (target, now, int(task_id)),
-        )
-        return cursor.rowcount
+        return conn.execute(query, params).rowcount
     with db() as connection:
-        cursor = connection.execute(
-            "UPDATE ai_token_reservations SET state=?, settled_at=? WHERE task_id=? AND state='pending'",
-            (target, now, int(task_id)),
-        )
-        return cursor.rowcount
+        return connection.execute(query, params).rowcount
 
 
 def record_agent_handoff(conn, task_id, run_id, handoff_key, from_role, to_role):
@@ -1989,8 +1987,10 @@ def recover_interrupted():
         marks = ",".join("?" * len(ACTIVE_STAGES))
         for r in conn.execute(f"SELECT id FROM tasks WHERE stage IN ({marks})", ACTIVE_STAGES).fetchall():
             conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (r["id"],))
-            release_pending_ai_reservations(r["id"], conn=conn)
             log_event(conn, r["id"], "pipeline_failed", "مدير النظام", "السيرفر اتقفل أثناء التنفيذ. اضغط تشغيل الفريق لإعادة المحاولة.")
+        # A pending reservation is guaranteed not to have been submitted. Legacy rows
+        # were migrated as charged, so this cannot refund an earlier ambiguous provider call.
+        release_pending_ai_reservations(conn=conn)
 
 
 # ===================== تقارير للعرض والتنزيل =====================

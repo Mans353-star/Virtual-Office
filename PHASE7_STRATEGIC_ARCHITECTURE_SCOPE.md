@@ -298,15 +298,16 @@ A feature may be developed with deterministic fixtures and mocked cloud/provider
 - **Search:** /api/search queries the current tenant database and exact office scope. The AI pipeline indexes approved office references before retrieval, approved task results after publication, and institutional lessons when present. Media worker indexes manifest metadata and supplied transcript segments.
 - **References:** the registry has 14 office entries. Official Python/Flask/pytest/FFmpeg/OWASP sources are approved where reviewed; other office-specific entries, including awesome-design-md, remain candidates and are explicitly marked unapproved in agent prompts. Candidate references cannot be recorded as approved usage.
 - **Cloud primitives:** read grants are scoped to tenant/task/office/agent/object and expire/revoke; write grants require an approval ID. Signed URL retrieval requires explicit host and MIME allowlists and pins DNS-resolved public addresses. The Google Drive adapter is read-only.
+- **Demo tenants:** seed_demo_tenants.py creates exactly three named demo tenants only when MINTORA_ENV is development/test and MINTORA_ALLOW_DEMO_TENANTS=1. It generates one-time passwords, stores only hashes, is idempotent, and rolls back a tenant if its DB initialization fails. The script has not been run; no demo accounts have been created by this change.
 
-### Last verified CI baseline
+### Verified CI history and current verification
 
-GitHub Actions run #389 on commit 8328998c2e21499cc3319e62c06becb191f1ba36 completed successfully:
-- 139 pytest tests passed.
-- Aggregate coverage was 90.17%; media_worker.py was 84%.
-- HTML and inline JavaScript checks, Python compilation, application integration self-tests, Ruff, and Bandit passed.
+- GitHub Actions run #414 verified the direct-routing bypass and scored-QA path: 142 pytest tests passed; aggregate coverage remained above 89%; HTML/JavaScript checks, Python compilation, application integration self-tests, Ruff, and Bandit passed.
+- GitHub Actions run #422 verified the initial critical-approval backend and Google Drive read adapter: 145 pytest tests passed; aggregate coverage was 90.17%; google_drive_adapter.py was 90% and media_worker.py was 84%.
+- Run #439 failed on one test-fixture issue in the critical-QA retry test (the test supplied one monitor result while the retry loop correctly requested three). The fixture was corrected; no production-code failure was identified by that assertion.
+- Run #449 is the verification run for the latest critical-gate refinement and demo-tenant seeding/rollback changes. Its final result must be checked before those latest commits are called verified.
 
-The direct-routing and scored-QA changes were added after that baseline and must be validated by a newer CI run before they can be called verified. Do not treat the earlier run as proof of those later changes.
+Do not treat an earlier successful run as proof of commits added after it.
 
 ### Still not implemented or not live-verified
 
@@ -317,10 +318,10 @@ The direct-routing and scored-QA changes were added after that baseline and must
 5. **Media QA depth:** stream presence, duration, sync, and output integrity checks exist. Automated black-frame/freeze detection, clipping/loudness acceptance thresholds, noise/color-cast analysis, and adaptive effect selection need more tests and stricter policy.
 6. **Reference coverage:** candidate references exist for the 14 offices, but most have not been independently reviewed/approved. The AI records reference IDs when supplied; mandatory QA rejection when a medium/complex task omits approved references still needs enforcement.
 7. **Search coverage:** task results, media manifests/transcripts, office references, and institutional lessons are indexed. Approved error records and index deletion/rebuild synchronization still need implementation and tests.
-8. **Critical human gate:** no complete approval workflow yet for financial, legal, security-sensitive, permanent deletion, external publication, permission escalation, or other irreversible actions.
+8. **Critical human gate:** backend detection now honors the Manager's requires_human_approval flag and catches selected high-risk action phrases. It records pending approvals only after QA and manager review pass, blocks deliverables while pending, and exposes owner/superadmin GET/POST decision endpoints with an audit trail. The latest retry/approval refinements are awaiting run #449; a front-end approval UI and actual external action executor are still missing.
 9. **Trial and conversion:** first_package_activation_at, seven-day trial enforcement, 14-day activation window, and conversion-velocity tracking are not yet implemented/verified.
 10. **Financial and live integrations:** tenant wallet/usage ledger, price-versioned provider costs, payment sandbox, WhatsApp sandbox/signature verification, and real provider spend controls remain Phase 6/external gates.
-11. **Demo tenants and admin separation:** exactly three deterministic demo tenants, demo seeding safeguards, independent admin application/data plane, and MFA still require dedicated acceptance tests.
+11. **Demo tenants and admin separation:** the guarded three-tenant seed script exists but has not been executed; independent admin application/data plane, dedicated admin identity lifecycle, and MFA still require implementation/acceptance tests.
 12. **Provider/model reality:** Gemini/Qwen/DeepSeek/Flux allocations, model availability, prompt caching, provider fallback/cooldown, and actual hardware capacity must be validated against configured providers and secrets.
 
 ### Release decision

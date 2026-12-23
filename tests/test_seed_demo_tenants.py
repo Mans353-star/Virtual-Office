@@ -40,7 +40,8 @@ def test_demo_seed_creates_exactly_three_isolated_tenants_and_is_idempotent(tmp_
 
 
 def test_demo_seed_is_disabled_outside_dev_or_without_explicit_flag(tmp_path):
-    initializer = lambda _path: None
+    def initializer(_path):
+        return None
     with pytest.raises(PermissionError, match="development or test"):
         seed_demo_tenants(
             tmp_path / "registry.sqlite3", tmp_path / "data",

@@ -41,3 +41,66 @@ def test_search_api_returns_only_current_tenant_and_office_documents(tmp_path, m
     assert payload["results"][0]["doc_id"] == "current"
     assert client.get("/api/search?q=تحليل").status_code == 400
     assert client.get("/api/search?q=تحليل&office=unknown").status_code == 404
+
+
+def test_every_editing_office_video_output_passes_final_enhancement_gate(tmp_path, monkeypatch):
+    calls = []
+    saved = []
+
+    class Cursor:
+        def fetchall(self):
+            return []
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, *_args, **_kwargs):
+            return Cursor()
+
+    output_dir = tmp_path / "outputs"
+    output_dir.mkdir()
+    monkeypatch.setattr(mintora_app, "db", lambda: FakeConnection())
+    monkeypatch.setattr(mintora_app, "remove_task_files", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mintora_app, "log_event", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        mintora_app, "tenant_storage_path", lambda _kind: str(output_dir)
+    )
+    monkeypatch.setattr(
+        mintora_app, "agent_step",
+        lambda *args, **kwargs: ({"operations": []}, "mock-model"),
+    )
+
+    def fake_apply(_kind, _source, destination, _ops):
+        open(destination, "wb").write(b"pre-enhanced-video")
+
+    def fake_enhance(source, destination, **kwargs):
+        calls.append((source, kwargs))
+        open(destination, "wb").write(b"qa-approved-video")
+        return {
+            "profile": {"profile_id": "adaptive-safe-v1"},
+            "quality": {"passed": True, "issues": []},
+            "size_bytes": 18,
+        }
+
+    monkeypatch.setattr(mintora_app, "apply_media", fake_apply)
+    monkeypatch.setattr(
+        "media_proxy.render_enhanced_video", fake_enhance,
+    )
+    monkeypatch.setattr(
+        mintora_app, "save_output",
+        lambda *args: saved.append(args),
+    )
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    mintora_app.build_deliverables(
+        9, {"description": "تحسين الفيديو", "skill": None},
+        {"id": 4, "slug": "editing_design", "specialty": "المونتاج"},
+        {}, "نتيجة", "نتيجة",
+        [{"name": "source.mp4", "ext": "mp4", "kind": "video", "path": str(source)}],
+        {},
+    )
+    assert len(calls) == 1
+    assert calls[0][1]["stabilize_motion"] is True
+    assert len(saved) == 1
+    assert open(saved[0][4], "rb").read() == b"qa-approved-video"

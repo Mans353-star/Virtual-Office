@@ -2,33 +2,292 @@
   "schema_version": "1.0",
   "updated_at": "2026-12-24T00:00:00+02:00",
   "offices": [
-    {"office_id":"hr","title":"الموارد البشرية","references":[]},
-    {"office_id":"software_engineering","title":"هندسة البرمجيات","references":[
-      {"reference_id":"python-docs","title":"Python Documentation","url":"https://docs.python.org/3/","repository":null,"publisher":"Python Software Foundation","version":"3","reviewed_at":"2026-12-24","trust_status":"approved","scope":"Python language and standard library"},
-      {"reference_id":"flask-docs","title":"Flask Documentation","url":"https://flask.palletsprojects.com/","repository":null,"publisher":"Pallets","version":null,"reviewed_at":"2026-12-24","trust_status":"approved","scope":"Flask backend patterns"},
-      {"reference_id":"pytest-docs","title":"pytest Documentation","url":"https://docs.pytest.org/","repository":null,"publisher":"pytest contributors","version":null,"reviewed_at":"2026-12-24","trust_status":"approved","scope":"Python testing"}
-    ]},
-    {"office_id":"general_engineering","title":"الهندسة العامة","references":[]},
-    {"office_id":"editing_design","title":"المونتاج والتصميم","references":[
-      {"reference_id":"ffmpeg-docs","title":"FFmpeg Documentation","url":"https://ffmpeg.org/documentation.html","repository":null,"publisher":"FFmpeg","version":null,"reviewed_at":"2026-12-24","trust_status":"approved","scope":"Media probing, transcoding, filters and muxing"}
-    ]},
-    {"office_id":"automotive_engineering","title":"هندسة السيارات","references":[]},
-    {"office_id":"data_science_ai","title":"البيانات والذكاء الاصطناعي","references":[]},
-    {"office_id":"ui_ux","title":"تجربة وواجهة المستخدم","references":[
-      {"reference_id":"awesome-design-md","title":"Awesome DESIGN.md","url":"https://github.com/VoltAgent/awesome-design-md","repository":"https://github.com/VoltAgent/awesome-design-md","publisher":"VoltAgent community","version":null,"reviewed_at":null,"trust_status":"candidate","scope":"Candidate collection of text-based design-system examples; verify license, provenance and fit before adoption"}
-    ]},
-    {"office_id":"cyber_security","title":"الأمن السيبراني","references":[
-      {"reference_id":"owasp-asvs","title":"OWASP Application Security Verification Standard","url":"https://owasp.org/www-project-application-security-verification-standard/","repository":null,"publisher":"OWASP","version":null,"reviewed_at":"2026-12-24","trust_status":"approved","scope":"Application security verification"}
-    ]},
-    {"office_id":"project_management","title":"إدارة المشاريع","references":[]},
-    {"office_id":"digital_marketing","title":"التسويق الرقمي","references":[]},
-    {"office_id":"content_creation","title":"صناعة المحتوى","references":[]},
-    {"office_id":"cloud_computing","title":"الحوسبة السحابية","references":[]},
-    {"office_id":"devops","title":"DevOps","references":[]},
-    {"office_id":"financial_accountant","title":"المحاسبة المالية","references":[]}
+    {
+      "office_id": "hr",
+      "title": "الموارد البشرية",
+      "references": [
+        {
+          "reference_id": "shrm",
+          "title": "SHRM",
+          "url": "https://www.shrm.org/",
+          "repository": null,
+          "publisher": "SHRM",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "HR practices and people management guidance"
+        }
+      ]
+    },
+    {
+      "office_id": "software_engineering",
+      "title": "هندسة البرمجيات",
+      "references": [
+        {
+          "reference_id": "python-docs",
+          "title": "Python Documentation",
+          "url": "https://docs.python.org/3/",
+          "repository": null,
+          "publisher": "Python Software Foundation",
+          "version": "3",
+          "reviewed_at": "2026-12-24",
+          "trust_status": "approved",
+          "scope": "Python language and standard library"
+        },
+        {
+          "reference_id": "flask-docs",
+          "title": "Flask Documentation",
+          "url": "https://flask.palletsprojects.com/",
+          "repository": null,
+          "publisher": "Pallets",
+          "version": null,
+          "reviewed_at": "2026-12-24",
+          "trust_status": "approved",
+          "scope": "Flask backend patterns"
+        },
+        {
+          "reference_id": "pytest-docs",
+          "title": "pytest Documentation",
+          "url": "https://docs.pytest.org/",
+          "repository": null,
+          "publisher": "pytest contributors",
+          "version": null,
+          "reviewed_at": "2026-12-24",
+          "trust_status": "approved",
+          "scope": "Python testing"
+        }
+      ]
+    },
+    {
+      "office_id": "general_engineering",
+      "title": "الهندسة العامة",
+      "references": [
+        {
+          "reference_id": "asme-standards",
+          "title": "ASME Codes and Standards",
+          "url": "https://www.asme.org/codes-standards",
+          "repository": null,
+          "publisher": "ASME",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Engineering codes and standards; access and licensing must be checked"
+        }
+      ]
+    },
+    {
+      "office_id": "editing_design",
+      "title": "المونتاج والتصميم",
+      "references": [
+        {
+          "reference_id": "ffmpeg-docs",
+          "title": "FFmpeg Documentation",
+          "url": "https://ffmpeg.org/documentation.html",
+          "repository": null,
+          "publisher": "FFmpeg",
+          "version": null,
+          "reviewed_at": "2026-12-24",
+          "trust_status": "approved",
+          "scope": "Media probing, transcoding, filters and muxing"
+        }
+      ]
+    },
+    {
+      "office_id": "automotive_engineering",
+      "title": "هندسة السيارات",
+      "references": [
+        {
+          "reference_id": "nhtsa",
+          "title": "National Highway Traffic Safety Administration",
+          "url": "https://www.nhtsa.gov/",
+          "repository": null,
+          "publisher": "NHTSA",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Vehicle safety, recalls and regulatory information"
+        }
+      ]
+    },
+    {
+      "office_id": "data_science_ai",
+      "title": "البيانات والذكاء الاصطناعي",
+      "references": [
+        {
+          "reference_id": "scikit-learn-user-guide",
+          "title": "scikit-learn User Guide",
+          "url": "https://scikit-learn.org/stable/user_guide.html",
+          "repository": null,
+          "publisher": "scikit-learn",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Machine learning methods and evaluation"
+        }
+      ]
+    },
+    {
+      "office_id": "ui_ux",
+      "title": "تجربة وواجهة المستخدم",
+      "references": [
+        {
+          "reference_id": "awesome-design-md",
+          "title": "Awesome DESIGN.md",
+          "url": "https://github.com/VoltAgent/awesome-design-md",
+          "repository": "https://github.com/VoltAgent/awesome-design-md",
+          "publisher": "VoltAgent community",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Candidate collection of text-based design-system examples; verify license, provenance and fit before adoption"
+        },
+        {
+          "reference_id": "material-design-3",
+          "title": "Material Design 3",
+          "url": "https://m3.material.io/",
+          "repository": null,
+          "publisher": "Google",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Design systems, components and accessibility"
+        }
+      ]
+    },
+    {
+      "office_id": "cyber_security",
+      "title": "الأمن السيبراني",
+      "references": [
+        {
+          "reference_id": "owasp-asvs",
+          "title": "OWASP Application Security Verification Standard",
+          "url": "https://owasp.org/www-project-application-security-verification-standard/",
+          "repository": null,
+          "publisher": "OWASP",
+          "version": null,
+          "reviewed_at": "2026-12-24",
+          "trust_status": "approved",
+          "scope": "Application security verification"
+        }
+      ]
+    },
+    {
+      "office_id": "project_management",
+      "title": "إدارة المشاريع",
+      "references": [
+        {
+          "reference_id": "pmi-library",
+          "title": "PMI Learning Library",
+          "url": "https://www.pmi.org/learning/library",
+          "repository": null,
+          "publisher": "Project Management Institute",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Project delivery and management practices"
+        }
+      ]
+    },
+    {
+      "office_id": "digital_marketing",
+      "title": "التسويق الرقمي",
+      "references": [
+        {
+          "reference_id": "google-search-central",
+          "title": "Google Search Central Documentation",
+          "url": "https://developers.google.com/search/docs",
+          "repository": null,
+          "publisher": "Google",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Search engine optimization and web search guidance"
+        }
+      ]
+    },
+    {
+      "office_id": "content_creation",
+      "title": "صناعة المحتوى",
+      "references": [
+        {
+          "reference_id": "youtube-creators",
+          "title": "YouTube Creators",
+          "url": "https://www.youtube.com/creators/",
+          "repository": null,
+          "publisher": "YouTube",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Creator publishing and channel guidance"
+        }
+      ]
+    },
+    {
+      "office_id": "cloud_computing",
+      "title": "الحوسبة السحابية",
+      "references": [
+        {
+          "reference_id": "google-cloud-docs",
+          "title": "Google Cloud Documentation",
+          "url": "https://cloud.google.com/docs",
+          "repository": null,
+          "publisher": "Google Cloud",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Cloud architecture, identity and managed services"
+        }
+      ]
+    },
+    {
+      "office_id": "devops",
+      "title": "DevOps",
+      "references": [
+        {
+          "reference_id": "kubernetes-docs",
+          "title": "Kubernetes Documentation",
+          "url": "https://kubernetes.io/docs/",
+          "repository": null,
+          "publisher": "Kubernetes",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Container orchestration and operations"
+        }
+      ]
+    },
+    {
+      "office_id": "financial_accountant",
+      "title": "المحاسبة المالية",
+      "references": [
+        {
+          "reference_id": "ifrs-standards",
+          "title": "IFRS Accounting Standards",
+          "url": "https://www.ifrs.org/issued-standards/list-of-standards/",
+          "repository": null,
+          "publisher": "IFRS Foundation",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Financial reporting standards; jurisdictional applicability must be checked"
+        }
+      ]
+    }
   ],
   "cross_office_quality": [
-    {"reference_id":"quality-pytest","title":"pytest Documentation","url":"https://docs.pytest.org/","trust_status":"approved","scope":"Cross-office automated test design"},
-    {"reference_id":"quality-owasp","title":"OWASP ASVS","url":"https://owasp.org/www-project-application-security-verification-standard/","trust_status":"approved","scope":"Cross-office application security review"}
+    {
+      "reference_id": "quality-pytest",
+      "title": "pytest Documentation",
+      "url": "https://docs.pytest.org/",
+      "trust_status": "approved",
+      "scope": "Cross-office automated test design"
+    },
+    {
+      "reference_id": "quality-owasp",
+      "title": "OWASP ASVS",
+      "url": "https://owasp.org/www-project-application-security-verification-standard/",
+      "trust_status": "approved",
+      "scope": "Cross-office application security review"
+    }
   ]
 }

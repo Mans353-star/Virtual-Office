@@ -154,6 +154,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       <button data-page="results">📄 النتائج</button>
       <button data-page="voice">🎙️ صوتك</button>
       <button data-page="settings">⚙️ الإعدادات</button>
+      <button data-page="mail">✉️ البريد</button>
       <button data-page="log">📜 سجل التشغيل</button>
       <button data-page="reviews">🧭 مراجعة المدير</button>
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
@@ -179,6 +180,26 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         <a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a>
       </div>
       <div id="resultsGrid" class="grid"></div>
+    </section>
+    <section id="mail" class="page">
+      <div class="panel">
+        <div class="toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 style="margin:0">صندوق Gmail</h3>
+          <button class="secondary" id="gmailRefreshBtn" type="button">↻ تحديث الرسائل</button>
+        </div>
+        <p class="hint">يعرض هذا الصندوق رسائل الحساب النشط فقط. تغيير الحساب يتم من الإعدادات، ولا تظهر هنا الحسابات المخفية.</p>
+        <div id="gmailInboxList" class="grid"><div class="empty">اختر حساب Gmail نشطًا من الإعدادات.</div></div>
+      </div>
+      <div class="panel">
+        <h3 style="margin-top:0">الرسالة والرد</h3>
+        <div id="gmailMessagePreview" class="hint">اختر رسالة لعرضها.</div>
+        <div class="field"><label for="gmailReplyBody">نص الرد</label><textarea id="gmailReplyBody" rows="5" maxlength="50000" placeholder="اكتب الرد أو عدّل النص المقترح..."></textarea></div>
+        <div class="actions">
+          <button class="primary" id="gmailManualSendBtn" type="button">إرسال رد يدوي بعد التأكيد</button>
+          <button class="secondary" id="gmailQuickSendBtn" type="button">رد سريع للعناوين المسموح بها</button>
+        </div>
+        <p class="hint">كل إرسال يتطلب تأكيدًا صريحًا. العنوان غير الموجود في قائمة الرد السريع لا يُحظر؛ يمكنك الرد عليه يدويًا.</p>
+      </div>
     </section>
     <section id="settings" class="page">
       <div class="panel">
@@ -258,6 +279,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
+let gmailAccounts = [], gmailCurrentMessage = null;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review"];
@@ -302,19 +324,28 @@ async function loadGmailAccounts(){
   if(!panel) return;
   try{
     const data = await api("/api/gmail/accounts");
-    const accounts = data.accounts || [];
-    if(!accounts.length){
+    gmailAccounts = data.accounts || [];
+    if(!gmailAccounts.length){
       panel.innerHTML = '<div class="empty">لا توجد حسابات Gmail متصلة ومتاحة لهذا المستخدم. الحسابات المخفية لا تُرسل من الخادم أصلًا.</div>';
       return;
     }
-    panel.innerHTML = accounts.map(account => `
-      <div class="row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <div><strong dir="ltr">${esc(account.email)}</strong><div class="pct">${account.visibility === "private" ? "خاص — المالك فقط" : "مشترك — بصلاحيات صريحة"}</div></div>
-        <div class="actions">
-          <button class="secondary" data-gmail-activate="${esc(account.id)}">تبديل إلى هذا الحساب</button>
-          ${account.is_owner ? `<button class="secondary" data-gmail-visibility="${esc(account.id)}" data-next-visibility="${account.visibility === "private" ? "shared" : "private"}">${account.visibility === "private" ? "إتاحة بموافقة منفصلة" : "إخفاء الحساب"}</button>` : ""}
-        </div>
-      </div>`).join("");
+    const rows = await Promise.all(gmailAccounts.map(async account => {
+      let allowlist = [];
+      if(account.is_owner){
+        try{ allowlist = (await api(`/api/gmail/accounts/${encodeURIComponent(account.id)}/quick-reply-allowlist`)).addresses || []; }
+        catch(_){ allowlist = []; }
+      }
+      return `
+        <div class="row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><strong dir="ltr">${esc(account.email)}</strong><div class="pct">${account.visibility === "private" ? "خاص — المالك فقط" : "مشترك — بصلاحيات صريحة"}</div></div>
+          <div class="actions">
+            <button class="secondary" data-gmail-activate="${esc(account.id)}">تبديل إلى هذا الحساب</button>
+            ${account.is_owner ? `<button class="secondary" data-gmail-visibility="${esc(account.id)}" data-next-visibility="${account.visibility === "private" ? "shared" : "private"}">${account.visibility === "private" ? "إتاحة بموافقة منفصلة" : "إخفاء الحساب"}</button>` : ""}
+          </div>
+          ${account.is_owner ? `<div style="width:100%;margin-top:8px"><label>عناوين الرد السريع المسموح بها</label><div class="actions"><input type="email" id="gmailAllowInput-${esc(account.id)}" placeholder="name@example.com"><button class="secondary" data-gmail-allow-add="${esc(account.id)}">إضافة عنوان</button></div><div class="pct">${allowlist.map(email => `<span class="pill">${esc(email)} <button type="button" data-gmail-allow-remove="${esc(account.id)}" data-email="${esc(email)}" aria-label="إزالة العنوان">×</button></span>`).join(" ") || "لا توجد عناوين مضافة بعد."}</div></div>` : ""}
+        </div>`;
+    }));
+    panel.innerHTML = rows.join("");
   }catch(error){
     panel.textContent = error.message || "تعذر تحميل حسابات Gmail.";
   }
@@ -757,6 +788,20 @@ $("gmailConnectBtn").addEventListener("click", async () => {
 });
 
 $("gmailAccountsPanel").addEventListener("click", async event => {
+  const addAddress = event.target.closest("[data-gmail-allow-add]");
+  const removeAddress = event.target.closest("[data-gmail-allow-remove]");
+  if(addAddress || removeAddress){
+    const connectionId = addAddress ? addAddress.dataset.gmailAllowAdd : removeAddress.dataset.gmailAllowRemove;
+    const email = addAddress ? $(`gmailAllowInput-${connectionId}`).value.trim() : removeAddress.dataset.email;
+    try{
+      await api(`/api/gmail/accounts/${encodeURIComponent(connectionId)}/quick-reply-allowlist`, {
+        method:addAddress ? "POST" : "DELETE", body:JSON.stringify({email})
+      });
+      notify(addAddress ? "تمت إضافة العنوان لقائمة الرد السريع." : "تمت إزالة العنوان من قائمة الرد السريع.");
+      await loadGmailAccounts();
+    }catch(error){ notify(error.message); }
+    return;
+  }
   const activate = event.target.closest("[data-gmail-activate]");
   const visibility = event.target.closest("[data-gmail-visibility]");
   try{
@@ -771,6 +816,54 @@ $("gmailAccountsPanel").addEventListener("click", async event => {
     await loadGmailAccounts();
   }catch(error){ notify(error.message); }
 });
+
+async function loadGmailInbox(){
+  const list = $("gmailInboxList");
+  if(!list) return;
+  try{
+    const active = await api("/api/gmail/active");
+    if(!active.active_account){
+      list.innerHTML = '<div class="empty">لا يوجد حساب Gmail نشط. افتح الإعدادات واختر حسابًا متاحًا.</div>';
+      return;
+    }
+    const data = await api("/api/gmail/messages?limit=20");
+    list.innerHTML = (data.messages || []).map(message => `
+      <button class="dcard" style="text-align:right;width:100%" data-gmail-message="${esc(message.id)}">
+        <strong>${esc(message.subject || "(بدون عنوان)")}</strong>
+        <div class="pct" dir="ltr">${esc(message.from || "")}</div>
+        <div class="hint">${esc(message.snippet || message.body_text || "")}</div>
+      </button>`).join("") || '<div class="empty">صندوق الوارد فارغ.</div>';
+  }catch(error){ list.textContent = error.message; }
+}
+
+$("gmailInboxList").addEventListener("click", async event => {
+  const button = event.target.closest("[data-gmail-message]");
+  if(!button) return;
+  try{
+    const data = await api(`/api/gmail/messages/${encodeURIComponent(button.dataset.gmailMessage)}`);
+    gmailCurrentMessage = data.message;
+    $("gmailMessagePreview").innerHTML = `<strong>${esc(data.message.subject || "(بدون عنوان)")}</strong><div class="pct" dir="ltr">${esc(data.message.from || "")}</div><p>${esc(data.message.body_text || data.message.snippet || "")}</p>`;
+    $("gmailReplyBody").value = "";
+  }catch(error){ notify(error.message); }
+});
+
+$("gmailRefreshBtn").addEventListener("click", loadGmailInbox);
+async function sendGmailReply(quickReply){
+  if(!gmailCurrentMessage){ notify("اختر رسالة أولاً."); return; }
+  const body = $("gmailReplyBody").value.trim();
+  if(!body){ notify("اكتب نص الرد أولاً."); return; }
+  if(!confirm(quickReply ? "تأكيد إرسال الرد السريع إلى هذا العنوان؟" : "تأكيد إرسال الرد اليدوي؟")) return;
+  try{
+    await api(`/api/gmail/messages/${encodeURIComponent(gmailCurrentMessage.id)}/reply`, {
+      method:"POST", body:JSON.stringify({body, quick_reply:quickReply, confirmed:true})
+    });
+    notify("تم إرسال الرد.");
+    $("gmailReplyBody").value = "";
+    await loadGmailInbox();
+  }catch(error){ notify(error.message); }
+}
+$("gmailManualSendBtn").addEventListener("click", () => sendGmailReply(false));
+$("gmailQuickSendBtn").addEventListener("click", () => sendGmailReply(true));
 
 $("logoutBtn").addEventListener("click", async () => {
   try{ await api("/api/auth/logout", {method:"POST", body:"{}"}); }

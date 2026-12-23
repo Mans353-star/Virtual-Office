@@ -1,7 +1,7 @@
 # MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Reviewed revision:** `d83c7c0d1dc92d9b492e29e6a0b0eaa2500e1b9e`  
+**Reviewed code revision:** `192f3b0f51d3bdfeac8f7409cb3acd85b0a0f000`  
 **Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
 
 ## 1. Runtime topology and task recovery
@@ -58,14 +58,16 @@
 ## 4. Security perimeter
 
 ### Implemented and verified
-- Request hardening includes host allowlisting, origin checks for API mutations, bounded numeric route IDs, JSON size/type checks, security headers, and per-process write throttling.
+- Request hardening includes host allowlisting, origin checks for API mutations, bounded numeric route IDs, JSON size/type checks, security headers, and an atomic SQLite-backed write limiter shared by WSGI processes on the same host.
+- Login-failure counters are also stored in the shared SQLite database, so restarting or switching WSGI workers does not reset the per-client-address lockout.
 - Uploads are restricted to supported extensions and common file signatures are checked; DOCX ZIP structure is checked.
 - Stored file paths are confined to the tenant's upload/output directories before download.
 - Session cookies are HttpOnly and SameSite=Lax; Secure is enabled in production.
 - Production requires a strong session secret.
 
 ### Still open
-- Rate-limit state is in process memory, not shared across WSGI workers or hosts. Login failure counters are also process-local; multi-worker brute-force protection is not complete.
+- The new limiter is shared across processes on one host only. It is not a multi-host/cluster limiter; a multi-host deployment needs a shared service such as Redis or another central store.
+- Client identity currently uses `request.remote_addr`. Behind a reverse proxy, the proxy address may represent every visitor until a trusted-proxy configuration is implemented and verified. Do not trust arbitrary forwarded headers.
 - Upload signature checks are not malware scanning or sandboxing. The current upload limit is 500 MB; decompression-bomb and hostile-document handling need a dedicated review.
 - No WhatsApp webhook route/transport with signature, timestamp, and replay protection is present in the reviewed backend.
 - TLS termination, trusted proxy count/headers, and production host configuration have not been verified against an actual deployment.
@@ -96,13 +98,13 @@
 
 ## 8. Latest CI evidence
 
-- GitHub Actions run **#181** completed successfully on the reviewed revision.
-- **83 pytest tests passed.**
+- GitHub Actions run **#209** completed successfully on the reviewed code revision.
+- **85 pytest tests passed**, including cross-process rate-limit enforcement.
 - Python compilation passed, including `mintora_backup.py`.
 - HTML parsing and inline JavaScript syntax checks passed.
 - Ruff passed.
 - Bandit high-severity scan passed and now includes `mintora_backup.py`.
-- Application integration self-tests completed and printed their success marker. Their logs include simulated provider failures/quota fallback and an unavailable optional Pandoc conversion path; these are not live provider E2E tests.
+- Application integration self-tests completed and printed their success marker. Their logs include simulated provider quota/availability failures and fallback exhaustion; the optional PDF-to-Word path reports that Pandoc is not installed on the runner. The success marker does not prove live AI-provider calls or successful Pandoc conversion.
 - CI success proves the checks above on GitHub Actions' Linux runner. It does not prove Windows/local-machine behavior, production hosting, live integrations, or production readiness.
 
 ## 9. Remaining work order
@@ -125,6 +127,11 @@ GitHub Actions is a code/test gate; it is not the production host for this Flask
 - preflight, migration, smoke-test, backup/restore, and shutdown commands.
 
 The final local runbook must be generated from the exact tested revision and the user's actual operating system. Do not treat a successful GitHub CI run as proof that the application is already running online.
+
+## Repository state
+
+- Pull request #1 remains open and Draft, with base `main` and head `mintora-security-audit-hardening`; it is not merged.
+- No deployment or live customer onboarding was performed. All code edits in this review were committed to the security branch only.
 
 ## Explicit non-claims
 

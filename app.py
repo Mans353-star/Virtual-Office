@@ -18,6 +18,11 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 import hmac
 from secrets import token_hex, token_urlsafe
+from dotenv import load_dotenv
+
+# Load local secrets before reading any MINTORA_* or provider environment settings.
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), override=False)
+
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context
 from mintora_tenants import (
@@ -890,7 +895,7 @@ def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
         raise AIError("قراءة الملفات (pdf/صور/صوت/فيديو) متاحة مع Gemini بس. غيّر موديل المكتب لـ Gemini.")
     key = get_key(OPENAI_API_KEY, "OPENAI_API_KEY")
     if not key:
-        raise AIError("مفتاح OpenAI مش موجود. حطه في سطر OPENAI_API_KEY فوق في app.py")
+        raise AIError("مفتاح OpenAI مش موجود. ضيف OPENAI_API_KEY في ملف .env أو متغيرات البيئة.")
     try:
         from openai import OpenAI
     except ImportError:
@@ -914,7 +919,7 @@ def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
         raise AIError("قراءة الملفات (pdf/صور/صوت/فيديو) متاحة مع Gemini بس. غيّر موديل المكتب لـ Gemini.")
     key = get_key(ANTHROPIC_API_KEY, "ANTHROPIC_API_KEY")
     if not key:
-        raise AIError("مفتاح Claude مش موجود. حطه في سطر ANTHROPIC_API_KEY فوق في app.py")
+        raise AIError("مفتاح Claude مش موجود. ضيف ANTHROPIC_API_KEY في ملف .env أو متغيرات البيئة.")
     try:
         import anthropic
     except ImportError:
@@ -932,7 +937,7 @@ def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
 def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
     key = get_key(GEMINI_API_KEY, "GEMINI_API_KEY")
     if not key:
-        raise AIError("مفتاح Gemini مش موجود. حطه في سطر GEMINI_API_KEY فوق في app.py")
+        raise AIError("مفتاح Gemini مش موجود. ضيف GEMINI_API_KEY في ملف .env أو متغيرات البيئة.")
     try:
         from google import genai
         from google.genai import types

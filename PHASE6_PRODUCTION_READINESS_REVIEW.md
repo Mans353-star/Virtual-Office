@@ -142,7 +142,7 @@ GitHub Actions is a code/test gate; it is not the production host for this Flask
 The final local runbook must be generated from the exact tested revision and the user's actual operating system. Do not treat a successful GitHub CI run as proof that the application is already running online.
 
 
-## 11. External inputs and approvals required before closing Phase 6
+## 11. External inputs and approvals required before production-readiness closure
 
 The following items cannot be truthfully marked complete from repository CI alone:
 
@@ -165,7 +165,7 @@ The user has approved the architectural direction that a deliverable may be uplo
 
 ## Explicit non-claims
 
-- Phase 6 is not complete.
+- Phase 6 production readiness is not complete; the local-first development baseline is closed under the explicitly accepted deferrals in Section 12.
 - The system is not approved for production or billing.
 - No merge, deployment, live customer onboarding, payment, or outbound messaging was performed.
 - `main` was not modified.

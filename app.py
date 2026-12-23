@@ -1977,7 +1977,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
         )
         log_event(
             conn, task_id, "pipeline_started", "مدير النظام",
-            f"بدء التنفيذ في مكتب ({office['specialty']}) بفريق من {len(AGENT_ROLES)} وكلاء",
+            f"بدء التنفيذ في مكتب ({office['specialty']}) حتى {len(AGENT_ROLES)} وكلاء حسب التوجيه",
         )
     text = task["description"]
     profile = heuristic_profile(text)

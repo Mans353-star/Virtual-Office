@@ -1,7 +1,7 @@
 # MINTORA — Phase 6 Progress Review: Production Readiness and Integrations
 
 **Branch:** `mintora-security-audit-hardening`  
-**Latest branch revision at this review:** `5d9a05f1df1200426bb1887966aa19faa0874d14` (documentation-only follow-up after the reviewed runtime implementation)  
+**Latest branch revision at this review:** `14f70f0564138c2fcdfacb5e3f69703c4daf945f` (asset-backup implementation and regression tests; CI verification pending at document update)  
 **Status:** IN PROGRESS — not production-ready. No merge, deployment, live customer onboarding, or production activation was performed.
 
 ## 1. Runtime topology and task recovery
@@ -29,6 +29,9 @@
 - Backup files are encrypted with Fernet; backup and staging directories are restricted where the operating system permits.
 - Backup metadata includes tenant identity and creation time; verification rejects a mismatched tenant identifier or wrong/tampered key.
 - Restore writes to a new tenant-specific staging directory and does not overwrite the live database.
+- Encrypted tenant asset archives now include `uploads/`, `outputs/`, and `offices_config.json`, with tenant identity, per-file manifest, path confinement, symlink/special-file rejection, an archive expansion limit, and Fernet authentication.
+- Asset restores are extracted only to a new tenant-specific staging directory; they never overwrite live asset trees. CLI operations are available as `verify-assets` and `restore-assets-staging`.
+- `backup --all` and `backup --tenant-id` now include the corresponding tenant assets; legacy backup includes legacy assets as well. Registry-only backups intentionally contain registry data only.
 - The encrypted backup tool now also supports the central tenant registry: `backup --all` snapshots the registry first, enumerates tenants from that encrypted snapshot, then backs up those registered tenant databases. `backup --registry` is available for an explicit registry-only snapshot, and registry restore staging uses a `registry.sqlite3` filename.
 - Tests cover WAL-aware snapshot consistency, isolated tenant restore, registry backup and staging restore, `backup --all` including the registry and registered tenants, wrong-key rejection, wrong-tenant rejection, and invalid tenant identifiers.
 - `cryptography` is now declared in runtime requirements, installed in CI, included in compile/lint/security checks, and checked by environment preflight.
@@ -36,7 +39,9 @@
 
 ### Still open
 - No automatic backup schedule is installed.
-- Tenant uploads and generated outputs are stored as filesystem assets under tenant storage directories; the current backup utility snapshots SQLite databases only. Those files are not yet included in backup/restore, so this is not a complete customer-data backup.
+- Asset archive/restore primitives and CLI commands are implemented, but a full restore drill that restores the registry, tenant databases, uploads, outputs, starts the application, and verifies customer-visible records is still required.
+- No automatic backup schedule is installed.
+- No retention/rotation/cleanup policy or off-host copy is implemented.
 - No retention/rotation/cleanup policy or off-host copy is implemented.
 - No key escrow, rotation, or recovery procedure has been verified.
 - Staging restore tests are not a full restore drill with a real tenant registry, service restart, application login, and data-integrity comparison.
@@ -103,7 +108,8 @@
 ## 8. Latest CI evidence
 
 - GitHub Actions run **#220** completed successfully on branch head `5d9a05f1df1200426bb1887966aa19faa0874d14` (workflow `Mintora V6 Quality Gate`, event `pull_request`).
-- **87 pytest tests passed** in 15.92 seconds, including cross-process rate-limit enforcement and registry-inclusive backup tests.
+- GitHub Actions run #229 completed successfully on commit `f2a99ddb63e1373f4563c5d3d9d12085e60268a4`; **89 pytest tests passed** in 20.80 seconds, including encrypted tenant asset backup and isolated restore tests. Ruff and Bandit passed.
+- Follow-up CI runs #232/#233 for CLI asset verification/staging-restore additions on commit `14f70f0564138c2fcdfacb5e3f69703c4daf945f` were still running when this document was updated; their result must be verified before treating those final additions as CI-proven.
 - Python compilation, HTML parsing, both inline JavaScript syntax checks, application integration self-tests, Ruff, and Bandit high-severity scan all completed successfully.
 - The self-test deliberately logged simulated provider quota/availability failures and fallback exhaustion. The optional PDF-to-Word path logged that Pandoc was unavailable; this does not establish a successful Pandoc conversion.
 - GitHub Actions emitted deprecation warnings for Node 20-based GitHub Actions and Node's `punycode` / legacy `url.parse()` APIs. These did not fail run #220, but should be addressed in CI maintenance.
@@ -117,7 +123,7 @@
 ## 9. Remaining work order
 
 1. Build and test durable task dispatch/recovery so stale tasks can resume automatically without duplicate provider charges or duplicate outputs.
-2. Add scheduled tenant backups, retention, off-host storage, key recovery/rotation, and a full restore drill.
+2. Add scheduled tenant backups, retention, off-host storage, key recovery/rotation, and a full end-to-end restore drill.
 3. Add the central tenant-attributed financial ledger and global provider spend ceiling; keep billing disabled until reconciliation tests pass.
 4. Complete distributed authentication/API rate limiting, upload malware scanning, proxy/TLS deployment verification, and the full RBAC/IDOR/BOLA audit.
 5. Implement and sandbox-test WhatsApp and payment integrations only when the required provider configuration and test accounts are available; run live AI-provider tests with non-customer credentials.

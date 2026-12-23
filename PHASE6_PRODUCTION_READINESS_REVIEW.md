@@ -141,6 +141,23 @@ GitHub Actions is a code/test gate; it is not the production host for this Flask
 
 The final local runbook must be generated from the exact tested revision and the user's actual operating system. Do not treat a successful GitHub CI run as proof that the application is already running online.
 
+
+## 11. External inputs and approvals required before closing Phase 6
+
+The following items cannot be truthfully marked complete from repository CI alone:
+
+- **Supported hosting topology:** confirm the initial target is a single Linux host with local persistent storage and one or more WSGI/worker processes, or provide the intended multi-host design. Multi-host operation is not supported by the current SQLite coordination/rate-limit implementation.
+- **Trusted proxy and TLS:** provide the hosting/proxy type, canonical hostnames, trusted proxy count/header policy, and certificate/termination plan before configuring forwarded client identity or secure deployment settings.
+- **AI live integration:** configure provider credentials as server-side secrets (never commit them), identify permitted provider/model accounts, and approve a hard test-spend ceiling in the provider billing account. Live tests must use non-customer test data.
+- **Financial ceiling and ledger:** approve a maximum daily/monthly platform spend in a currency and per-tenant token/resource allowances. Provider price tables and version dates must be verified before monetary charge calculation. No billing or paid usage should be enabled until idempotent reconciliation is tested.
+- **WhatsApp:** choose the WhatsApp Business provider and supply a sandbox/test number, API credentials, webhook secret, and callback-capable test environment.
+- **Payments:** choose the payment processor and supply sandbox credentials/webhook secrets; no live collection is permitted during tests.
+- **Off-host backups:** choose the backup destination (for example a dedicated Google Drive, S3, or R2 account) and provide a restricted service identity/credentials through the deployment secret manager. This is separate from any future customer-owned cloud write-back.
+- **Mobile:** supply the authoritative Expo/React Native source repository/revision before native build work.
+- **Independent security validation:** approve a defined penetration-test scope and provide an isolated test environment. CI scans are not a substitute.
+
+The user has approved the architectural direction that a deliverable may be uploaded to the customer's cloud destination, but implementation must still use a separately scoped write grant and per-deliverable confirmation; the approval does not authorize broad or permanent access to customer cloud storage.
+
 ## Repository state
 
 - Pull request #1 remains open and Draft, with base `main` and head `mintora-security-audit-hardening`; it is not merged.

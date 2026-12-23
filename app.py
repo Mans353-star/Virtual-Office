@@ -28,7 +28,10 @@ from mintora_tenants import (
     list_tenants, set_tenant_status, reset_user_password, change_user_password,
     list_tenant_users, create_tenant_user, set_tenant_user_status,
 )
-from mintora_security import install_security, upload_content_problem
+from mintora_security import (
+    install_security, upload_content_problem, login_is_blocked,
+    record_login_failure, clear_login_failures,
+)
 
 app = Flask(__name__)
 install_security(app)
@@ -45,9 +48,6 @@ app.config.update(
     SESSION_COOKIE_SECURE=_is_production or os.environ.get("MINTORA_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"),
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
-_AUTH_FAILURES = {}
-_AUTH_MAX_FAILURES = 5
-_AUTH_LOCK_SECONDS = 15 * 60
 TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"))
 TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(TENANT_DATA_DIR, "registry.sqlite3"))
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
@@ -116,20 +116,16 @@ def auth_login():
     username = str(data.get("username") or "").strip()
     password = str(data.get("password") or "")
     password_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
-    now = time.monotonic()
-    address = request.remote_addr or "unknown"
-    failures, until = _AUTH_FAILURES.get(address, (0, 0))
-    if until > now:
-        return jsonify(error="محاولات دخول كثيرة. انتظر قليلاً ثم حاول مرة أخرى.", code="login_rate_limited"), 429
+    if login_is_blocked(username):
+        return jsonify(error="محاولات دخول كثيرة لهذا الحساب. انتظر 15 دقيقة ثم حاول مرة أخرى.", code="login_rate_limited"), 429
     account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
     legacy_valid = bool(password_hash) and username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
     if not account and not password_hash and username == app.config["ADMIN_USERNAME"]:
         return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
     if not account and not legacy_valid:
-        failures += 1
-        _AUTH_FAILURES[address] = (0, now + _AUTH_LOCK_SECONDS) if failures >= _AUTH_MAX_FAILURES else (failures, 0)
+        record_login_failure(username)
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
-    _AUTH_FAILURES.pop(address, None)
+    clear_login_failures(username)
     session.clear()
     session.permanent = True
     session["mintora_authenticated"] = True

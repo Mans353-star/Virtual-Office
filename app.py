@@ -3048,7 +3048,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
         supervisor_approved = (
             _as_bool(supervisor_verdict.get("approved"))
             and manager_approved and passed
-            and bool(reference_gate.get("passed", True))
+            and (not reference_gate.get("required", False) or bool(reference_gate.get("passed", False)))
         )
         supervisor_notes = str(supervisor_verdict.get("notes", ""))[:1000]
         with db() as supervisor_conn:

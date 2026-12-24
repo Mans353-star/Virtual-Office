@@ -1255,6 +1255,8 @@ def model_catalog():
     ]
     items.append({"provider": "openai", "model": OPENAI_MODEL, "label": "OpenAI " + OPENAI_MODEL, "free": False})
     items.append({"provider": "claude", "model": CLAUDE_MODEL, "label": "Claude " + CLAUDE_MODEL, "free": False})
+    for item in items:
+        item["default"] = item["model"] == _wallet_default_model(item["provider"])
     return items
 # =====================================================
 

@@ -457,15 +457,15 @@ function renderWallet(){
   $("walletSpent").textContent = format(walletData.total_spent);
   const contacts = [];
   const email = String(walletData.support_email || "").trim();
-  if(/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)){
+  if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
     contacts.push('<a href="mailto:' + esc(email) + '">البريد: ' + esc(email) + '</a>');
   }
-  const phone = String(walletData.support_whatsapp || "").replace(/\\D/g, "");
+  const phone = String(walletData.support_whatsapp || "").replace(/\D/g, "");
   if(phone.length >= 8 && phone.length <= 15){
     contacts.push('<a href="https://wa.me/' + phone + '" target="_blank" rel="noopener noreferrer">واتساب الشحن: ' + esc(walletData.support_whatsapp) + '</a>');
   }
   const supportUrl = String(walletData.support_url || "").trim();
-  if(/^https:\\/\\/[^\\s<>"']+$/i.test(supportUrl)){
+  if(/^https:\/\/[^\s<>"']+$/i.test(supportUrl)){
     contacts.push('<a href="' + esc(supportUrl) + '" target="_blank" rel="noopener noreferrer">صفحة الدعم والشحن</a>');
   }
   $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات التواصل لم تُضبط بعد؛ تواصل مع مسؤول الحساب.</span>';

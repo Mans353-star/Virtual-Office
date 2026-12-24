@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminReconciliationData = null, platformUsageData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -144,7 +144,7 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -155,6 +155,7 @@ async function loadAll(){
       platformAdminAccess ? api("/api/wallet/admin/summary").catch(() => null) : Promise.resolve(null),
       platformAdminAccess ? api("/api/wallet/topup-requests?status=pending").catch(() => ({requests: []})) : Promise.resolve({requests: []}),
       platformAdminAccess ? api("/api/wallet/admin/reservations").catch(() => ({reservations: []})) : Promise.resolve({reservations: []}),
+      platformAdminAccess ? api("/api/wallet/admin/spend-approvals").catch(() => ({approvals: []})) : Promise.resolve({approvals: []}),
       api("/api/models"),
       api("/api/log?limit=300"),
       api("/api/tools"),
@@ -170,6 +171,10 @@ async function loadAll(){
     hrRequests = hr.requests;
     officeLogicProfiles = lp.profiles || [];
     walletData = wallet;
+    walletAdminData = walletAdmin;
+    walletAdminTopups = walletTopups.requests || [];
+    walletAdminReservations = walletReservations.reservations || [];
+    walletAdminSpendApprovals = walletSpendApprovals.approvals || [];
     catalog = m.models;
     openrouterCatalogData = openrouterCatalog;
     renderTaskModelOptions($("modelSelect")?.value || "");
@@ -331,7 +336,17 @@ function renderWallet(){
         <button class="secondary" type="button" data-wallet-release="${esc(item.reservation_id)}">تحرير الحجز بعد التحقق</button>
       </div>`
     ).join("") : '<div class="wallet-demo-label">لا توجد حجوزات معلقة للمراجعة.</div>';
-    if(walletAdminReconciliationData) renderWalletReconciliation(walletAdminReconciliationData);
+    $("walletSpendApprovals").innerHTML = walletAdminSpendApprovals.length ? walletAdminSpendApprovals.map(item =>
+       `<div class="wallet-topup-row">
+         <b>العميل: ${esc(item.tenant_id)} — المهمة #${format(item.task_id)}</b>
+         <div>الدور: ${esc(item.agent_role)} | المزوّد: ${esc(item.provider)} | الموديل: <code dir="ltr">${esc(item.model)}</code></div>
+         <div>التقدير: <strong>${format(item.estimated_units)} وحدة Mintora</strong> | إدخال: ${format(item.estimated_input_tokens)} توكن | إخراج: ${format(item.estimated_output_tokens)} توكن</div>
+         <div class="hint">السياسة: ${esc(item.policy_version_id)} | بطاقة الأسعار: ${esc(item.rate_version)} | مقدم الطلب: ${esc(item.requester_id)} | الحالة: ${esc(item.status)}</div>
+         ${item.status === "pending_gm" ? `<button class="primary" type="button" data-wallet-spend-decision="approve" data-approval-id="${esc(item.approval_id)}">اعتماد الإنفاق</button>
+         <button class="secondary" type="button" data-wallet-spend-decision="reject" data-approval-id="${esc(item.approval_id)}">رفض الإنفاق</button>` : ""}
+       </div>`
+     ).join("") : '<div class="wallet-demo-label">لا توجد طلبات إنفاق معلقة أو قيد التنفيذ.</div>';
+     if(walletAdminReconciliationData) renderWalletReconciliation(walletAdminReconciliationData);
   }
   const contacts = [];
   const email = String(walletData?.support_email || "").trim();
@@ -1158,6 +1173,24 @@ if($("walletReconcileBtn")) $("walletReconcileBtn").addEventListener("click", as
   try{
     walletAdminReconciliationData = await api("/api/wallet/admin/reconciliation");
     renderWalletReconciliation(walletAdminReconciliationData);
+  }catch(error){ notify(error.message); }
+});
+
+if($("walletSpendApprovals")) $("walletSpendApprovals").addEventListener("click", async event => {
+  const button = event.target.closest("[data-wallet-spend-decision]");
+  if(!button) return;
+  const decision = button.dataset.walletSpendDecision;
+  const approvalId = button.dataset.approvalId;
+  const message = decision === "approve"
+    ? "اعتماد هذا الطلب يسمح بمحاولة مزود واحدة للمهمة المحددة وبحد تقديري لا يتجاوز وحدات Mintora الموضحة. هل تؤكد؟"
+    : "هل تؤكد رفض إنفاق هذه المهمة؟";
+  if(!window.confirm(message)) return;
+  try{
+    await api("/api/wallet/admin/spend-approvals/" + encodeURIComponent(approvalId) + "/decision", {
+      method:"POST", body:JSON.stringify({decision, confirmed:true})
+    });
+    notify(decision === "approve" ? "تم اعتماد محاولة الإنفاق. على مسؤول حساب العميل إعادة تشغيل المهمة." : "تم رفض طلب الإنفاق ومنع المحاولة.");
+    await loadAll();
   }catch(error){ notify(error.message); }
 });
 

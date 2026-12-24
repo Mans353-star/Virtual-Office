@@ -67,7 +67,8 @@ def test_month_archive_hashes_and_manifest_are_verifiable(tmp_path):
         sums = json.loads(zf.read("SHA256SUMS.json"))
     assert saved_manifest == manifest
     assert hashlib.sha256(usage).hexdigest() == sums["usage.csv"]
-    assert hashlib.sha256(zf_manifest := (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()).hexdigest() == sums["manifest.json"]
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+    assert hashlib.sha256(manifest_bytes).hexdigest() == sums["manifest.json"]
     assert b"private prompt" not in usage
 
 

@@ -469,7 +469,16 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
     )
     assert request.status_code == 201
     request_id = request.get_json()["request_id"]
-    assert api_client.get("/api/wallet/topup-requests", headers=headers).get_json()["requests"][0]["status"] == "pending"
+    from wallet_ledger import create_topup_request
+    create_topup_request(
+        wallet_db, request_id="other-tenant-request", tenant_id="customer-b",
+        amount_minor=9000, currency="EGP", receipt_ref="other-receipt",
+        requested_by="other-owner",
+    )
+    own_requests = api_client.get("/api/wallet/topup-requests", headers=headers).get_json()["requests"]
+    assert len(own_requests) == 1
+    assert own_requests[0]["request_id"] == request_id
+    assert own_requests[0]["status"] == "pending"
     denied_funding = api_client.post(
         "/api/wallet/admin/fund-platform",
         json={

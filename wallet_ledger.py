@@ -24,10 +24,6 @@ def _now():
 def _connect(path):
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(parent, 0o700)
-    except OSError:
-        pass
     conn = sqlite3.connect(path, timeout=15, isolation_level=None)
     try:
         os.chmod(path, 0o600)

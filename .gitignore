@@ -28,3 +28,5 @@ tenant_registry.sqlite3*
 # Platform-wide usage ledger (operational metadata only; never commit runtime database)
 platform_usage.sqlite3
 platform_usage.sqlite3-*
+platform_wallet.sqlite3
+platform_wallet.sqlite3-*

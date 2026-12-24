@@ -1518,6 +1518,8 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             raw = {"passed": True, "score": 96, "issues": "", "root_cause": ""}
         elif "approved" in schema:
             raw = {"approved": True, "notes": "اعتماد تجريبي من وكيل الاختبار."}
+        elif '"tools"' in schema:
+            raw = {"tools": []}
         else:
             raw = {"output": "مخرج تجريبي آمن داخل بيئة Mintora المعزولة."}
         encoded = json.dumps(raw, ensure_ascii=False)

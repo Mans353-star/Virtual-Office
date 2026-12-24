@@ -2298,7 +2298,7 @@ def wallet_preflight():
     try:
         provider, model = _wallet_resolve_preflight_target(data)
         output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
-        estimated_calls = _token_limit("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", 9)
+        estimated_calls = _token_limit("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", 12)
         if estimated_calls < 1 or estimated_calls > 30:
             raise ValueError("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS يجب أن يكون بين 1 و30.")
         estimate = estimate_task_preflight(

@@ -5723,4 +5723,5 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         run_tests()
     else:
-        app.run(debug=os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes"), port=5000)
+        debug_enabled = not SANDBOX_MODE and os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes")
+        app.run(debug=debug_enabled, use_reloader=debug_enabled, host="127.0.0.1" if SANDBOX_MODE else "127.0.0.1", port=5000)

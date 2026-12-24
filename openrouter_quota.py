@@ -83,7 +83,7 @@ def _allocate(conn, quota_day, capacity):
                 (_now(), int(row["sequence"])),
             )
     return consumed, int(conn.execute(
-        "SELECT COUNT(*) FROM openrouter_free_quota_requests WHERE quota_day=? AND state='reserved'",
+        "SELECT COUNT(*) FROM openrouter_free_quota_requests WHERE quota_day=? AND state IN ('reserved','submitted')",
         (quota_day,),
     ).fetchone()[0])
 

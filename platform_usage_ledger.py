@@ -10,6 +10,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import sqlite3
 import threading
 import uuid
@@ -22,6 +23,10 @@ def _connect(path):
     target = str(path)
     Path(target).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(target, timeout=15)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA foreign_keys=ON")

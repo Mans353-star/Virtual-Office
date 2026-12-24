@@ -32,7 +32,7 @@ from wallet_ledger import (
     transition_wallet_reservation, record_platform_funding, create_topup_request,
     list_topup_requests, approve_topup_request, reject_topup_request,
     tenant_wallet_transactions, list_wallet_reservations, admin_release_wallet_reservation,
-    platform_wallet_balance,
+    platform_wallet_balance, wallet_reconciliation_summary,
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
@@ -2206,6 +2206,67 @@ def wallet_admin_reject_topup(request_id):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(ok=True, status="rejected"), 200
+
+
+@app.route("/api/wallet/admin/reconciliation", methods=["GET"])
+def wallet_admin_reconciliation():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+    try:
+        provider_rows = platform_month_summary(
+            PLATFORM_USAGE_DB_PATH, month, include_simulated=False,
+        )
+        provider_by_tenant = {}
+        for item in provider_rows:
+            tenant_id = item["tenant_id"]
+            aggregate = provider_by_tenant.setdefault(tenant_id, {
+                "tenant_id": tenant_id,
+                "provider_reported_units": 0,
+                "provider_reported_calls": 0,
+                "unpriced_groups": 0,
+            })
+            aggregate["provider_reported_calls"] += int(item.get("call_count") or 0)
+            if item.get("pricing_status") == "priced":
+                aggregate["provider_reported_units"] += int(item.get("mintora_total_units") or 0)
+            else:
+                aggregate["unpriced_groups"] += 1
+        wallet_rows = {
+            item["tenant_id"]: item
+            for item in wallet_reconciliation_summary(WALLET_DB_PATH, month)
+        }
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Wallet/provider reconciliation failed")
+        return jsonify(error="تعذر تحميل مراجعة مطابقة المحفظة والاستهلاك."), 503
+
+    results = []
+    for tenant_id in sorted(set(provider_by_tenant) | set(wallet_rows)):
+        provider = provider_by_tenant.get(tenant_id, {
+            "tenant_id": tenant_id, "provider_reported_units": 0,
+            "provider_reported_calls": 0, "unpriced_groups": 0,
+        })
+        wallet = wallet_rows.get(tenant_id, {})
+        wallet_units = int(wallet.get("wallet_provider_reported_units") or 0)
+        provider_units = int(provider.get("provider_reported_units") or 0)
+        difference = wallet_units - provider_units
+        pending = int(wallet.get("pending_reservations") or 0)
+        unpriced = int(provider.get("unpriced_groups") or 0)
+        status = "INCOMPLETE" if unpriced else "REVIEW" if difference or pending else "MATCH"
+        results.append({
+            **provider,
+            "wallet_provider_reported_units": wallet_units,
+            "wallet_provider_reported_calls": int(wallet.get("wallet_provider_reported_calls") or 0),
+            "wallet_estimated_units": int(wallet.get("wallet_estimated_units") or 0),
+            "wallet_estimated_calls": int(wallet.get("wallet_estimated_calls") or 0),
+            "pending_reserved_units": int(wallet.get("pending_reserved_units") or 0),
+            "pending_reservations": pending,
+            "difference_units": difference,
+            "status": status,
+        })
+    return jsonify(month=month, read_only=True, rows=results)
 
 
 @app.route("/api/wallet/admin/summary", methods=["GET"])

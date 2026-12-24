@@ -502,7 +502,7 @@ def tenant_policy_status(tenant_id, *, file_path=None, db_path=None):
 def accept_tenant_policy(tenant_id, policy_version, actor_user_id, *, file_path=None, db_path=None):
     tenant = str(tenant_id or "").strip()
     actor = str(actor_user_id or "").strip()
-    policy = load_active_policy(file_path)
+    policy = load_active_policy(file_path, db_path=db_path)
     if not tenant or not actor or not policy.get("configured"):
         raise ValueError("لا توجد سياسة معتمدة متاحة لقبولها.")
     if isinstance(policy_version, bool) or int(policy_version) != int(policy["version"]):

@@ -109,6 +109,10 @@ def init_wallet_ledger(path):
                 BEFORE UPDATE ON wallet_transactions BEGIN SELECT RAISE(ABORT, 'wallet transactions are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS wallet_transactions_no_delete
                 BEFORE DELETE ON wallet_transactions BEGIN SELECT RAISE(ABORT, 'wallet transactions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_events_no_update
+                BEFORE UPDATE ON wallet_events BEGIN SELECT RAISE(ABORT, 'wallet events are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_events_no_delete
+                BEFORE DELETE ON wallet_events BEGIN SELECT RAISE(ABORT, 'wallet events are immutable'); END;
             """
         )
         conn.execute(
@@ -266,18 +270,29 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
 def record_platform_funding(path, *, transaction_id, idempotency_key, amount_units, amount_minor,
                             currency, receipt_ref, actor_user_id):
     amount_units, amount_minor = int(amount_units), int(amount_minor)
+    currency = str(currency or "").strip().upper()
+    idempotency_key = str(idempotency_key or "").strip()
+    receipt_ref = str(receipt_ref or "").strip()
     if amount_units <= 0 or amount_minor <= 0:
         raise ValueError("funding amounts must be positive")
-    if not str(receipt_ref or "").strip():
-        raise ValueError("receipt_ref is required")
+    if len(currency) != 3 or not currency.isalpha() or not receipt_ref or not idempotency_key:
+        raise ValueError("currency, receipt_ref and idempotency_key are required")
     init_wallet_ledger(path)
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
-            "SELECT transaction_id FROM wallet_transactions WHERE idempotency_key=?",
-            (str(idempotency_key),),
+            """SELECT transaction_id,amount_units,amount_minor,currency,receipt_ref
+               FROM wallet_transactions WHERE idempotency_key=?""",
+            (idempotency_key,),
         ).fetchone()
         if existing:
+            if (
+                int(existing["amount_units"]) != amount_units
+                or int(existing["amount_minor"]) != amount_minor
+                or existing["currency"] != currency
+                or existing["receipt_ref"] != receipt_ref
+            ):
+                raise ValueError("funding idempotency key reused with different values")
             conn.commit()
             return existing["transaction_id"]
         now = _now()
@@ -287,8 +302,8 @@ def record_platform_funding(path, *, transaction_id, idempotency_key, amount_uni
                (transaction_id,idempotency_key,transaction_type,tenant_id,from_account_id,to_account_id,
                 amount_units,amount_minor,currency,receipt_ref,actor_user_id,created_at)
                VALUES(?,?, 'platform_funding','platform','external:funding','platform:reserve',?,?,?,?,?,?)""",
-            (tx, str(idempotency_key), amount_units, amount_minor, str(currency).upper(),
-             str(receipt_ref)[:200], str(actor_user_id)[:120], now),
+            (tx, idempotency_key, amount_units, amount_minor, currency,
+             receipt_ref[:200], str(actor_user_id)[:120], now),
         )
         conn.execute(
             "INSERT INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at) VALUES(?, 'external:funding','debit',?,?)",
@@ -347,8 +362,9 @@ def list_topup_requests(path, *, tenant_id=None, status=None, limit=100):
 
 def approve_topup_request(path, *, request_id, amount_units, idempotency_key, actor_user_id):
     amount_units = int(amount_units)
-    if amount_units <= 0:
-        raise ValueError("amount_units must be positive")
+    idempotency_key = str(idempotency_key or "").strip()
+    if amount_units <= 0 or not idempotency_key:
+        raise ValueError("amount_units and idempotency_key are required")
     init_wallet_ledger(path)
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -438,3 +454,49 @@ def tenant_wallet_transactions(path, tenant_id, limit=50):
             (str(tenant_id), max(1, min(int(limit), 100))),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+
+def list_wallet_reservations(path, *, tenant_id=None, states=("pending", "submitted"), limit=100):
+    init_wallet_ledger(path)
+    states = tuple(str(item) for item in states)
+    if not states or any(item not in ("pending", "submitted", "settled", "released") for item in states):
+        raise ValueError("invalid reservation states")
+    placeholders = ",".join("?" for _ in states)
+    query = f"SELECT * FROM wallet_reservations WHERE state IN ({placeholders})"
+    args = list(states)
+    if tenant_id is not None:
+        query += " AND tenant_id=?"
+        args.append(str(tenant_id))
+    query += " ORDER BY created_at DESC LIMIT ?"
+    args.append(max(1, min(int(limit), 200)))
+    with _connect(path) as conn:
+        return [dict(row) for row in conn.execute(query, args).fetchall()]
+
+
+def admin_release_wallet_reservation(path, *, reservation_id, actor_user_id, reason, confirmed_no_charge):
+    if confirmed_no_charge is not True or not str(reason or "").strip():
+        raise ValueError("explicit no-charge confirmation and reason are required")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM wallet_reservations WHERE reservation_id=?",
+            (str(reservation_id),),
+        ).fetchone()
+        if not row:
+            raise ValueError("wallet reservation not found")
+        if row["state"] not in ("pending", "submitted"):
+            raise ValueError("wallet reservation is not releasable")
+        now = _now()
+        conn.execute(
+            "UPDATE wallet_reservations SET state='released',updated_at=? WHERE reservation_id=?",
+            (now, str(reservation_id)),
+        )
+        conn.execute(
+            """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)
+               VALUES(?,'reservation_released_after_review',?,?,?)""",
+            (row["tenant_id"], str(actor_user_id)[:120], str(reason)[:500], now),
+        )
+        conn.commit()
+    return True

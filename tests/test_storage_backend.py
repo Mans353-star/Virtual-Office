@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from storage_backend import GoogleCloudStorageBackend, LocalStorageBackend
+from storage_backend import GoogleCloudStorageBackend, LocalStorageBackend, create_storage_backend
 
 
 TENANT_A = "a" * 32
@@ -90,3 +90,16 @@ def test_gcs_adapter_rejects_unbounded_signed_url_and_write_methods():
         backend.signed_url(TENANT_A, "file.bin", ttl_seconds=99999)
     with pytest.raises(ValueError):
         backend.signed_url(TENANT_A, "file.bin", method="DELETE")
+
+
+
+def test_storage_factory_defaults_to_local_and_requires_bucket_for_gcs(tmp_path):
+    local = create_storage_backend(environ={"MINTORA_LOCAL_STORAGE_ROOT": str(tmp_path / "local")})
+    assert isinstance(local, LocalStorageBackend)
+    with pytest.raises(ValueError, match="MINTORA_GCS_BUCKET"):
+        create_storage_backend(environ={"MINTORA_STORAGE_BACKEND": "gcs"})
+    cloud = create_storage_backend(
+        environ={"MINTORA_STORAGE_BACKEND": "gcs", "MINTORA_GCS_BUCKET": "mintora-test-bucket"},
+        gcs_client=FakeClient(),
+    )
+    assert isinstance(cloud, GoogleCloudStorageBackend)

@@ -98,3 +98,18 @@ def test_month_summary_can_be_scoped_to_one_tenant(tmp_path):
     rows = month_summary(path, "2026-12", include_simulated=True, tenant_id="tenant-a")
     assert len(rows) == 1
     assert rows[0]["tenant_id"] == "tenant-a"
+
+
+
+def test_provider_usage_event_pins_policy_version(tmp_path):
+    path = tmp_path / "usage-policy.sqlite3"
+    assert _record(
+        path, event_id="policy-event-1",
+        policy_version_id="wallet-policy-v7-immutable",
+    ) is True
+    with sqlite3.connect(path) as conn:
+        row = conn.execute(
+            "SELECT policy_version_id FROM provider_usage_events WHERE event_id=?",
+            ("policy-event-1",),
+        ).fetchone()
+    assert row[0] == "wallet-policy-v7-immutable"

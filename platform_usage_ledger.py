@@ -78,6 +78,7 @@ def record_usage(
     provider_request_id=None, usage_source="provider_reported",
     occurred_at=None, estimated_cost=None, currency=None, event_id=None,
 ):
+    init_usage_db(path)
     values = [input_units, output_units, cached_units]
     if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in values):
         raise ValueError("Usage units must be non-negative integers")
@@ -113,8 +114,13 @@ def record_usage(
 
 
 def month_summary(path, month, *, include_simulated=False):
-    if len(str(month)) != 7 or str(month)[4:5] != "-":
-        raise ValueError("month must use YYYY-MM")
+    try:
+        parsed_month = datetime.strptime(str(month), "%Y-%m")
+    except ValueError as exc:
+        raise ValueError("month must use a valid YYYY-MM value") from exc
+    if parsed_month.strftime("%Y-%m") != str(month):
+        raise ValueError("month must use a valid YYYY-MM value")
+    init_usage_db(path)
     query = """SELECT tenant_id,provider,model,usage_unit,
                       SUM(input_units) AS input_units,
                       SUM(output_units) AS output_units,

@@ -2207,6 +2207,9 @@ def wallet_policy_create_proposal():
         return jsonify(error=str(exc)), 503
     except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 400
+    except sqlite3.Error:
+        app.logger.exception("Wallet policy proposal persistence failed")
+        return jsonify(error="تعذر حفظ مقترح السياسة في سجل الاعتمادات."), 503
     return jsonify(ok=True, proposal_id=proposal_id, status="pending_gm"), 201
 
 
@@ -2226,8 +2229,14 @@ def wallet_policy_decide_proposal(proposal_id):
             proposal_id, str(session.get("tenant_user_id") or "platform-general-manager"),
             approve=(decision == "approve"),
         )
-    except (OSError, TypeError, ValueError) as exc:
+    except OSError:
+        app.logger.exception("Wallet policy activation failed")
+        return jsonify(error="تعذر حفظ ملف السياسة الخارجي؛ لم يتم تفعيل التغيير."), 503
+    except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 400
+    except sqlite3.Error:
+        app.logger.exception("Wallet policy decision persistence failed")
+        return jsonify(error="تعذر حفظ قرار الاعتماد."), 503
     return jsonify(ok=True, **result), 200
 
 

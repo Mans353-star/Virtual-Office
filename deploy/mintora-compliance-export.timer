@@ -1,0 +1,11 @@
+[Unit]
+Description=Monthly Mintora compliance export
+
+[Timer]
+OnCalendar=*-*-01 02:30:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=mintora-compliance-export.service
+
+[Install]
+WantedBy=timers.target

@@ -673,8 +673,18 @@ def test_wallet_summary_exposes_embedded_office_review_from_provider_data(
         "balance_units": 250, "reserved_units": 0, "available_units": 250,
     })
     monkeypatch.setattr(mintora_app, "list_topup_requests", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(mintora_app, "tenant_wallet_transactions", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(mintora_app, "list_wallet_reservations", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(mintora_app, "tenant_wallet_transactions", lambda *_args, **_kwargs: [
+        {"transaction_type": "provider_usage", "amount_units": 120, "usage_source": "provider_reported"},
+        {"transaction_type": "provider_usage", "amount_units": 30, "usage_source": "estimated"},
+        {"transaction_type": "customer_credit", "amount_units": 900},
+    ])
+    monkeypatch.setattr(mintora_app, "list_wallet_reservations", lambda *_args, **_kwargs: [
+        {"state": "pending", "reserved_units": 40},
+        {"state": "submitted", "reserved_units": 60},
+    ])
+    monkeypatch.setattr(mintora_app, "list_topup_requests", lambda *_args, **_kwargs: [
+        {"status": "pending", "amount_minor": 1500, "currency": "EGP"},
+    ])
     monkeypatch.setattr(mintora_app, "model_catalog", lambda: [
         {"provider": "openai", "model": "paid-low-use"},
         {"provider": "gemini", "model": "high-use"},
@@ -692,4 +702,9 @@ def test_wallet_summary_exposes_embedded_office_review_from_provider_data(
     assert review["metrics"]["provider_model_count"] == 2
     assert review["automatic_model_switch"] is False
     assert review["automatic_plan_change"] is False
+    assert review["ledger_review"]["provider_reported_debits_units"] == 120
+    assert review["ledger_review"]["estimated_debits_units"] == 30
+    assert review["ledger_review"]["pending_reserved_units"] == 100
+    assert review["ledger_review"]["pending_topup_count"] == 1
+    assert review["quota_review"]["daily_limit_tokens"] == 1000
     assert response.get_json()["recommendations"] == review["recommendations"]

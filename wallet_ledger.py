@@ -282,6 +282,18 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
                 conn.rollback()
                 raise ValueError("usage_source is invalid")
             tenant_id = str(row["tenant_id"])
+            if units == 0:
+                conn.execute(
+                    "UPDATE wallet_reservations SET state='settled',actual_units=0,usage_source=?,updated_at=? WHERE reservation_id=?",
+                    (str(usage_source), now, str(reservation_id)),
+                )
+                conn.execute(
+                    """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)
+                       VALUES(?,'wallet_usage_settled','system',?,?)""",
+                    (tenant_id, f"units=0;source={usage_source}", now),
+                )
+                conn.commit()
+                return True
             account_id = _ensure_tenant_account(conn, tenant_id)
             transaction_id = "usage:" + str(reservation_id)
             idem = transaction_id

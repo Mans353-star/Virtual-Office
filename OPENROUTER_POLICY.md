@@ -47,3 +47,8 @@ The shared OpenRouter free-request allocator, provider call adapter, approved Mi
 ## Commercial inputs awaiting owner approval
 
 The policy schema can record `usd_to_mintora_units_rate` and `service_margin_percent`, but both default to null. No conversion rate, margin, customer tariff, or wallet deduction is inferred from OpenRouter's provider prices. Approving a proposal writes an immutable policy version, but `pricing_application_enabled` remains false until the pricing engine and settlement path have been validated against that exact version.
+
+
+## Shared free-request allocation
+
+The shared pool uses the external wallet-policy state database and enforces at most one free-tier API request per tenant per UTC day. The operator must set `OPENROUTER_SHARED_FREE_DAILY_CAPACITY` to a verified current account capacity; the default is zero, which disables free-tier calls. Requests are serialized with SQLite `BEGIN IMMEDIATE`, queued FIFO, and rotated toward tenants with an older last-served day. An allocation becomes submitted before network I/O, so retries cannot accidentally double-spend a request. Unused allocations expire at the UTC day boundary; explicit release returns a reserved slot to the waiting queue. Paid OpenRouter models do not use this free pool.

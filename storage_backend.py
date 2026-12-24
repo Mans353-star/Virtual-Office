@@ -127,3 +127,20 @@ class GoogleCloudStorageBackend:
             raise ValueError("Signed URL lifetime must be between 30 and 3600 seconds")
         blob = self.bucket.blob(self._blob_name(tenant_id, object_key))
         return blob.generate_signed_url(version="v4", expiration=ttl_seconds, method=method)
+
+
+
+def create_storage_backend(*, environ=None, gcs_client=None):
+    """Create the configured backend without enabling cloud storage by default."""
+    settings = os.environ if environ is None else environ
+    backend = str(settings.get("MINTORA_STORAGE_BACKEND", "local")).strip().lower()
+    if backend == "local":
+        root = settings.get("MINTORA_LOCAL_STORAGE_ROOT", "./storage")
+        return LocalStorageBackend(root)
+    if backend == "gcs":
+        bucket = str(settings.get("MINTORA_GCS_BUCKET", "")).strip()
+        prefix = str(settings.get("MINTORA_GCS_PREFIX", "mintora")).strip()
+        if not bucket:
+            raise ValueError("MINTORA_GCS_BUCKET is required when GCS backend is selected")
+        return GoogleCloudStorageBackend(bucket, client=gcs_client, prefix=prefix)
+    raise ValueError("MINTORA_STORAGE_BACKEND must be 'local' or 'gcs'")

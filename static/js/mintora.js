@@ -192,9 +192,15 @@ function renderWallet(){
   const totals = walletSummaryData?.totals || {};
   const quota = walletSummaryData?.token_quota || {};
   const format = value => Number(value || 0).toLocaleString("en-US");
-  $("walletBalance").textContent = format(quota.available_today) + " توكنز";
-  $("walletTopup").textContent = format(totals.provider_reported_mintora_units) + " وحدة";
-  $("walletSpent").textContent = format(totals.provider_reported_tokens) + " توكنز";
+  $("walletBalance").textContent = walletData?.enabled
+    ? format(walletData.balance) + " وحدة Mintora (تجريبي)"
+    : format(quota.available_today) + " توكنز";
+  $("walletTopup").textContent = walletData?.enabled
+    ? format(walletData.total_topup) + " وحدة (تجريبي)"
+    : format(totals.provider_reported_mintora_units) + " وحدة";
+  $("walletSpent").textContent = walletData?.enabled
+    ? format(walletData.total_spent) + " وحدة (تجريبي)"
+    : format(totals.provider_reported_tokens) + " توكنز";
   const records = walletSummaryData?.records || [];
   const rows = records.map(item => `<tr>
     <td>${format(item.usage_rank)}</td>

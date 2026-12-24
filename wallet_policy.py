@@ -329,8 +329,8 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
             serialized_policy = json.dumps(
                 policy, ensure_ascii=False, indent=2, sort_keys=True,
             ) + "\\n"
-            _atomic_write_policy(target, serialized_policy, 0o600)
             published_target = target
+            _atomic_write_policy(target, serialized_policy, 0o600)
 
         status = "approved" if approve else "rejected"
         decided_at = _now()

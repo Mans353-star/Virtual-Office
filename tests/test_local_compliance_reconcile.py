@@ -79,7 +79,7 @@ def test_cli_archives_verified_source_and_uses_editable_config(tmp_path):
          "input_units":10,"output_units":5,"cached_units":0,"total_units":15,"call_count":1},
     ])
     provider = tmp_path/"provider.csv"
-    provider.write_text("month,provider,model,usage_unit,total_units\\n2026-12,openai,m1,tokens,15\\n", encoding="utf-8")
+    provider.write_text("month,provider,model,usage_unit,total_units\n2026-12,openai,m1,tokens,15\n", encoding="utf-8")
     config = tmp_path/"config.json"
     config.write_text(json.dumps({
         "reconciliation":{"alert_absolute_difference":1000,"alert_percentage_difference":2},

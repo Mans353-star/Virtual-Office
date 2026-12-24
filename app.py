@@ -79,6 +79,16 @@ def tenant_db_context(db_path):
         _TENANT_DB_CONTEXT.reset(token)
 
 
+def require_tenant_admin():
+    """Require an owner/admin role for tenant-wide configuration and governance writes."""
+    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+        return jsonify(
+            error="هذه العملية متاحة لمالك الحساب أو مديره فقط.",
+            code="tenant_admin_required",
+        ), 403
+    return None
+
+
 @app.before_request
 def require_owner_session():
     """Deny access to every private API route unless an owner session is valid."""
@@ -1547,6 +1557,10 @@ def list_models():
 
 @app.route("/api/offices", methods=["POST"])
 def create_office():
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     data = request.get_json(silent=True) or {}
     specialty = (data.get("specialty") or "").strip()
     if not specialty:
@@ -1578,6 +1592,10 @@ def create_office():
 
 @app.route("/api/offices/<int:office_id>", methods=["PUT"])
 def update_office(office_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     data = request.get_json(silent=True) or {}
     specialty = (data.get("specialty") or "").strip()
     if not specialty:
@@ -1601,6 +1619,10 @@ def update_office(office_id):
 
 @app.route("/api/offices/<int:office_id>", methods=["DELETE"])
 def delete_office(office_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     with db() as conn:
         if not check_office_exists(conn, desk_id=office_id):
             return jsonify(error="المكتب مش موجود"), 404
@@ -1795,6 +1817,10 @@ def manager_route():
 
 @app.route("/api/manager/reviews", methods=["GET"])
 def list_manager_reviews():
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     status = request.args.get("status")
     with db() as conn:
         if status in MANAGER_REVIEW_STATUSES:
@@ -1808,6 +1834,10 @@ def list_manager_reviews():
 
 @app.route("/api/manager/reviews/<int:review_id>/confirm", methods=["POST"])
 def confirm_manager_review(review_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     """(لما التصعيد التلقائي مقفول) يؤكد المدير أن المهمة غير مصنفة أو يعيد توجيهها لمكتب موجود."""
     data = request.get_json(silent=True) or {}
     confirm_unclassified = bool(data.get("confirm", True))
@@ -1910,6 +1940,10 @@ def confirm_manager_review(review_id):
 
 @app.route("/api/hr/requests", methods=["GET"])
 def list_hr_requests():
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     status = request.args.get("status")
     with db() as conn:
         if status in HR_STATUSES:
@@ -1997,6 +2031,10 @@ def approve_hr_core(conn, request_id, specialty="", slug=""):
 
 @app.route("/api/hr/requests/<int:request_id>/approve", methods=["POST"])
 def approve_hr_request(request_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     data = request.get_json(silent=True) or {}
     specialty = (data.get("specialty") or "").strip()
     slug = (data.get("slug") or "").strip()
@@ -3216,6 +3254,10 @@ def list_institutional_lessons():
 
 @app.route("/api/learning/lessons", methods=["POST"])
 def create_institutional_lesson():
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     data = request.get_json(silent=True) or {}
     lesson = str(data.get("lesson") or "").strip()
     if not lesson:
@@ -3557,6 +3599,10 @@ def run_task(task_id):
 
 @app.route("/api/tasks/<int:task_id>", methods=["DELETE"])
 def delete_task(task_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+
     office_slug = None
     media_job_ids = []
     with db() as conn:

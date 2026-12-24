@@ -411,7 +411,7 @@ function renderWalletPolicy(){
         <h4>${esc(policy.title || "سياسة تجارية معتمدة")}</h4>
         <p>${esc(policy.summary || "")}</p>
         <p class="hint">الموديلات المتأثرة: ${(policy.affected_models || []).map(esc).join("، ") || "غير محدد"}.</p>
-        <p class="hint">هامش الخدمة: ${policy.service_margin_percent === null || policy.service_margin_percent === undefined ? "غير محدد — لم يتم اعتماد نسبة" : Number(policy.service_margin_percent).toLocaleString("en-US") + "%"} | طلب مجاني داخلي مبدئي لكل عميل يوميًا، مع احترام الحصة المشتركة الفعلية للمزود.</p>
+        <p class="hint">هامش الخدمة: ${policy.service_margin_percent === null || policy.service_margin_percent === undefined ? "غير محدد — لم يتم اعتماد نسبة" : Number(policy.service_margin_percent).toLocaleString("en-US") + "%"} | التحويل: ${policy.usd_to_mintora_units_rate == null ? "غير محدد" : Number(policy.usd_to_mintora_units_rate).toLocaleString("en-US") + " وحدة لكل دولار"} | طلب مجاني داخلي مبدئي لكل عميل يوميًا، مع احترام الحصة المشتركة الفعلية للمزود.</p>
         <p class="hint">لقطة الأسعار المرجعية: ${esc(policy.pricing_snapshot_at || "غير متاحة")}</p>${renderPriceSnapshot(policy.model_price_snapshot, policy.previous_model_price_snapshot)}
         <p class="hint">لا تبديل تلقائي ولا خصم تلقائي. تنفيذ الموديلات المتأثرة يظل محجوبًا حتى ربط التعريفة المعتمدة بمحرك التسعير والتسوية، حتى بعد موافقة العميل.</p>
       </div>`
@@ -434,7 +434,7 @@ function renderWalletPolicy(){
         <div class="wallet-policy-meta"><span class="pill">${esc(item.status)}</span><span class="hint">تاريخ الإرسال: ${esc(item.created_at)}</span><span class="hint">مقدم الطلب: ${esc(item.created_by || "—")}</span></div>
         <h4>${esc(payload.title || "مقترح تعريفة")}</h4><p>${esc(payload.summary || "")}</p>
         <p class="hint">الموديلات: ${(payload.affected_models || []).map(esc).join("، ")}</p>
-        <p class="hint">هامش الخدمة: ${payload.service_margin_percent === null || payload.service_margin_percent === undefined ? "غير محدد" : Number(payload.service_margin_percent) + "%"}</p>
+        <p class="hint">هامش الخدمة: ${payload.service_margin_percent === null || payload.service_margin_percent === undefined ? "غير محدد" : Number(payload.service_margin_percent) + "%"} | التحويل: ${payload.usd_to_mintora_units_rate == null ? "غير محدد" : Number(payload.usd_to_mintora_units_rate).toLocaleString("en-US") + " وحدة لكل دولار"}</p>
         <p class="hint">لقطة الأسعار المرجعية: ${esc(payload.pricing_snapshot_at || "غير متاحة")}</p>
         <div class="hint">مقارنة لقطة المزود السابقة بالأسعار الحالية:</div>${renderPriceSnapshot(payload.model_price_snapshot, payload.previous_model_price_snapshot)}
         ${pending ? `<div class="actions"><button class="primary" type="button" data-wallet-policy-decision="approve" data-proposal-id="${esc(item.proposal_id)}">اعتماد المدير العام</button><button class="danger" type="button" data-wallet-policy-decision="reject" data-proposal-id="${esc(item.proposal_id)}">رفض المقترح</button></div>` : ""}
@@ -1017,19 +1017,23 @@ if($("walletPolicySubmitBtn")) $("walletPolicySubmitBtn").addEventListener("clic
   const affectedModels = $("walletPolicyModelsInput").value.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
   const marginRaw = $("walletPolicyMarginInput").value.trim();
   const margin = marginRaw === "" ? null : Number(marginRaw);
-  if(!title || !summary || !affectedModels.length || (margin !== null && (!Number.isFinite(margin) || margin < 0 || margin > 100))){
+  const conversionRaw = $("walletPolicyConversionInput").value.trim();
+  const conversion = conversionRaw === "" ? null : Number(conversionRaw);
+  if(!title || !summary || !affectedModels.length || (margin !== null && (!Number.isFinite(margin) || margin < 0 || margin > 100)) || (conversion !== null && (!Number.isFinite(conversion) || conversion <= 0))){
     notify("أكمل عنوان التحديث وملخصه والموديلات، وتأكد من نسبة الهامش إن أدخلتها.");
     return;
   }
   try{
     await api("/api/wallet/policy/proposals", {method:"POST", body:JSON.stringify({
       title, summary, affected_models:affectedModels, service_margin_percent:margin,
+      usd_to_mintora_units_rate:conversion,
       effective_at:$("walletPolicyEffectiveInput").value.trim()
     })});
     $("walletPolicyTitleInput").value = "";
     $("walletPolicySummaryInput").value = "";
     $("walletPolicyModelsInput").value = "";
     $("walletPolicyMarginInput").value = "";
+    $("walletPolicyConversionInput").value = "";
     $("walletPolicyEffectiveInput").value = "";
     walletPolicyData = await api("/api/wallet/policy");
     renderWalletPolicy();

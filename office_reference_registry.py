@@ -19,7 +19,7 @@ def load_registry(path: str | Path = DEFAULT_REGISTRY) -> dict:
     if data.get("schema_version") != "1.0" or not isinstance(offices, list):
         raise ValueError("Invalid office reference registry header")
     ids = [office.get("office_id") for office in offices if isinstance(office, dict)]
-    if len(ids) != 15 or len(set(ids)) != 14:
+    if len(ids) != 15 or len(set(ids)) != 15:
         raise ValueError("Office reference registry must contain exactly 15 unique offices")
     for office in offices:
         if not isinstance(office.get("references"), list):

@@ -1298,21 +1298,6 @@ def model_catalog():
         item["pricing_status"] = "priced"
         item["default"] = item["model"] == _wallet_default_model(item["provider"])
         items.append(item)
-    # Provider catalog prices are reference data only; they are not Mintora tariffs.
-    try:
-        for item in fetch_openrouter_models():
-            items.append({
-                "provider": "openrouter", "model": item["model"],
-                "label": item["label"], "free": item["free"],
-                "pricing_status": "provider_reference_only",
-                "pricing_source": item["pricing_source"],
-                "provider_pricing": item["pricing"],
-                "pricing_is_mintora_tariff": False,
-                "default": item["model"] == _wallet_default_model("openrouter"),
-                "execution_enabled": False,
-            })
-    except RuntimeError:
-        pass
     omni_models = [
         item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
         if item.strip() and MODEL_ID_RE.fullmatch(item.strip())

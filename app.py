@@ -3596,6 +3596,10 @@ def run_pipeline(task_id, initial_reservation_id=None):
             "quality": {
                 "score": score, "min_score": min_score, "passed": passed,
                 "issues": issues, "root_cause": root_cause, "revisions": revisions,
+                "hallucination_flag": hallucination_flag,
+                "critical_error": critical_error_flag,
+                "detection_status": qa_detection_status,
+                "evidence": qa_evidence,
             },
             "routing": {
                 "confidence": routing_confidence, "direct_bypass": simple_route,

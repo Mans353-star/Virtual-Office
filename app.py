@@ -1280,11 +1280,11 @@ def parse_office_model(data, slug, specialty):
 
 def model_catalog():
     candidates = [
-        {"provider": "gemini", "model": m, "label": label, "free": True}
+        {"provider": "gemini", "model": m, "label": label, "free": True, "supports_file_upload": True}
         for m, label in FREE_GEMINI_MODELS
     ]
-    candidates.append({"provider": "openai", "model": OPENAI_MODEL, "label": "OpenAI " + OPENAI_MODEL, "free": False})
-    candidates.append({"provider": "claude", "model": CLAUDE_MODEL, "label": "Claude " + CLAUDE_MODEL, "free": False})
+    candidates.append({"provider": "openai", "model": OPENAI_MODEL, "label": "OpenAI " + OPENAI_MODEL, "free": False, "supports_file_upload": False})
+    candidates.append({"provider": "claude", "model": CLAUDE_MODEL, "label": "Claude " + CLAUDE_MODEL, "free": False, "supports_file_upload": False})
     rate_card = load_rate_card()
     pricing_date = datetime.now(timezone.utc).date().isoformat()
     items = []

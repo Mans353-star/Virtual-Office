@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from openrouter_catalog import clear_catalog_cache, fetch_openrouter_models, normalize_model
 
 
@@ -58,3 +60,41 @@ def test_fetch_openrouter_catalog_filters_and_sorts_free_first():
     assert second == first
     assert len(calls) == 1
     assert first[0]["pricing_retrieved_at"]
+
+
+
+def test_normalize_rejects_invalid_identifier_and_non_finite_price():
+    assert normalize_model({"id": "x" * 201, "pricing": {"prompt": "0", "completion": "0"}}) is None
+    assert normalize_model({
+        "id": "vendor/model",
+        "architecture": {"output_modalities": ["text"]},
+        "pricing": {"prompt": "NaN", "completion": "0"},
+    }) is None
+
+
+def test_catalog_fetch_rejects_unexpected_payload_and_oversized_body():
+    clear_catalog_cache()
+
+    class Response:
+        def __init__(self, body):
+            self.body = body
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return self.body
+
+    with pytest.raises(RuntimeError):
+        fetch_openrouter_models(force_refresh=True, opener=lambda *_a, **_k: Response(b'{"data":{}}'), now=2000)
+    with pytest.raises(ValueError):
+        fetch_openrouter_models(force_refresh=True, opener=lambda *_a, **_k: Response(b"x" * (12 * 1024 * 1024 + 1)), now=3000)
+
+
+def test_catalog_fetch_wraps_network_errors_and_cache_can_be_cleared():
+    clear_catalog_cache()
+    with pytest.raises(RuntimeError):
+        fetch_openrouter_models(force_refresh=True, opener=lambda *_a, **_k: (_ for _ in ()).throw(OSError("offline")), now=4000)
+    clear_catalog_cache()
+    with pytest.raises(RuntimeError):
+        fetch_openrouter_models(force_refresh=True, opener=lambda *_a, **_k: (_ for _ in ()).throw(TimeoutError("timeout")), now=5000)

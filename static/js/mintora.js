@@ -724,7 +724,7 @@ function renderTaskModelOptions(preferredModel = ""){
     ? (openrouterCatalogData?.models || [])
     : catalog.filter(item => item.provider === provider);
   $("modelSelect").innerHTML = options.map(item =>
-    `<option value="${esc(item.model)}">${esc(item.label || item.model)}${item.pricing_status === "provider_reference_only" ? " — سعر المزود مرجعي فقط" : item.pricing_status === "unpriced_model" ? " — غير مسعّر في Mintora" : ""}</option>`
+    `<option value="${esc(item.model)}">${esc(item.label || item.model)}${item.pricing_status === "provider_reference_only" ? " — سعر المزود مرجعي فقط" : item.pricing_status === "unpriced_model" ? " — غير مسعّر في Mintora" : ""}${item.supports_file_upload === false ? " — نص فقط" : ""}</option>`
   ).join("");
   if(preferredModel && options.some(item => item.model === preferredModel)){
     $("modelSelect").value = preferredModel;

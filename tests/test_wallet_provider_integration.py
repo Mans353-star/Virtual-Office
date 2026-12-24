@@ -99,7 +99,8 @@ def test_live_provider_usage_settles_wallet_debit_from_provider_report(monkeypat
         ).fetchone()
     assert row and row[0] == "provider_usage" and row[1] > 0
     history = tenant_wallet_transactions(wallet_path, "tenant-wallet")
-    assert history[0]["usage_source"] == "provider_reported"
+    usage_history = next(item for item in history if item["transaction_type"] == "provider_usage")
+    assert usage_history["usage_source"] == "provider_reported"
 
 
 def test_provider_error_keeps_submitted_wallet_hold_for_manual_reconciliation(monkeypatch, tmp_path):

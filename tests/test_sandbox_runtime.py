@@ -159,3 +159,16 @@ def test_sandbox_ai_provider_is_deterministic_and_never_calls_real_provider(monk
     assert value["approved"] is True
     assert model == "sandbox-mock-v1"
     assert failures == []
+
+
+def test_sandbox_refuses_wsgi_and_reloader_launchers(tmp_path, monkeypatch):
+    import sandbox_runtime
+
+    monkeypatch.setattr(sandbox_runtime.sys, "argv", ["gunicorn"])
+    with pytest.raises(RuntimeError, match="WSGI server"):
+        configure_sandbox_environment({
+            "MINTORA_ENV": "test",
+            "MINTORA_SANDBOX_MODE": "true",
+            "MINTORA_SANDBOX_CONFIRM": "I_ACCEPT_EPHEMERAL_TEST_DATA",
+            "MINTORA_SANDBOX_ROOT": str(tmp_path / "mintora-sandbox-test"),
+        })

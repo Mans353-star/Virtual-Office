@@ -37,6 +37,11 @@ from wallet_ledger import (
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 from quality_evaluation import validate_detection_result, QualityDetectionError
 from wallet_office import build_wallet_office_review
+from wallet_policy import (
+    create_policy_proposal, list_policy_proposals, decide_policy_proposal,
+    tenant_policy_status, accept_tenant_policy,
+)
+from openrouter_catalog import fetch_openrouter_models
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -2118,6 +2123,103 @@ def wallet_topup_requests_api():
     return jsonify(ok=True, request_id=request_id, status="pending"), 201
 
 
+
+@app.route("/api/openrouter/models", methods=["GET"])
+def openrouter_model_catalog():
+    """Authenticated, read-only OpenRouter text catalog; live prices are reference data only."""
+    if not session.get("tenant_id"):
+        return jsonify(error="يلزم تسجيل الدخول لعرض كتالوج OpenRouter."), 401
+    try:
+        models = fetch_openrouter_models()
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 503
+    return jsonify(
+        provider="openrouter",
+        models=models,
+        count=len(models),
+        pricing_source="OpenRouter live model catalog",
+        pricing_notice="أسعار المزود مرجعية بالدولار لكل توكن؛ ليست تعريفة Mintora ولا تسمح بالخصم دون اعتماد المدير العام.",
+        execution_enabled=False,
+        execution_notice="اختيار موديلات OpenRouter للتنفيذ سيُفعّل بعد اعتماد تعريفة Mintora وموافقة العميل على الإصدار الساري.",
+    )
+
+
+@app.route("/api/wallet/policy", methods=["GET"])
+def wallet_policy_status():
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    if not tenant_id:
+        return jsonify(error="يلزم تسجيل الدخول."), 401
+    try:
+        status = tenant_policy_status(tenant_id)
+        admin = tenant_id == "legacy" and session.get("tenant_role") == "superadmin"
+        proposals = list_policy_proposals(limit=50) if admin else []
+    except (OSError, ValueError, RuntimeError):
+        app.logger.exception("Wallet policy read failed")
+        return jsonify(error="تعذر قراءة السياسة التجارية أو سجل الاعتمادات."), 503
+    return jsonify(
+        policy=status["policy"],
+        accepted=status["accepted"],
+        acceptance_required=status["acceptance_required"],
+        proposals=proposals,
+        can_manage=admin,
+    )
+
+
+@app.route("/api/wallet/policy/proposals", methods=["POST"])
+def wallet_policy_create_proposal():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        proposal_id = create_policy_proposal(
+            data, str(session.get("tenant_user_id") or "platform-general-manager"),
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, proposal_id=proposal_id, status="pending_gm"), 201
+
+
+@app.route("/api/wallet/policy/proposals/<proposal_id>/decision", methods=["POST"])
+def wallet_policy_decide_proposal(proposal_id):
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    decision = data.get("decision")
+    if decision not in ("approve", "reject"):
+        return jsonify(error="قرار المدير العام يجب أن يكون موافقة أو رفضًا صريحًا."), 400
+    if decision == "approve" and data.get("confirmed") is not True:
+        return jsonify(error="تأكيد المدير العام لتفعيل السياسة مطلوب."), 400
+    try:
+        result = decide_policy_proposal(
+            proposal_id, str(session.get("tenant_user_id") or "platform-general-manager"),
+            approve=(decision == "approve"),
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, **result), 200
+
+
+@app.route("/api/wallet/policy/accept", methods=["POST"])
+def wallet_policy_customer_accept():
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    role = str(session.get("tenant_role") or "")
+    if not tenant_id or tenant_id == "legacy" or role not in ("owner", "admin", "superadmin"):
+        return jsonify(error="قبول التعريفة متاح لمسؤول الحساب العميل فقط."), 403
+    data = request.get_json(silent=True) or {}
+    if data.get("accepted") is not True:
+        return jsonify(error="الموافقة الصريحة على إصدار السياسة مطلوبة."), 400
+    try:
+        result = accept_tenant_policy(
+            tenant_id, data.get("policy_version"),
+            str(session.get("tenant_user_id") or ""),
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(ok=True, **result), 200
+
+
 def _require_platform_wallet_admin():
     if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
         return jsonify(error="عمليات دفتر المحفظة المركزي متاحة للمدير العام فقط."), 403
@@ -2448,6 +2550,18 @@ def wallet_preflight():
     ledger_mode = (not demo_mode) and _wallet_ledger_enforced_for_tenant(session.get("tenant_id"))
     try:
         provider, model = _wallet_resolve_preflight_target(data)
+        policy_status = tenant_policy_status(str(session.get("tenant_id") or ""))
+        active_policy = policy_status.get("policy") or {}
+        affected_models = active_policy.get("affected_models") or []
+        if policy_status.get("acceptance_required") and model in affected_models:
+            return jsonify(
+                error="تم تحديث التعريفة لهذا الموديل. راجع التغيير ووافق عليه من صفحة المحفظة قبل تنفيذ مهام جديدة.",
+                code="wallet_policy_acceptance_required",
+                policy_version=active_policy.get("version"),
+                policy_title=active_policy.get("title"),
+                policy_summary=active_policy.get("summary"),
+                affected_model=model,
+            ), 409
         output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
         estimated_calls = _token_limit("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", 12)
         if estimated_calls < 1 or estimated_calls > 30:

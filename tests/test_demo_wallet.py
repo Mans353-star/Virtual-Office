@@ -597,6 +597,24 @@ def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
         wallet_db, "tenant-recon:9", "settled",
         actual_units=90, usage_source="provider_reported",
     )
+    create_topup_request(
+        wallet_db, request_id="recon-estimated-topup", tenant_id="tenant-estimated",
+        amount_minor=500, currency="EGP", receipt_ref="estimated-receipt",
+        requested_by="tenant-estimated-owner",
+    )
+    approve_topup_request(
+        wallet_db, request_id="recon-estimated-topup", amount_units=100,
+        idempotency_key="recon-estimated-credit", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(
+        wallet_db, "tenant-estimated", "tenant-estimated:10", 30,
+        task_id=10, agent_role="executor", model="gemini-3.8-flash",
+    )
+    transition_wallet_reservation(wallet_db, "tenant-estimated:10", "submitted")
+    transition_wallet_reservation(
+        wallet_db, "tenant-estimated:10", "settled",
+        actual_units=20, usage_source="estimated",
+    )
     with api_client.session_transaction(base_url="http://127.0.0.1") as current:
         current["mintora_authenticated"] = True
         current["tenant_id"] = "legacy"
@@ -617,5 +635,11 @@ def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
     assert row["difference_units"] == 0
     assert row["difference_calls"] == 0
     assert row["status"] == "MATCH"
+    estimated_row = next(
+        item for item in response.get_json()["rows"]
+        if item["tenant_id"] == "tenant-estimated"
+    )
+    assert estimated_row["wallet_estimated_units"] == 20
+    assert estimated_row["status"] == "REVIEW"
     assert response.get_json()["read_only"] is True
     assert tenant_wallet_balance(wallet_db, "tenant-recon")["balance_units"] == before

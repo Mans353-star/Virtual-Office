@@ -7,10 +7,10 @@ from agent_profile_registry import load_profiles, get_agent_profile
 def test_each_office_logic_is_stored_in_its_own_file():
     root = Path(__file__).resolve().parents[1] / "office_logic"
     files = sorted(root.glob("*.json"))
-    assert len(files) == 14
+    assert len(files) == 15
     registry = load_profiles(root)
-    assert registry["office_count"] == 14
-    assert registry["agent_count"] == 98
+    assert registry["office_count"] == 15
+    assert registry["agent_count"] == 105
     for path in files:
         office = json.loads(path.read_text(encoding="utf-8"))
         assert office["office_id"] == path.stem

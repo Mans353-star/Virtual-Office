@@ -39,6 +39,7 @@ def _connect(path=None):
         pass
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA synchronous=FULL")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS wallet_policy_proposals (
             proposal_id TEXT PRIMARY KEY,

@@ -4556,7 +4556,10 @@ def learning_summary():
                       AVG(score) AS average_score,
                       SUM(CASE WHEN passed=1 THEN 1 ELSE 0 END) AS passed,
                       SUM(CASE WHEN critical_error=1 THEN 1 ELSE 0 END) AS critical_errors,
-                      SUM(hallucination_flag) AS hallucination_flags
+                      SUM(hallucination_flag) AS hallucination_flags,
+                      SUM(CASE WHEN hallucination_status='evaluated' THEN 1 ELSE 0 END) AS hallucination_evaluated,
+                      SUM(CASE WHEN critical_error_status='evaluated' THEN 1 ELSE 0 END) AS critical_error_evaluated,
+                      SUM(CASE WHEN hallucination_status='not_sampled' THEN 1 ELSE 0 END) AS not_sampled
                FROM quality_evaluations"""
         ).fetchone()
         feedback = conn.execute(

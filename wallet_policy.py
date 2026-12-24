@@ -93,12 +93,44 @@ def _validate_payload(payload):
     effective_at = str(payload.get("effective_at") or "").strip()
     if len(effective_at) > 40:
         raise ValueError("تاريخ السريان غير صالح.")
+    def clean_snapshot(name):
+        rows = payload.get(name) or []
+        if not isinstance(rows, list) or len(rows) > 500:
+            raise ValueError("لقطة الأسعار المرجعية غير صالحة.")
+        result = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            model = str(row.get("model") or "").strip()
+            prompt = row.get("prompt_usd_per_million")
+            completion = row.get("completion_usd_per_million")
+            if model not in clean_models:
+                continue
+            if isinstance(prompt, bool) or isinstance(completion, bool):
+                raise ValueError("أسعار المزود المرجعية غير صالحة.")
+            try:
+                prompt = float(prompt)
+                completion = float(completion)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("أسعار المزود المرجعية غير صالحة.") from exc
+            if not (0 <= prompt < float("inf") and 0 <= completion < float("inf")):
+                raise ValueError("أسعار المزود المرجعية غير صالحة.")
+            result.append({
+                "model": model,
+                "prompt_usd_per_million": prompt,
+                "completion_usd_per_million": completion,
+                "source": "openrouter_live_model_catalog",
+            })
+        return result
     return {
         "title": title,
         "summary": summary,
         "affected_models": clean_models,
         "service_margin_percent": margin,
         "effective_at": effective_at,
+        "pricing_snapshot_at": str(payload.get("pricing_snapshot_at") or "")[:40],
+        "model_price_snapshot": clean_snapshot("model_price_snapshot"),
+        "previous_model_price_snapshot": clean_snapshot("previous_model_price_snapshot"),
         "daily_free_requests_per_tenant": 1,
         "shared_free_pool": True,
         "automatic_fallback": False,

@@ -1681,7 +1681,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 quota = any(k in str(e) for k in ("429", "RESOURCE_EXHAUSTED", "quota", "rate"))
                 COOLDOWNS[(provider, m)] = time.monotonic() + (QUOTA_COOLDOWN if quota else ERROR_COOLDOWN)
             app.logger.warning("الموديل المحدد %s فشل (%s)؛ لن يتم تبديله تلقائياً", m, last_err)
-    raise AIError("كل الموديلات فشلت. آخر خطأ: " + last_err)
+    raise AIError("الموديل المحدد فشل. آخر خطأ: " + last_err)
 # ======================================================================
 
 
@@ -5958,7 +5958,7 @@ def run_tests():
         assert client.get(f"/api/tasks/{first_task}/log").get_json()["events"][-1]["event"] == "pipeline_failed"
 
         # --- إرسال مباشر لمكتب + مراجعة المدير (لما التصعيد التلقائي مقفول) ---
-        d = client.post("/api/tasks", json={"description": "اكتب سكريبت صغير", "desk_id": 2}).get_json()
+        d = client.post("/api/tasks", json={"description": "اكتب سكريبت صغير", "desk_id": 2, "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()
         assert [e["event"] for e in client.get(f"/api/tasks/{d['task_id']}/log").get_json()["events"]] == ["received", "routed"]
         AUTO_ESCALATE_TO_HR = False
         rv = client.post("/api/manager/route", json={"task": "مهمة غريبة", "provider": "mock_unclassified"}).get_json()
@@ -6009,7 +6009,7 @@ def run_tests():
             ids[fn] = r.get_json()["files"][0]["id"]
         PROVIDERS["gemini"] = fake_all
         try:
-            tk = client.post("/api/tasks", json={"description": "عدّل الملفات", "desk_id": 4, "attachment_ids": list(ids.values())}).get_json()["task_id"]
+            tk = client.post("/api/tasks", json={"description": "عدّل الملفات", "desk_id": 4, "attachment_ids": list(ids.values()), "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()["task_id"]
             rr = client.post(f"/api/tasks/{tk}/run", json={"wait": True})
         finally:
             PROVIDERS["gemini"] = orig_gemini
@@ -6037,7 +6037,7 @@ def run_tests():
         okpy = up("ok.py", b"print(1)\n").get_json()["files"][0]["id"]
         PROVIDERS["gemini"] = fake_all
         try:
-            tk2 = client.post("/api/tasks", json={"description": "افحص الكود", "desk_id": 2, "attachment_ids": [okpy]}).get_json()["task_id"]
+            tk2 = client.post("/api/tasks", json={"description": "افحص الكود", "desk_id": 2, "attachment_ids": [okpy], "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()["task_id"]
             assert client.post(f"/api/tasks/{tk2}/run", json={"wait": True}).status_code == 200
         finally:
             PROVIDERS["gemini"] = orig_gemini
@@ -6052,7 +6052,7 @@ def run_tests():
             seen.append(user); return fake_all(system, user, model, files)
         PROVIDERS["gemini"] = spy
         try:
-            tk3 = client.post("/api/tasks", json={"description": "رد على الكومنتات", "skill": "comment_replies"}).get_json()["task_id"]
+            tk3 = client.post("/api/tasks", json={"description": "رد على الكومنتات", "skill": "comment_replies", "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()["task_id"]
             tk3_response = client.post(f"/api/tasks/{tk3}/run", json={"wait": True})
             assert tk3_response.status_code == 200, tk3_response.get_json()
         finally:
@@ -6097,7 +6097,7 @@ def run_tests():
             vid_id = client.post("/api/upload", data={"files": (open(src, "rb"), "talk.mp4")}, content_type="multipart/form-data").get_json()["files"][0]["id"]
             PROVIDERS["gemini"] = fake_all
             try:
-                tk4 = client.post("/api/tasks", json={"description": "ترجم", "skill": "subtitles", "attachment_ids": [vid_id]}).get_json()["task_id"]
+                tk4 = client.post("/api/tasks", json={"description": "ترجم", "skill": "subtitles", "attachment_ids": [vid_id], "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()["task_id"]
                 assert client.post(f"/api/tasks/{tk4}/run", json={"wait": True}).status_code == 200
             finally:
                 PROVIDERS["gemini"] = orig_gemini
@@ -6108,7 +6108,7 @@ def run_tests():
             vid2 = client.post("/api/upload", data={"files": (open(src, "rb"), "talk2.mp4")}, content_type="multipart/form-data").get_json()["files"][0]["id"]
             PROVIDERS["gemini"] = fake_all
             try:
-                tk5 = client.post("/api/tasks", json={"description": "شورتس", "skill": "shorts", "attachment_ids": [vid2]}).get_json()["task_id"]
+                tk5 = client.post("/api/tasks", json={"description": "شورتس", "skill": "shorts", "attachment_ids": [vid2], "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()["task_id"]
                 assert client.post(f"/api/tasks/{tk5}/run", json={"wait": True}).status_code == 200
             finally:
                 PROVIDERS["gemini"] = orig_gemini
@@ -6119,7 +6119,7 @@ def run_tests():
             vid3 = client.post("/api/upload", data={"files": (open(src, "rb"), "talk3.mp4")}, content_type="multipart/form-data").get_json()["files"][0]["id"]
             PROVIDERS["gemini"] = fake_all
             try:
-                tk6 = client.post("/api/tasks", json={"description": "عناوين", "skill": "titles_thumbnails", "attachment_ids": [vid3]}).get_json()["task_id"]
+                tk6 = client.post("/api/tasks", json={"description": "عناوين", "skill": "titles_thumbnails", "attachment_ids": [vid3], "provider": "gemini", "model": "gemini-3.5-flash-lite"}).get_json()["task_id"]
                 assert client.post(f"/api/tasks/{tk6}/run", json={"wait": True}).status_code == 200
             finally:
                 PROVIDERS["gemini"] = orig_gemini

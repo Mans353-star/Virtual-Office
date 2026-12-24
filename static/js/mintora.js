@@ -380,6 +380,9 @@ function renderResults(){
       let r = {};
       try{ r = JSON.parse(t.result_json || "{}"); }catch(_){}
       const q = r.quality || {}, mg = r.manager || {}, sup = r.supervisor || {};
+      const qaStatusLabel = q.detection_status === "evaluated" ? "تم فحص مؤشرات الجودة"
+        : q.detection_status === "not_sampled" ? "لم تدخل المهمة عينة الفحص"
+        : "حالة فحص الجودة غير متاحة";
       const approvedForStorage = t.stage === "published" && Number(t.approved) === 1;
       const secs = (r.sections || []).map(x => `<h4 class="result-section-title">${esc(x.heading)}</h4><div class="tt pre-wrap">${esc(x.body)}</div>`).join("")
         || `<div class="tt pre-wrap">${esc(t.result)}</div>`;
@@ -397,9 +400,11 @@ function renderResults(){
       return `<div class="row">
         <div class="tt"><strong>${esc(r.title || t.title)}</strong>${Number(t.approved) === 0 ? ` <span class="pill">غير معتمد للتسليم</span>` : ""}</div>
         ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
-        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span><span class="pill">${sup.approved ? "اعتماد Supervisor: ناجح" : "اعتماد Supervisor: غير مكتمل"}</span></div>
+        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill">${esc(qaStatusLabel)}</span>${q.hallucination_flag === true ? '<span class="pill danger">تحذير: ادعاء غير مدعوم</span>' : q.detection_status === "evaluated" ? '<span class="pill">لم يرصد المراجع هلوسة</span>' : ""}${q.critical_error === true ? '<span class="pill danger">خطأ حرج</span>' : q.detection_status === "evaluated" ? '<span class="pill">لم يرصد المراجع خطأً حرجاً</span>' : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span><span class="pill">${sup.approved ? "اعتماد Supervisor: ناجح" : "اعتماد Supervisor: غير مكتمل"}</span></div>
         <details><summary class="pct cursor-pointer">👁 معاينة النتيجة</summary>
           ${secs}
+          ${q.evidence ? `<div class="hint mt-8">دليل مراجعة الجودة: ${esc(q.evidence)}</div>` : ""}
+          ${q.issues ? `<div class="hint mt-8">ملاحظات الجودة: ${esc(q.issues)}</div>` : ""}
           ${mg.notes ? `<div class="hint mt-8">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
           ${sup.notes ? `<div class="hint mt-8">ملاحظات Supervisor: ${esc(sup.notes)}</div>` : ""}
           <div class="meta mt-8">${models}</div>

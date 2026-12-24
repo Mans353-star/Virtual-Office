@@ -61,6 +61,15 @@ def _connect(path=None):
             ON wallet_spend_approvals(status, created_at);
         CREATE INDEX IF NOT EXISTS idx_wallet_spend_approvals_tenant_task
             ON wallet_spend_approvals(tenant_id, task_id, created_at);
+        CREATE TRIGGER IF NOT EXISTS wallet_spend_quote_immutable
+            BEFORE UPDATE OF approval_key,tenant_id,task_id,agent_role,provider,model,
+                estimated_units,estimated_input_tokens,estimated_output_tokens,
+                policy_version_id,rate_version,quote_sha256,requester_id,created_at
+            ON wallet_spend_approvals
+            BEGIN SELECT RAISE(ABORT, 'wallet spend quote is immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS wallet_spend_approval_no_delete
+            BEFORE DELETE ON wallet_spend_approvals
+            BEGIN SELECT RAISE(ABORT, 'wallet spend approval is immutable'); END;
         CREATE TABLE IF NOT EXISTS wallet_spend_approval_events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             approval_id TEXT NOT NULL,

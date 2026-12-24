@@ -391,6 +391,9 @@ function renderWalletPolicy(){
   if(!current || !action || !adminPanel) return;
   const data = walletPolicyData || {};
   const policy = data.policy || {};
+  const renderPriceSnapshot = rows => (rows || []).map(row =>
+    `<div class="wallet-policy-meta"><code dir="ltr">${esc(row.model)}</code><span class="hint">إدخال: ${Number(row.prompt_usd_per_million || 0).toLocaleString("en-US", {maximumFractionDigits:6})}/مليون</span><span class="hint">إخراج: ${Number(row.completion_usd_per_million || 0).toLocaleString("en-US", {maximumFractionDigits:6})}/مليون</span></div>`
+  ).join("");
   current.innerHTML = policy.configured
     ? `<div class="wallet-policy-current">
         <div class="wallet-policy-meta"><span class="pill">الإصدار ${Number(policy.version || 0)}</span><span class="pill">${esc(policy.status || "active")}</span><span class="hint">اعتماد: ${esc(policy.approved_at || "—")}</span></div>
@@ -398,6 +401,7 @@ function renderWalletPolicy(){
         <p>${esc(policy.summary || "")}</p>
         <p class="hint">الموديلات المتأثرة: ${(policy.affected_models || []).map(esc).join("، ") || "غير محدد"}.</p>
         <p class="hint">هامش الخدمة: ${policy.service_margin_percent === null || policy.service_margin_percent === undefined ? "غير محدد — لم يتم اعتماد نسبة" : Number(policy.service_margin_percent).toLocaleString("en-US") + "%"} | طلب مجاني داخلي مبدئي لكل عميل يوميًا، مع احترام الحصة المشتركة الفعلية للمزود.</p>
+        <p class="hint">لقطة الأسعار المرجعية: ${esc(policy.pricing_snapshot_at || "غير متاحة")}</p>${renderPriceSnapshot(policy.model_price_snapshot)}
         <p class="hint">لا تبديل تلقائي ولا خصم أو تغيير مالي تلقائي.</p>
       </div>`
     : '<div class="empty">لا توجد سياسة تجارية معتمدة بعد. الأسعار المرجعية لا تتحول إلى تعريفة Mintora قبل اعتماد المدير العام.</div>';
@@ -419,6 +423,8 @@ function renderWalletPolicy(){
         <h4>${esc(payload.title || "مقترح تعريفة")}</h4><p>${esc(payload.summary || "")}</p>
         <p class="hint">الموديلات: ${(payload.affected_models || []).map(esc).join("، ")}</p>
         <p class="hint">هامش الخدمة: ${payload.service_margin_percent === null || payload.service_margin_percent === undefined ? "غير محدد" : Number(payload.service_margin_percent) + "%"}</p>
+        <p class="hint">لقطة الأسعار المرجعية: ${esc(payload.pricing_snapshot_at || "غير متاحة")}</p>
+        ${renderPriceSnapshot(payload.previous_model_price_snapshot)}<div class="hint">الأسعار الحالية من كتالوج المزود:</div>${renderPriceSnapshot(payload.model_price_snapshot)}
         ${pending ? `<div class="actions"><button class="primary" type="button" data-wallet-policy-decision="approve" data-proposal-id="${esc(item.proposal_id)}">اعتماد المدير العام</button><button class="danger" type="button" data-wallet-policy-decision="reject" data-proposal-id="${esc(item.proposal_id)}">رفض المقترح</button></div>` : ""}
       </article>`;
     }).join("") || '<div class="empty">لا توجد مقترحات تعريفة حتى الآن.</div>';

@@ -36,6 +36,7 @@ def _set_demo_session(client, tenant_id):
         current["tenant_user_id"] = "demo-user"
         current["tenant_token_version"] = 0
         current["tenant_role"] = "member"
+        current["mintora_csrf"] = "wallet-test-csrf"
 
 
 def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
@@ -113,3 +114,128 @@ def test_demo_wallet_fails_closed_when_environment_is_unspecified(
 
     assert response.status_code == 200
     assert response.get_json() == {"enabled": False, "mode": "disabled"}
+
+
+
+def test_wallet_preflight_returns_customer_visible_estimate_and_confirmation(
+    api_client, monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("MINTORA_ENV", "development")
+    monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_WALLET_BALANCE", "7500")
+    monkeypatch.setenv("MINTORA_TOKEN_MAX_OUTPUT", "100")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app,
+        "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
+    )
+    _set_demo_session(api_client, "demo-tenant-123")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
+
+    response = api_client.post(
+        "/api/wallet/preflight",
+        json={"description": "اختبار تقدير مهمة", "provider": "gemini"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["enabled"] is True
+    assert payload["mode"] == "demo_preflight"
+    assert payload["estimate"]["pricing_status"] == "priced"
+    assert payload["estimate"]["estimated_calls"] == 9
+    assert payload["estimate"]["estimated_input_tokens"] > 0
+    assert payload["estimate"]["estimated_output_tokens"] == 900
+    assert payload["estimate"]["mintora_total_units"] > 0
+    assert payload["remaining_after_estimate"] == (
+        payload["balance"] - payload["estimate"]["mintora_total_units"]
+    )
+    assert payload["can_start"] is True
+
+    confirmed = api_client.post(
+        "/api/wallet/preflight/confirm",
+        json={"quote_id": payload["quote_id"], "accepted": True},
+        headers=headers,
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.get_json()["confirmed"] is True
+
+
+def test_wallet_preflight_blocks_unknown_price_and_insufficient_demo_balance(
+    api_client, monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("MINTORA_ENV", "development")
+    monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_WALLET_BALANCE", "1")
+    monkeypatch.setenv("MINTORA_TOKEN_MAX_OUTPUT", "100")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app,
+        "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
+    )
+    _set_demo_session(api_client, "demo-tenant-123")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
+
+    response = api_client.post(
+        "/api/wallet/preflight",
+        json={"description": "اختبار رصيد غير كافٍ", "provider": "gemini"},
+        headers=headers,
+    )
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["can_start"] is False
+    rejected = api_client.post(
+        "/api/wallet/preflight/confirm",
+        json={"quote_id": payload["quote_id"], "accepted": True},
+        headers=headers,
+    )
+    assert rejected.status_code == 402
+    assert rejected.get_json()["code"] == "insufficient_wallet_balance"
+
+
+def test_demo_wallet_preflight_is_not_visible_to_another_tenant(
+    api_client, monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("MINTORA_ENV", "development")
+    monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app,
+        "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / "other-tenant" / "tenant.db"),
+    )
+    _set_demo_session(api_client, "another-tenant")
+    response = api_client.post(
+        "/api/wallet/preflight",
+        json={"description": "private task", "provider": "gemini"},
+        headers={"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"},
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"enabled": False, "mode": "disabled"}
+
+
+def test_manager_route_cannot_start_demo_task_without_wallet_preflight(
+    api_client, monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("MINTORA_ENV", "development")
+    monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app,
+        "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
+    )
+    _set_demo_session(api_client, "demo-tenant-123")
+    response = api_client.post(
+        "/api/manager/route",
+        json={"task": "لا تبدأ قبل موافقة المحفظة", "provider": "gemini"},
+        headers={"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"},
+    )
+    assert response.status_code == 428
+    assert response.get_json()["code"] == "wallet_preflight_required"

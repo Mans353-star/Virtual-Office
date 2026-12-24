@@ -143,3 +143,40 @@ def test_hr_can_bind_versioned_office_logic_and_router_uses_it(api_client):
         headers=headers,
     )
     assert invalid.status_code == 400
+
+
+
+def test_hr_approval_binds_selected_profile_to_new_office(api_client, monkeypatch):
+    set_role(api_client, "owner")
+    monkeypatch.setattr(mintora_app, "AUTO_RUN", False)
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    with mintora_app.db() as conn:
+        request_id = conn.execute(
+            """INSERT INTO hr_requests
+               (requested_specialty, task_title, task_description, reason, status, created_at)
+               VALUES (?, ?, ?, ?, 'pending_creation', ?)""",
+            (
+                "مكتب هندسة الطاقة المتجددة",
+                "مهمة اختبار",
+                "حلل نظام طاقة شمسية",
+                "لا يوجد مكتب مطابق",
+                mintora_app.now_iso(),
+            ),
+        ).lastrowid
+
+    response = api_client.post(
+        f"/api/hr/requests/{request_id}/approve",
+        json={"profile_office_id": "general_engineering"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.get_json()
+    payload = response.get_json()
+    assert payload["profile_office_id"] == "general_engineering"
+    assert payload["logic_version"] == 1
+
+    binding = api_client.get(
+        f"/api/offices/{payload['desk_id']}/logic",
+        headers=headers,
+    )
+    assert binding.status_code == 200
+    assert binding.get_json()["binding"]["profile_office_id"] == "general_engineering"

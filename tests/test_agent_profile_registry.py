@@ -9,9 +9,9 @@ from agent_profile_registry import (
 
 def test_agent_registry_defines_105_non_overlapping_office_role_profiles():
     registry = load_profiles()
-    assert registry["agent_count"] == 98
-    assert registry["office_count"] == 14
-    assert len(registry["profiles"]) == 98
+    assert registry["agent_count"] == 105
+    assert registry["office_count"] == 15
+    assert len(registry["profiles"]) == 105
     assert get_agent_profile("editing_design", "executor")["office_title"] == "المونتاج والتصميم"
     prompt = build_agent_profile_prompt("editing_design", "monitor")
     assert "حدود الدور" in prompt
@@ -23,7 +23,7 @@ def test_agent_registry_rejects_missing_or_duplicate_profiles(tmp_path):
     registry["profiles"].pop()
     path = tmp_path / "missing.json"
     path.write_text(json.dumps(registry, ensure_ascii=False), encoding="utf-8")
-    with pytest.raises(ValueError, match="Exactly 98"):
+    with pytest.raises(ValueError, match="Exactly 105"):
         load_profiles(path)
 
 

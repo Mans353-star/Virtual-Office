@@ -31,3 +31,14 @@ Do not place API keys or other secrets in either file. Provider credentials belo
 ## Not yet enabled
 
 The shared OpenRouter free-request allocator, provider call adapter, approved Mintora USD-to-unit tariff, model-specific wallet reservation/settlement, and complete end-to-end customer task confirmation remain follow-up work. Do not infer these capabilities from the presence of the catalog or policy approval screen.
+
+
+## Provider adapter and execution gate
+
+- Gemini remains the existing direct provider adapter.
+- OpenRouter is available in the task provider picker; its live text-model catalog is loaded into the model picker. Provider USD prices are labeled as reference-only and are not Mintora customer tariffs.
+- OmniRoute uses an OpenAI-compatible `/chat/completions` endpoint configured with `OMNIROUTE_BASE_URL`, `OMNIROUTE_API_KEY`, and an explicit `OMNIROUTE_MODELS` allowlist. The adapter does not assume a hosted endpoint.
+- Both new adapters have injected-transport tests; no provider request is made by those tests.
+- OpenRouter and OmniRoute live task execution remain fail-closed until the General Manager approves a Mintora tariff, the rate card contains an applicable model rate, the billing/settlement integration is enabled, and the tenant has accepted that policy. A provider catalog price alone never enables execution.
+- Every confirmed task pins an immutable policy version identifier and a copy of the Mintora rate-card version in the tenant task database. Wallet reservations and provider usage events retain that policy version identifier.
+- Provider API keys are never written to the policy JSON or the wallet policy SQLite database.

@@ -111,9 +111,13 @@ def test_monthly_export_contains_metadata_and_checksum_without_task_content(tmp_
         assert "SHA256SUMS.json" in names
         audit = archive.read(f"tenants/{tenant_id}/audit-events.jsonl").decode("utf-8")
         task_events = archive.read(f"tenants/{tenant_id}/task-events.csv").decode("utf-8")
+        storage_events = archive.read(f"tenants/{tenant_id}/storage-exports.csv").decode("utf-8")
+        file_events = archive.read(f"tenants/{tenant_id}/file-events.csv").decode("utf-8")
         manifest = json.loads(archive.read("manifest.json"))
         assert "client@mintora.invalid" in audit
         assert "private task text" not in task_events
+        assert "tenant-output:result.md" in storage_events
+        assert "/private/server/path" not in file_events
         assert manifest["month"] == "2026-12"
         assert manifest["record_count"] == 7
 

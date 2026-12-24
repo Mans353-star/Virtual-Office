@@ -4736,11 +4736,12 @@ def run_tests():
     original = (DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR)
     budget_env = {
         key: os.environ.get(key)
-        for key in ("MINTORA_TOKEN_AGENT_LIMIT",)
+        for key in ("MINTORA_TOKEN_AGENT_LIMIT", "MINTORA_TOKEN_TASK_LIMIT")
     }
     # The integration test intentionally replays several complete agent runs.
-    # Keep its synthetic token budget separate from production defaults.
+    # Keep its synthetic task/agent token budgets separate from production defaults.
     os.environ["MINTORA_TOKEN_AGENT_LIMIT"] = "250000"
+    os.environ["MINTORA_TOKEN_TASK_LIMIT"] = "250000"
     work = tempfile.mkdtemp()
     test_db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_office_temp.db")
     if os.path.exists(test_db):

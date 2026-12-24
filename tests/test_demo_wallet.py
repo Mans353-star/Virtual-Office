@@ -157,7 +157,7 @@ def test_wallet_preflight_returns_customer_visible_estimate_and_confirmation(
     assert payload["estimate"]["pricing_status"] == "priced"
     assert payload["estimate"]["estimated_calls"] == 12
     assert payload["estimate"]["estimated_input_tokens"] > 0
-    assert payload["estimate"]["estimated_output_tokens"] == 24000
+    assert payload["estimate"]["estimated_output_tokens"] == 1200
     assert payload["estimate"]["mintora_total_units"] > 0
     assert payload["remaining_after_estimate"] == (
         payload["balance"] - payload["estimate"]["mintora_total_units"]

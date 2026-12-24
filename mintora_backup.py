@@ -162,7 +162,12 @@ def restore_to_staging(
     _secure_directory(tenant_root)
     destination_dir = tenant_root / f"restore-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     _secure_directory(destination_dir)
-    destination = destination_dir / ("registry.sqlite3" if expected_tenant_id == "registry" else "office.db")
+    destination_name = (
+        "registry.sqlite3" if expected_tenant_id == "registry"
+        else "platform_wallet.sqlite3" if expected_tenant_id == "platform-wallet"
+        else "office.db"
+    )
+    destination = destination_dir / destination_name
     try:
         with tempfile.TemporaryDirectory(prefix="mintora-restore-") as tmp:
             snapshot = _decrypt_to_temp(backup_file, encryption_key, tmp)
@@ -376,8 +381,9 @@ def _default_paths():
     registry = Path(os.environ.get("MINTORA_TENANT_REGISTRY_PATH", str(data_dir / "registry.sqlite3")))
     backup_root = Path(os.environ.get("MINTORA_BACKUP_DIR", str(base / "backups")))
     staging_root = Path(os.environ.get("MINTORA_RESTORE_STAGING_DIR", str(base / "restore_staging")))
-    legacy_db = base / "office.db"
-    return data_dir, registry, backup_root, staging_root, legacy_db
+    legacy_db = Path(os.environ.get("MINTORA_LEGACY_DB_PATH", str(base / "office.db")))
+    wallet_db = Path(os.environ.get("MINTORA_WALLET_DB_PATH", str(base / "platform_wallet.sqlite3")))
+    return data_dir, registry, backup_root, staging_root, legacy_db, wallet_db
 
 
 def main(argv=None) -> int:
@@ -389,6 +395,7 @@ def main(argv=None) -> int:
     selection.add_argument("--tenant-id")
     selection.add_argument("--legacy", action="store_true")
     selection.add_argument("--registry", action="store_true")
+    selection.add_argument("--wallet", action="store_true", help="Back up the central Mintora wallet ledger")
     verify = sub.add_parser("verify")
     verify.add_argument("--file", required=True)
     verify.add_argument("--tenant-id", required=True)
@@ -407,7 +414,7 @@ def main(argv=None) -> int:
     if not key:
         parser.error("Set MINTORA_BACKUP_ENCRYPTION_KEY before using backups")
 
-    data_dir, registry, backup_root, staging_root, legacy_db = _default_paths()
+    data_dir, registry, backup_root, staging_root, legacy_db, wallet_db = _default_paths()
     try:
         if args.command == "backup":
             targets = []
@@ -417,12 +424,15 @@ def main(argv=None) -> int:
                 asset_roots.append(("legacy", legacy_db.parent))
             elif args.registry:
                 targets.append(("registry", registry))
+            elif args.wallet:
+                targets.append(("platform-wallet", wallet_db))
             elif args.tenant_id:
                 targets.append((args.tenant_id, registered_tenant_db_path(registry, data_dir, args.tenant_id)))
                 asset_roots.append((args.tenant_id, data_dir / args.tenant_id))
             else:
                 registry_backup = backup_database("registry", registry, backup_root, key)
                 print(f"BACKUP_OK tenant=registry file={registry_backup}")
+                targets.append(("platform-wallet", wallet_db))
                 with tempfile.TemporaryDirectory(prefix="mintora-registry-list-") as tmp:
                     registry_snapshot = _decrypt_to_temp(registry_backup, key, tmp)
                     with sqlite3.connect(str(registry_snapshot), timeout=15) as conn:

@@ -611,6 +611,7 @@ def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
     assert row["provider_reported_units"] == 90
     assert row["wallet_provider_reported_units"] == 90
     assert row["difference_units"] == 0
+    assert row["difference_calls"] == 0
     assert row["status"] == "MATCH"
     assert response.get_json()["read_only"] is True
     assert tenant_wallet_balance(wallet_db, "tenant-recon")["balance_units"] == before

@@ -4,6 +4,7 @@ import pytest
 
 from wallet_ledger import (
     WalletInsufficientBalance,
+    admin_release_wallet_reservation,
     approve_topup_request,
     create_topup_request,
     platform_wallet_balance,
@@ -124,3 +125,43 @@ def test_wallet_transactions_and_entries_are_immutable(tmp_path):
             conn.execute("UPDATE wallet_entries SET amount_units=1")
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("DELETE FROM wallet_transactions")
+
+
+
+def test_submitted_hold_requires_audited_admin_release(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 200)
+    create_topup_request(
+        path, request_id="request-hold", tenant_id="tenant-hold",
+        amount_minor=100, currency="EGP", receipt_ref="receipt-hold",
+        requested_by="owner-hold",
+    )
+    approve_topup_request(
+        path, request_id="request-hold", amount_units=150,
+        idempotency_key="credit-hold", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(path, "tenant-hold", "hold-1", 120)
+    transition_wallet_reservation(path, "hold-1", "submitted")
+    with pytest.raises(ValueError):
+        admin_release_wallet_reservation(
+            path, reservation_id="hold-1", actor_user_id="platform-gm",
+            reason="not confirmed", confirmed_no_charge=False,
+        )
+    assert tenant_wallet_balance(path, "tenant-hold")["reserved_units"] == 120
+    assert admin_release_wallet_reservation(
+        path, reservation_id="hold-1", actor_user_id="platform-gm",
+        reason="Provider statement confirms request was rejected without charge.",
+        confirmed_no_charge=True,
+    ) is True
+    assert tenant_wallet_balance(path, "tenant-hold")["available_units"] == 150
+
+
+def test_platform_funding_idempotency_rejects_different_receipt_values(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 100)
+    with pytest.raises(ValueError, match="idempotency key reused"):
+        record_platform_funding(
+            path, transaction_id="fund-other", idempotency_key="fund-once",
+            amount_units=200, amount_minor=5000, currency="EGP",
+            receipt_ref="different-receipt", actor_user_id="platform-owner",
+        )

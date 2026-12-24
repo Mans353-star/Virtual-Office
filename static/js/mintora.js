@@ -254,7 +254,7 @@ function renderWallet(){
   ).join("") : "";
   const transactions = walletSummaryData?.wallet_transactions || [];
   $("walletLedgerHistory").innerHTML = `<h4>سجل معاملات المحفظة</h4>` + (transactions.length ? transactions.map(item =>
-    `<div class="wallet-topup-row"><b>${esc(item.transaction_type)}</b> — ${format(item.amount_units)} وحدة Mintora — ${item.usage_source === "estimated" ? "تقديري" : item.usage_source === "provider_reported" ? "مبلغ حسب بيانات المزود" : ""} — ${item.amount_minor == null ? "لا يوجد مبلغ نقدي" : format(item.amount_minor) + " " + esc(item.currency || "")} — ${esc(item.receipt_ref || "استهلاك مزود")} — ${esc(item.created_at)}</div>`
+    `<div class="wallet-topup-row"><b>${esc(item.transaction_type)}</b> — ${format(item.amount_units)} وحدة Mintora — ${item.usage_source === "estimated" ? "تقديري" : item.usage_source === "provider_reported" ? "مبلغ حسب بيانات المزود" : ""} — ${item.amount_minor == null ? "لا يوجد مبلغ نقدي" : format(item.amount_minor) + " (أصغر وحدة) " + esc(item.currency || "")} — ${esc(item.receipt_ref || "استهلاك مزود")} — ${esc(item.created_at)}</div>`
   ).join("") : '<div class="wallet-demo-label">لا توجد معاملات مسجلة بعد.</div>');
   const requestPanel = $("walletTopupRequestPanel");
   requestPanel.classList.toggle("hidden", !isTenantAdmin() || isPlatformAdmin());
@@ -265,7 +265,7 @@ function renderWallet(){
       `<div class="wallet-demo-label">رصيد حساب المنصة: ${format(walletAdminData?.platform_reserve_units)} وحدة Mintora</div>`);
     $("walletAdminTopupRequests").innerHTML = walletAdminTopups.length ? walletAdminTopups.map(item =>
       `<div class="wallet-topup-row">
-        <b>${esc(item.tenant_id)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — إيصال: ${esc(item.receipt_ref)}
+        <b>${esc(item.tenant_id)}</b> — ${format(item.amount_minor)} (أصغر وحدة) ${esc(item.currency)} — إيصال: ${esc(item.receipt_ref)}
         <div class="form-grid">
           <div class="field"><label>وحدات Mintora المراد تحويلها</label><input type="number" min="1" data-wallet-units="${esc(item.request_id)}"></div>
           <div class="field"><label>مفتاح منع التكرار</label><input data-wallet-idem="${esc(item.request_id)}" value="wallet-${esc(item.request_id)}"></div>

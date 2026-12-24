@@ -25,9 +25,10 @@ _RATE_DATA_DIR = os.environ.get(
     "MINTORA_TENANT_DATA_DIR",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"),
 )
-RATE_LIMIT_DB = os.environ.get(
-    "MINTORA_RATE_LIMIT_DB",
-    os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(_RATE_DATA_DIR, "registry.sqlite3")),
+RATE_LIMIT_DB = (
+    os.environ.get("MINTORA_RATE_LIMIT_DB")
+    or os.environ.get("MINTORA_TENANT_REGISTRY_PATH")
+    or os.path.join(_RATE_DATA_DIR, "registry.sqlite3")
 )
 _AUTH_MAX_FAILURES = 5
 _AUTH_WINDOW_SECONDS = 15 * 60

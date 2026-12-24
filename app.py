@@ -3581,7 +3581,7 @@ def result_storage_api(task_id):
             from storage_backend import GoogleCloudStorageBackend
             backend = GoogleCloudStorageBackend(bucket_name)
             object_uri = backend.upload(
-                tenant_id, f"results/task-{task_id}/{uuid.uuid4().hex}-{filename}", temp_path,
+                tenant_id, f"results/task-{task_id}/{uuid.uuid4().hex}-result.{ext}", temp_path,
             )
             provider = "gcs"
         with db() as conn:

@@ -62,7 +62,7 @@ def storage_client(tmp_path, monkeypatch):
 
 
 def test_local_result_storage_creates_tenant_output_and_download_record(storage_client):
-    client, task_id, root = storage_client
+    client, task_id, _root = storage_client
     response = client.post(
         f"/api/tasks/{task_id}/storage",
         json={"action": "local", "format": "md"},

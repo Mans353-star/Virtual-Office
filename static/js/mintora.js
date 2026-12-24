@@ -187,11 +187,12 @@ function renderWalletReconciliation(data){
   $("walletReconciliation").innerHTML = rows.length ? `
     <h4>مطابقة استهلاك المزود مع خصم المحفظة — ${esc(data.month)}</h4>
     <div class="table-scroll"><table class="usage-table"><thead><tr>
-      <th>العميل</th><th>استهلاك المزود (وحدات)</th><th>خصم المحفظة الفعلي</th><th>الفرق</th><th>التقديري</th><th>حجوزات معلقة</th><th>الحالة</th>
+      <th>العميل</th><th>استهلاك المزود (وحدات)</th><th>خصم المحفظة الفعلي</th><th>فرق الاستدعاءات</th><th>الفرق</th><th>التقديري</th><th>حجوزات معلقة</th><th>الحالة</th>
     </tr></thead><tbody>${rows.map(item => `<tr>
       <td>${esc(item.tenant_id)}</td>
       <td>${Number(item.provider_reported_units || 0).toLocaleString("en-US")}</td>
       <td>${Number(item.wallet_provider_reported_units || 0).toLocaleString("en-US")}</td>
+      <td>${Number(item.difference_calls || 0).toLocaleString("en-US")}</td>
       <td>${Number(item.difference_units || 0).toLocaleString("en-US")}</td>
       <td>${Number(item.wallet_estimated_units || 0).toLocaleString("en-US")}</td>
       <td>${Number(item.pending_reserved_units || 0).toLocaleString("en-US")}</td>

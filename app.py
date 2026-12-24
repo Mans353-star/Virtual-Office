@@ -1979,7 +1979,7 @@ def customer_wallet_summary():
     recommendations = []
     for key, usage in model_usage.items():
         catalog_item = catalog_by_key.get(key)
-        if catalog_item and not catalog_item.get("free") and usage["calls"] <= 2 and usage["cost_usd"] > 0:
+        if catalog_item and usage["calls"] <= 2 and usage["cost_usd"] > 0:
             recommendations.append({
                 "type": "review_low_usage_paid_model",
                 **usage,

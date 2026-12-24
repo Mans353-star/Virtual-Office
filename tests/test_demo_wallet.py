@@ -239,3 +239,96 @@ def test_manager_route_cannot_start_demo_task_without_wallet_preflight(
     )
     assert response.status_code == 428
     assert response.get_json()["code"] == "wallet_preflight_required"
+
+
+
+def _prepare_production_wallet_tenant(tmp_path, monkeypatch, client, *, daily_limit="100000"):
+    tenant_db = tmp_path / "tenant-wallet" / "tenant.sqlite3"
+    monkeypatch.setenv("MINTORA_ENV", "production")
+    monkeypatch.setenv("MINTORA_DEMO_MODE", "false")
+    monkeypatch.setenv("MINTORA_TOKEN_DAILY_LIMIT", daily_limit)
+    monkeypatch.setenv("MINTORA_TOKEN_MAX_OUTPUT", "100")
+    monkeypatch.setenv("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", "9")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path", lambda *_args: str(tenant_db),
+    )
+    with mintora_app.tenant_db_context(str(tenant_db)):
+        mintora_app.init_db()
+    _set_demo_session(client, "production-tenant")
+    return {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
+
+
+def test_production_wallet_preflight_shows_daily_token_quota_and_requires_confirmation(
+    api_client, monkeypatch, tmp_path,
+):
+    headers = _prepare_production_wallet_tenant(tmp_path, monkeypatch, api_client)
+    response = api_client.post(
+        "/api/wallet/preflight",
+        json={"description": "اختبار تنبيه الرصيد قبل التنفيذ", "provider": "gemini"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["enabled"] is True
+    assert payload["mode"] == "token_quota_preflight"
+    assert payload["balance_label"] == "المتاح من حد التوكنز اليومي"
+    assert payload["estimate"]["pricing_status"] == "priced"
+    assert payload["estimate"]["estimated_total_tokens"] == (
+        payload["estimate"]["estimated_input_tokens"]
+        + payload["estimate"]["estimated_output_tokens"]
+    )
+    assert payload["can_start"] is True
+    assert payload["remaining_after_estimate"] == (
+        payload["available_tokens"] - payload["estimate"]["estimated_total_tokens"]
+    )
+    confirmed = api_client.post(
+        "/api/wallet/preflight/confirm",
+        json={"quote_id": payload["quote_id"], "accepted": True},
+        headers=headers,
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.get_json()["confirmed"] is True
+
+
+def test_production_wallet_preflight_blocks_when_daily_quota_cannot_cover_estimate(
+    api_client, monkeypatch, tmp_path,
+):
+    headers = _prepare_production_wallet_tenant(
+        tmp_path, monkeypatch, api_client, daily_limit="0",
+    )
+    response = api_client.post(
+        "/api/wallet/preflight",
+        json={"description": "مهمة لا تكفيها الحصة", "provider": "gemini"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["enabled"] is True
+    assert payload["can_start"] is False
+    confirmed = api_client.post(
+        "/api/wallet/preflight/confirm",
+        json={"quote_id": payload["quote_id"], "accepted": True},
+        headers=headers,
+    )
+    assert confirmed.status_code == 402
+    assert confirmed.get_json()["code"] == "insufficient_tokens"
+
+
+def test_production_task_cannot_start_without_customer_preflight_confirmation(
+    api_client, monkeypatch, tmp_path,
+):
+    headers = _prepare_production_wallet_tenant(tmp_path, monkeypatch, api_client)
+    called = []
+    monkeypatch.setitem(
+        mintora_app.PROVIDERS, "gemini",
+        lambda *args, **kwargs: called.append(True) or '{"desk_id": 1}',
+    )
+    response = api_client.post(
+        "/api/manager/route",
+        json={"task": "مهمة إنتاجية بلا موافقة المحفظة", "provider": "gemini"},
+        headers=headers,
+    )
+    assert response.status_code == 428
+    assert response.get_json()["code"] == "wallet_preflight_required"
+    assert called == []

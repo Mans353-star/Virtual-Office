@@ -52,3 +52,8 @@ The policy schema can record `usd_to_mintora_units_rate` and `service_margin_per
 ## Shared free-request allocation
 
 The shared pool uses the external wallet-policy state database and enforces at most one free-tier API request per tenant per UTC day. The operator must set `OPENROUTER_SHARED_FREE_DAILY_CAPACITY` to a verified current account capacity; the default is zero, which disables free-tier calls. Requests are serialized with SQLite `BEGIN IMMEDIATE`, queued FIFO, and rotated toward tenants with an older last-served day. An allocation becomes submitted before network I/O, so retries cannot accidentally double-spend a request. Unused allocations expire at the UTC day boundary; explicit release returns a reserved slot to the waiting queue. Paid OpenRouter models do not use this free pool.
+
+
+## Explicit rollout blocker
+
+Per-task General Manager approval of each individual wallet spend is not yet implemented as a complete request/decision/execute workflow. Customer acceptance of a tariff is a separate consent and must never be treated as spend approval. Do not set `pricing_application_enabled=true` or enable paid provider execution until that per-task approval workflow, the Mintora tariff calculation, and settlement read-back are implemented and tested.

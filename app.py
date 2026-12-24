@@ -8,6 +8,7 @@ import uuid
 import subprocess
 import shutil
 import tempfile
+import zipfile
 import sys
 import inspect
 from contextlib import contextmanager
@@ -284,6 +285,51 @@ def admin_usage_monthly_export():
     response.headers["X-Mintora-Archive-Records"] = str(manifest["record_count"])
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.route("/api/admin/compliance/monthly-export", methods=["GET"])
+def admin_compliance_monthly_export():
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="أرشيف الامتثال الشهري متاح لحساب الإدارة العامة فقط."), 403
+    month = (request.args.get("month") or "").strip()
+    try:
+        with tempfile.TemporaryDirectory(prefix="mintora-compliance-export-") as workdir:
+            from compliance_audit import export_month as export_operational_month
+            operations = export_operational_month(
+                TENANT_REGISTRY_PATH, TENANT_DATA_DIR, workdir, month,
+                legacy_db_path=DB_PATH,
+            )
+            usage_bytes, usage_manifest = create_platform_usage_archive(PLATFORM_USAGE_DB_PATH, month)
+            operations_bytes = open(operations["path"], "rb").read()
+            bundle_manifest = {
+                "schema_version": 1, "month": month,
+                "operations_archive_sha256": hashlib.sha256(operations_bytes).hexdigest(),
+                "usage_archive_sha256": hashlib.sha256(usage_bytes).hexdigest(),
+                "operations_record_count": operations.get("record_count", 0),
+                "usage_group_count": usage_manifest.get("record_count", 0),
+                "privacy": "No task prompts, customer file contents, credentials or OAuth tokens.",
+            }
+            bundle = io.BytesIO()
+            with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("operations.zip", operations_bytes)
+                archive.writestr("usage.zip", usage_bytes)
+                archive.writestr(
+                    "bundle-manifest.json",
+                    json.dumps(bundle_manifest, ensure_ascii=False, indent=2) + "\\n",
+                )
+            bundle.seek(0)
+            response = send_file(
+                bundle, mimetype="application/zip", as_attachment=True,
+                download_name=f"mintora-compliance-{month}.zip",
+            )
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Mintora-Usage-Groups"] = str(usage_manifest.get("record_count", 0))
+            return response
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception as exc:
+        app.logger.exception("Monthly compliance bundle export failed for %s", month)
+        return jsonify(error="تعذر تجهيز أرشيف الامتثال الشهري. راجع سجل الإدارة."), 500
 
 
 @app.route("/api/admin/tenants", methods=["POST"])

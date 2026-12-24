@@ -417,3 +417,64 @@ def test_wallet_is_a_dedicated_page_not_an_operational_office(api_client, monkey
     slugs = {item.get("slug") for item in offices.get_json()["offices"]}
     assert "wallet" not in slugs
     assert "wallet_office" not in slugs
+
+
+
+def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
+    api_client, monkeypatch, tmp_path,
+):
+    from wallet_ledger import tenant_wallet_balance
+
+    wallet_db = tmp_path / "manual-wallet.sqlite3"
+    monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_db))
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["mintora_authenticated"] = True
+        current["tenant_id"] = "customer-a"
+        current["tenant_user_id"] = "customer-owner"
+        current["tenant_token_version"] = 0
+        current["tenant_role"] = "owner"
+        current["mintora_csrf"] = "wallet-test-csrf"
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
+    request = api_client.post(
+        "/api/wallet/topup-requests",
+        json={"amount_minor": 2500, "currency": "EGP", "receipt_ref": "customer-receipt-2500"},
+        headers=headers,
+    )
+    assert request.status_code == 201
+    request_id = request.get_json()["request_id"]
+    assert api_client.get("/api/wallet/topup-requests", headers=headers).get_json()["requests"][0]["status"] == "pending"
+
+    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["tenant_id"] = "legacy"
+        current["tenant_user_id"] = "platform-gm"
+        current["tenant_role"] = "superadmin"
+    denied = api_client.post(
+        "/api/wallet/admin/topup-requests/" + request_id + "/approve",
+        json={"decision": "approve", "amount_units": 60000, "idempotency_key": "customer-a-credit"},
+        headers=headers,
+    )
+    assert denied.status_code == 402
+    funded = api_client.post(
+        "/api/wallet/admin/fund-platform",
+        json={
+            "amount_units": 100000, "amount_minor": 5000, "currency": "EGP",
+            "receipt_ref": "platform-bank-receipt", "idempotency_key": "platform-fund-1",
+        },
+        headers=headers,
+    )
+    assert funded.status_code == 201
+    approved = api_client.post(
+        "/api/wallet/admin/topup-requests/" + request_id + "/approve",
+        json={"decision": "approve", "amount_units": 60000, "idempotency_key": "customer-a-credit"},
+        headers=headers,
+    )
+    assert approved.status_code == 200
+    assert tenant_wallet_balance(wallet_db, "customer-a")["balance_units"] == 60000
+    with sqlite3.connect(wallet_db) as conn:
+        tx = conn.execute(
+            """SELECT transaction_type,amount_units,amount_minor,currency
+               FROM wallet_transactions WHERE transaction_id=?""",
+            (approved.get_json()["transaction_id"],),
+        ).fetchone()
+    assert tx == ("customer_credit", 60000, 2500, "EGP")

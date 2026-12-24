@@ -259,92 +259,6 @@ def auth_login():
     return jsonify(ok=True, authenticated=True, csrf_token=session["mintora_csrf"])
 
 
-@app.route("/api/admin/usage/summary", methods=["GET"])
-def admin_usage_summary():
-    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
-        return jsonify(error="تقارير استهلاك المنصة متاحة لحساب الإدارة العامة فقط."), 403
-    month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
-    try:
-        rows = platform_usage_month_summary(PLATFORM_USAGE_DB_PATH, month, include_simulated=True)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-    tenant_names = {item["id"]: item["name"] for item in list_tenants(TENANT_REGISTRY_PATH)}
-    tenant_names["legacy"] = "إدارة منصة MINTORA"
-    for row in rows:
-        row["tenant_name"] = tenant_names.get(row["tenant_id"], "عميل غير معروف")
-    return jsonify(month=month, records=rows, simulated_included=True)
-
-
-@app.route("/api/admin/usage/monthly-export", methods=["GET"])
-def admin_usage_monthly_export():
-    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
-        return jsonify(error="تصدير استهلاك المنصة متاح لحساب الإدارة العامة فقط."), 403
-    month = (request.args.get("month") or "").strip()
-    try:
-        tenant_names = {item["id"]: item["name"] for item in list_tenants(TENANT_REGISTRY_PATH)}
-        tenant_names["legacy"] = "إدارة منصة MINTORA"
-        archive, manifest = create_platform_usage_archive(
-            PLATFORM_USAGE_DB_PATH, month, tenant_names=tenant_names,
-        )
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-    filename = f"mintora-usage-{month}.zip"
-    response = send_file(io.BytesIO(archive), mimetype="application/zip", as_attachment=True, download_name=filename)
-    response.headers["X-Mintora-Archive-Records"] = str(manifest["record_count"])
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@app.route("/api/admin/compliance/monthly-export", methods=["GET"])
-def admin_compliance_monthly_export():
-    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
-        return jsonify(error="أرشيف الامتثال الشهري متاح لحساب الإدارة العامة فقط."), 403
-    month = (request.args.get("month") or "").strip()
-    try:
-        with tempfile.TemporaryDirectory(prefix="mintora-compliance-export-") as workdir:
-            from compliance_audit import export_month as export_operational_month
-            operations = export_operational_month(
-                TENANT_REGISTRY_PATH, TENANT_DATA_DIR, workdir, month,
-                legacy_db_path=DB_PATH,
-            )
-            tenant_names = {item["id"]: item["name"] for item in list_tenants(TENANT_REGISTRY_PATH)}
-            tenant_names["legacy"] = "إدارة منصة MINTORA"
-            usage_bytes, usage_manifest = create_platform_usage_archive(
-                PLATFORM_USAGE_DB_PATH, month, tenant_names=tenant_names,
-            )
-            with open(operations["path"], "rb") as operations_file:
-                operations_bytes = operations_file.read()
-            bundle_manifest = {
-                "schema_version": 1, "month": month,
-                "operations_archive_sha256": hashlib.sha256(operations_bytes).hexdigest(),
-                "usage_archive_sha256": hashlib.sha256(usage_bytes).hexdigest(),
-                "operations_record_count": operations.get("record_count", 0),
-                "usage_group_count": usage_manifest.get("record_count", 0),
-                "privacy": "No task prompts, customer file contents, credentials or OAuth tokens.",
-            }
-            bundle = io.BytesIO()
-            with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr("operations.zip", operations_bytes)
-                archive.writestr("usage.zip", usage_bytes)
-                archive.writestr(
-                    "bundle-manifest.json",
-                    json.dumps(bundle_manifest, ensure_ascii=False, indent=2) + "\n",
-                )
-            bundle.seek(0)
-            response = send_file(
-                bundle, mimetype="application/zip", as_attachment=True,
-                download_name=f"mintora-compliance-{month}.zip",
-            )
-            response.headers["Cache-Control"] = "no-store"
-            response.headers["X-Mintora-Usage-Groups"] = str(usage_manifest.get("record_count", 0))
-            return response
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-    except Exception:
-        app.logger.exception("Monthly compliance bundle export failed for %s", month)
-        return jsonify(error="تعذر تجهيز أرشيف الامتثال الشهري. راجع سجل الإدارة."), 500
-
-
 @app.route("/api/admin/tenants", methods=["POST"])
 def admin_create_tenant():
     if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
@@ -505,6 +419,20 @@ OFFICES_CONFIG = os.path.join(SANDBOX_ROOT, "offices_config.json") if SANDBOX_MO
 UPLOAD_DIR = os.path.join(SANDBOX_ROOT, "uploads") if SANDBOX_MODE else os.path.join(BASE_DIR, "uploads")
 OUTPUT_DIR = os.path.join(SANDBOX_ROOT, "outputs") if SANDBOX_MODE else os.path.join(BASE_DIR, "outputs")
 PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_usage.sqlite3")
+from platform_usage_routes import create_platform_usage_blueprint
+
+app.register_blueprint(create_platform_usage_blueprint(
+    usage_db_path=PLATFORM_USAGE_DB_PATH,
+    tenant_registry_path=TENANT_REGISTRY_PATH,
+    tenant_data_dir=TENANT_DATA_DIR,
+    legacy_db_path=DB_PATH,
+    platform_admin_check=lambda: (
+        session.get("tenant_id") == "legacy"
+        and session.get("tenant_role") == "superadmin"
+    ),
+    tenant_names_loader=lambda: list_tenants(TENANT_REGISTRY_PATH),
+))
+
 app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
 
 

@@ -96,7 +96,10 @@ def test_task_run_preflights_budget_before_starting_async_work(budget_client, mo
     monkeypatch.setitem(mintora_app.PROVIDERS, "gemini", provider)
     with mintora_app.db() as conn:
         office = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()
-        conn.execute("UPDATE offices SET provider='gemini' WHERE id=?", (office["id"],))
+        conn.execute(
+            "UPDATE offices SET provider='gemini', model='gemini-3.8-flash' WHERE id=?",
+            (office["id"],),
+        )
         task_id = mintora_app.create_task_row(conn, "small test task", office["id"], stage="routed")
     csrf = budget_client._mintora_test_csrf
     response = budget_client.post(
@@ -416,7 +419,7 @@ def test_direct_office_task_persists_customer_selected_model(budget_client, monk
     assert response.status_code == 201
     task_id = response.get_json()["task_id"]
     task = next(
-        item for item in budget_client.get("/api/tasks").get_json()["tasks"]
+        item for item in budget_client.get("/api/tasks", headers={"Host": "127.0.0.1"}).get_json()["tasks"]
         if item["id"] == task_id
     )
     assert task["provider"] == "openai"

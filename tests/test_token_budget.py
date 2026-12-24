@@ -392,7 +392,7 @@ def test_manager_task_persists_customer_selected_model(budget_client, monkeypatc
     assert calls == ["gemini-3.6-flash"]
     task_id = response.get_json()["task_id"]
     task = next(
-        item for item in budget_client.get("/api/tasks").get_json()["tasks"]
+        item for item in budget_client.get("/api/tasks", headers={"Host": "127.0.0.1"}).get_json()["tasks"]
         if item["id"] == task_id
     )
     assert task["provider"] == "gemini"

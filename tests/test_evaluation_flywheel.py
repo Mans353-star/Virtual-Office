@@ -175,7 +175,6 @@ def test_learning_endpoints_are_protected(secured_client):
 def test_member_cannot_approve_pending_institutional_lesson(secured_client):
     client, headers = secured_client
     with mintora_app.db() as conn:
-        task_id = mintora_app.create_task_row(conn, "درس ينتظر الاعتماد")
         office = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()
         conn.execute(
             """INSERT INTO institutional_lessons

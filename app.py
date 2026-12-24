@@ -21,6 +21,10 @@ import hmac
 import hashlib
 from secrets import token_hex, token_urlsafe
 import mintora_env
+from sandbox_runtime import configure_sandbox_environment, seed_sandbox_workspace, sandbox_status
+
+SANDBOX_ROOT = configure_sandbox_environment()
+SANDBOX_MODE = bool(SANDBOX_ROOT)
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -93,6 +97,8 @@ def require_tenant_admin():
 @app.before_request
 def require_owner_session():
     """Deny access to every private API route unless an owner session is valid."""
+    if SANDBOX_MODE and request.remote_addr not in ("127.0.0.1", "::1", "localhost"):
+        return jsonify(error="بيئة الاختبار المؤقتة متاحة محلياً فقط.", code="sandbox_local_only"), 403
     if request.path == "/" or request.path.startswith("/static/"):
         return None
     if request.path in ("/api/auth/login", "/api/auth/session"):
@@ -118,6 +124,13 @@ def require_owner_session():
         if not expected or not supplied or not hmac.compare_digest(supplied, expected):
             return jsonify(error="رمز حماية الطلب غير صالح. حدّث الصفحة وحاول مرة أخرى.", code="csrf_failed"), 403
     return None
+
+
+@app.route("/api/sandbox/status", methods=["GET"])
+def sandbox_status_api():
+    if not SANDBOX_MODE:
+        return jsonify(enabled=False), 404
+    return jsonify(sandbox_status())
 
 
 @app.route("/api/auth/session", methods=["GET"])
@@ -307,7 +320,7 @@ def auth_logout():
     return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "office.db")
+DB_PATH = os.path.join(SANDBOX_ROOT, "legacy.sqlite3") if SANDBOX_MODE else os.path.join(BASE_DIR, "office.db")
 STATUSES = ("new", "working", "done")
 HR_STATUSES = ("pending_creation", "approved", "rejected")
 MANAGER_REVIEW_STATUSES = ("pending_manager_review", "confirmed_unclassified", "reassigned")
@@ -329,9 +342,9 @@ INITIAL_OFFICES = [
     ("financial_accountant", "المحاسب المالي"),
 ]
 # المكاتب اللي بتضيفها من الواجهة (أو HR) بتتحفظ تلقائياً هنا وتترجع في كل تشغيل
-OFFICES_CONFIG = os.path.join(BASE_DIR, "offices_config.json")
-UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
-OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
+OFFICES_CONFIG = os.path.join(SANDBOX_ROOT, "offices_config.json") if SANDBOX_MODE else os.path.join(BASE_DIR, "offices_config.json")
+UPLOAD_DIR = os.path.join(SANDBOX_ROOT, "uploads") if SANDBOX_MODE else os.path.join(BASE_DIR, "uploads")
+OUTPUT_DIR = os.path.join(SANDBOX_ROOT, "outputs") if SANDBOX_MODE else os.path.join(BASE_DIR, "outputs")
 app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
 
 
@@ -1380,6 +1393,24 @@ def build_chain(provider, model):
 def call_with_fallback(provider, model, system, user, parse=None, chain=None, files=None,
                        task_id=None, agent_role="manager", pre_reserved_id=None):
     """يرجّع (القيمة, الموديل اللي نجح, قائمة المحاولات الفاشلة)."""
+    if SANDBOX_MODE:
+        schema_match = re.search(r"رد بـ JSON فقط بالشكل:\\s*(\\{.*?\\})", system, re.S)
+        schema = schema_match.group(1) if schema_match else "{}"
+        if "routing_confidence" in schema or "complexity" in schema:
+            raw = {"type": "analytical", "complexity": "medium", "routing_confidence": 0.95, "min_score": 80, "brief": {}}
+        elif "sections" in schema:
+            raw = {"title": "نتيجة تجريبية", "summary": "مخرج آلي تجريبي داخل بيئة العزل.", "sections": [{"heading": "المخرج", "body": "تم تنفيذ المهمة تجريبياً دون الاتصال بمزود خارجي."}]}
+        elif "headline" in schema:
+            raw = {"headline": "اكتملت المراجعة التجريبية", "message": "تم تجهيز النتيجة داخل بيئة الاختبار."}
+        elif "passed" in schema or "score" in schema:
+            raw = {"passed": True, "score": 96, "issues": "", "root_cause": ""}
+        elif "approved" in schema:
+            raw = {"approved": True, "notes": "اعتماد تجريبي من وكيل الاختبار."}
+        else:
+            raw = {"output": "مخرج تجريبي آمن داخل بيئة Mintora المعزولة."}
+        encoded = json.dumps(raw, ensure_ascii=False)
+        value = parse(encoded) if parse else encoded
+        return value, "sandbox-mock-v1", []
     chain = chain or build_chain(provider, model)
     now = time.monotonic()
     ready = [m for m in chain if COOLDOWNS.get((provider, m), 0) <= now]
@@ -3108,7 +3139,7 @@ def start_pipeline(task_id, wait=False, admission=None):
             name=f"mintora-lease-{task_id}",
         )
         heartbeat_thread.start()
-        initial_reservation_id = preflight_pipeline_tokens(task_id)
+        initial_reservation_id = None if SANDBOX_MODE else preflight_pipeline_tokens(task_id)
         if admission is not None:
             admission["reservation_id"] = initial_reservation_id
     except Exception as e:
@@ -3202,6 +3233,14 @@ def recover_interrupted(now=None):
 def initialize_runtime():
     """Initialize legacy and tenant databases, then recover only expired task leases."""
     init_db()
+    if SANDBOX_MODE:
+        accounts = seed_sandbox_workspace(
+            TENANT_REGISTRY_PATH, TENANT_DATA_DIR, init_db,
+        )
+        app.logger.warning(
+            "MINTORA_EPHEMERAL_SANDBOX_READY accounts=%s tenant=%s external_integrations=disabled",
+            [item["email"] for item in accounts], sandbox_status().get("tenant_id"),
+        )
     recover_interrupted()
     for tenant_path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR):
         with tenant_db_context(tenant_path):

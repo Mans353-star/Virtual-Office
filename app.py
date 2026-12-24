@@ -23,6 +23,7 @@ from secrets import token_hex, token_urlsafe
 import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
 from platform_usage_ledger import record_usage as record_platform_usage
+from platform_usage_routes import create_platform_usage_blueprint
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -418,8 +419,6 @@ OFFICES_CONFIG = os.path.join(SANDBOX_ROOT, "offices_config.json") if SANDBOX_MO
 UPLOAD_DIR = os.path.join(SANDBOX_ROOT, "uploads") if SANDBOX_MODE else os.path.join(BASE_DIR, "uploads")
 OUTPUT_DIR = os.path.join(SANDBOX_ROOT, "outputs") if SANDBOX_MODE else os.path.join(BASE_DIR, "outputs")
 PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_usage.sqlite3")
-from platform_usage_routes import create_platform_usage_blueprint
-
 app.register_blueprint(create_platform_usage_blueprint(
     usage_db_path=PLATFORM_USAGE_DB_PATH,
     tenant_registry_path=TENANT_REGISTRY_PATH,

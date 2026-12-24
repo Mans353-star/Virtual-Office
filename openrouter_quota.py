@@ -52,6 +52,20 @@ def _connect(path=None):
             last_served_day TEXT,
             served_count INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS openrouter_free_quota_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            quota_day TEXT NOT NULL,
+            tenant_id TEXT NOT NULL,
+            request_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS openrouter_free_quota_events_no_update
+            BEFORE UPDATE ON openrouter_free_quota_events
+            BEGIN SELECT RAISE(ABORT, 'OpenRouter quota audit is append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS openrouter_free_quota_events_no_delete
+            BEFORE DELETE ON openrouter_free_quota_events
+            BEGIN SELECT RAISE(ABORT, 'OpenRouter quota audit is append-only'); END;
         CREATE TRIGGER IF NOT EXISTS openrouter_free_quota_no_delete
             BEFORE DELETE ON openrouter_free_quota_requests
             BEGIN SELECT RAISE(ABORT, 'OpenRouter quota history is append-only'); END;
@@ -78,9 +92,17 @@ def _allocate(conn, quota_day, capacity):
             (quota_day, slots),
         ).fetchall()
         for row in rows:
+            stamp = _now()
             conn.execute(
                 "UPDATE openrouter_free_quota_requests SET state='reserved',updated_at=? WHERE sequence=? AND state='pending'",
-                (_now(), int(row["sequence"])),
+                (stamp, int(row["sequence"])),
+            )
+            conn.execute(
+                """INSERT INTO openrouter_free_quota_events
+                   (quota_day,tenant_id,request_id,event_type,created_at)
+                   SELECT quota_day,tenant_id,request_id,'allocated',?
+                   FROM openrouter_free_quota_requests WHERE sequence=?""",
+                (stamp, int(row["sequence"])),
             )
     return consumed, int(conn.execute(
         "SELECT COUNT(*) FROM openrouter_free_quota_requests WHERE quota_day=? AND state IN ('reserved','submitted')",
@@ -112,11 +134,18 @@ def reserve_daily_free_request(tenant_id, request_id, capacity, *, quota_day=Non
                 conn.commit()
                 return {"state": "already_requested_today", "allocated": False, "capacity": capacity}
         else:
+            stamp = _now()
             conn.execute(
                 """INSERT INTO openrouter_free_quota_requests
                    (quota_day,tenant_id,request_id,state,requested_at,updated_at)
                    VALUES(?,?,?,'pending',?,?)""",
-                (day, tenant, request, _now(), _now()),
+                (day, tenant, request, stamp, stamp),
+            )
+            conn.execute(
+                """INSERT INTO openrouter_free_quota_events
+                   (quota_day,tenant_id,request_id,event_type,created_at)
+                   VALUES(?,?,?,'requested',?)""",
+                (day, tenant, request, stamp),
             )
         consumed, reserved = _allocate(conn, day, capacity)
         row = conn.execute(
@@ -171,9 +200,16 @@ def transition_daily_free_request(tenant_id, request_id, state, *, quota_day=Non
         if state == "released" and row["state"] != "reserved":
             conn.rollback()
             return False
+        stamp = _now()
         conn.execute(
             "UPDATE openrouter_free_quota_requests SET state=?,updated_at=? WHERE quota_day=? AND tenant_id=? AND request_id=?",
-            (state, _now(), day, tenant, request),
+            (state, stamp, day, tenant, request),
+        )
+        conn.execute(
+            """INSERT INTO openrouter_free_quota_events
+               (quota_day,tenant_id,request_id,event_type,created_at)
+               VALUES(?,?,?,?,?)""",
+            (day, tenant, request, state, stamp),
         )
         if state == "consumed":
             conn.execute(

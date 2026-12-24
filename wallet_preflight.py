@@ -22,6 +22,7 @@ def estimate_task_preflight(
     prompt_overhead_tokens: int = 512,
     occurred_on: str | None = None,
     rate_card: dict | None = None,
+    commercial_policy: dict | None = None,
 ) -> dict:
     """Estimate an upper-bound style task budget without contacting an AI provider.
 
@@ -66,6 +67,7 @@ def estimate_task_preflight(
             output_tokens=output_tokens_per_call,
             occurred_on=pricing_date,
             rate_card=config,
+            commercial_policy=commercial_policy,
         )
         if item["pricing_status"] != "priced":
             return {

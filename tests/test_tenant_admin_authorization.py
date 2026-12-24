@@ -47,6 +47,7 @@ def test_member_cannot_mutate_offices_hr_reviews_lessons_or_delete_tasks(api_cli
         ("GET", "/api/hr/requests", None),
         ("GET", "/api/office-logic/profiles", None),
         ("PUT", "/api/offices/1/logic", {"profile_office_id": "content_creation"}),
+        ("GET", "/api/offices/1/logic/history", None),
         ("POST", "/api/hr/requests/1/approve", {}),
         ("GET", "/api/manager/reviews", None),
         ("POST", "/api/manager/reviews/1/confirm", {"confirm": True}),
@@ -126,6 +127,16 @@ def test_hr_can_bind_versioned_office_logic_and_router_uses_it(api_client):
     )
     assert second.status_code == 200
     assert second.get_json()["version"] == 2
+
+    history = api_client.get(
+        f"/api/offices/{office['id']}/logic/history",
+        headers=headers,
+    )
+    assert history.status_code == 200
+    assert [item["version"] for item in history.get_json()["history"]] == [2, 1]
+    assert {
+        item["profile_office_id"] for item in history.get_json()["history"]
+    } == {"content_creation"}
 
     expected_title = get_agent_profile("content_creation", "executor")["title"]
     prompt = mintora_app.agent_system(

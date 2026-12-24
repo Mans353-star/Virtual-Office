@@ -544,3 +544,73 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
             (approved.get_json()["transaction_id"],),
         ).fetchone()
     assert tx == ("customer_credit", 60000, 2500, "EGP")
+
+
+
+def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
+    api_client, monkeypatch, tmp_path,
+):
+    from datetime import datetime, timezone
+    from platform_usage_ledger import record_usage
+    from wallet_ledger import (
+        approve_topup_request, create_topup_request, record_platform_funding,
+        reserve_wallet_units, transition_wallet_reservation, tenant_wallet_balance,
+    )
+
+    wallet_db = tmp_path / "reconciliation-wallet.sqlite3"
+    usage_db = tmp_path / "reconciliation-usage.sqlite3"
+    monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_db))
+    monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(usage_db))
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    now = datetime.now(timezone.utc).isoformat()
+    record_usage(
+        usage_db, tenant_id="tenant-recon", task_id=9, agent_role="executor",
+        provider="gemini", model="gemini-3.8-flash", input_units=10,
+        output_units=5, total_units=15, usage_source="provider_reported",
+        estimated_cost=0.0001, mintora_total_units=90,
+        pricing_status="priced", occurred_at=now, event_id="recon-provider-event",
+    )
+    record_platform_funding(
+        wallet_db, transaction_id="recon-fund", idempotency_key="recon-fund-key",
+        amount_units=500, amount_minor=5000, currency="EGP",
+        receipt_ref="recon-platform-receipt", actor_user_id="platform-gm",
+    )
+    create_topup_request(
+        wallet_db, request_id="recon-topup", tenant_id="tenant-recon",
+        amount_minor=1000, currency="EGP", receipt_ref="recon-customer-receipt",
+        requested_by="tenant-owner",
+    )
+    approve_topup_request(
+        wallet_db, request_id="recon-topup", amount_units=300,
+        idempotency_key="recon-credit-key", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(
+        wallet_db, "tenant-recon", "tenant-recon:9", 100,
+        task_id=9, agent_role="executor", model="gemini-3.8-flash",
+    )
+    transition_wallet_reservation(wallet_db, "tenant-recon:9", "submitted")
+    transition_wallet_reservation(
+        wallet_db, "tenant-recon:9", "settled",
+        actual_units=90, usage_source="provider_reported",
+    )
+    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["mintora_authenticated"] = True
+        current["tenant_id"] = "legacy"
+        current["tenant_user_id"] = "platform-gm"
+        current["tenant_token_version"] = 0
+        current["tenant_role"] = "superadmin"
+        current["mintora_csrf"] = "wallet-test-csrf"
+
+    before = tenant_wallet_balance(wallet_db, "tenant-recon")["balance_units"]
+    response = api_client.get(
+        "/api/wallet/admin/reconciliation",
+        headers={"Host": "127.0.0.1"},
+    )
+    assert response.status_code == 200
+    row = next(item for item in response.get_json()["rows"] if item["tenant_id"] == "tenant-recon")
+    assert row["provider_reported_units"] == 90
+    assert row["wallet_provider_reported_units"] == 90
+    assert row["difference_units"] == 0
+    assert row["status"] == "MATCH"
+    assert response.get_json()["read_only"] is True
+    assert tenant_wallet_balance(wallet_db, "tenant-recon")["balance_units"] == before

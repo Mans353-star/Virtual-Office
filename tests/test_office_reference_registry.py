@@ -17,7 +17,7 @@ def test_registry_has_fifteen_offices_and_approved_office_references():
     assert "FFmpeg Documentation" in prompt
     assert "quality-pytest" in prompt
     assert approved_references("not-an-office") == []
-    assert len(approved_references("platform_compliance")) == 0
+    assert all(item["reference_id"].startswith("quality-") for item in approved_references("platform_compliance"))
     assert "[CANDIDATE] awesome-design-md" in build_reference_prompt("ui_ux")
 
 
@@ -61,7 +61,7 @@ def test_registry_rejects_duplicate_or_missing_offices(tmp_path):
     registry = load_registry()
     registry["offices"][1]["office_id"] = registry["offices"][0]["office_id"]
     path.write_text(json.dumps(registry), encoding="utf-8")
-    with pytest.raises(ValueError, match="exactly 14"):
+    with pytest.raises(ValueError, match="exactly 15"):
         load_registry(path)
 
 

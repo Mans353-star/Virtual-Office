@@ -1643,6 +1643,16 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             except Exception:
                 app.logger.exception("Unable to record simulated sandbox usage for task %s", task_id)
         return value, "sandbox-mock-v1", []
+    if provider in ("openrouter", "omniroute"):
+        try:
+            policy = load_active_policy()
+            policy_status = tenant_policy_status(str(current_search_tenant_id() or ""))
+        except Exception as exc:
+            raise AIError("تعذر التحقق من اعتماد تعريفة المزود؛ أوقفنا الاتصال.") from exc
+        if not policy.get("configured") or policy.get("pricing_application_enabled") is not True:
+            raise AIError("تنفيذ هذا المزود محجوب حتى اعتماد تعريفة Mintora وربطها بمحرك التسعير والتسوية.")
+        if policy_status.get("acceptance_required"):
+            raise AIError("موافقة مسؤول الحساب على التعريفة المعتمدة مطلوبة قبل تنفيذ المهمة.")
     chain = (chain or build_chain(provider, model))[:1]
     now = time.monotonic()
     ready = [m for m in chain if COOLDOWNS.get((provider, m), 0) <= now]
@@ -2903,7 +2913,12 @@ def _consume_wallet_preflight(data, description, provider, model, task_id=None):
         if str(current_rate_card.get("version") or "unknown") != str(quote.get("rate_version") or "unknown"):
             session.pop("wallet_preflight_quote", None)
             return jsonify(error="تغيرت بطاقة التسعير بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_rate_card_changed"), 409
-        _bind_wallet_policy_snapshot(task_id, current_policy, current_rate_card)
+        if task_id is not None:
+            _bind_wallet_policy_snapshot(task_id, current_policy, current_rate_card)
+        else:
+            session["wallet_policy_snapshot_pending"] = {
+                "policy": current_policy, "rate_card": current_rate_card,
+            }
     except Exception:
         app.logger.exception("Unable to pin task wallet policy snapshot")
         return jsonify(error="تعذر تثبيت إصدار السياسة والتسعير للمهمة؛ لم يبدأ التنفيذ."), 503
@@ -3200,10 +3215,17 @@ def manager_route():
         return jsonify(error="المهمة فاضية"), 400
     if provider not in PROVIDERS:
         return jsonify(error="المزوّد غير معروف: " + provider), 400
-    if provider in VALID_PROVIDERS:
+    if provider == "openrouter":
+        allowed_models = {item["model"] for item in fetch_openrouter_models()}
+    elif provider == "omniroute":
+        allowed_models = {
+            item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
+            if item.strip() and MODEL_ID_RE.fullmatch(item.strip())
+        }
+    else:
         allowed_models = {item["model"] for item in model_catalog() if item["provider"] == provider}
-        if model not in allowed_models:
-            return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
+    if model not in allowed_models:
+        return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
     wallet_denial = _consume_wallet_preflight(
         data, task, provider, model,
     )
@@ -3219,6 +3241,16 @@ def manager_route():
         link_attachments(conn, task_id, attachment_ids)
         att_line = attachments_line(conn, task_id)
         desks = get_active_desks(conn)  # المصدر الوحيد للمكاتب هو قاعدة البيانات
+
+    pending_policy_snapshot = session.pop("wallet_policy_snapshot_pending", None)
+    if pending_policy_snapshot:
+        try:
+            _bind_wallet_policy_snapshot(
+                task_id, pending_policy_snapshot["policy"], pending_policy_snapshot["rate_card"],
+            )
+        except Exception:
+            app.logger.exception("Unable to bind policy snapshot to newly created task %s", task_id)
+            return jsonify(error="تعذر تثبيت إصدار السياسة للمهمة؛ لم يبدأ أي استدعاء للمزود."), 503
 
     if not desks:
         return escalate_unclassified(

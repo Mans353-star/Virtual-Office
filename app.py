@@ -2158,7 +2158,7 @@ def wallet_policy_status():
         else:
             status = tenant_policy_status(tenant_id)
         proposals = list_policy_proposals(limit=50) if admin else []
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
         app.logger.exception("Wallet policy read failed")
         return jsonify(error="تعذر قراءة السياسة التجارية أو سجل الاعتمادات."), 503
     return jsonify(
@@ -2203,8 +2203,9 @@ def wallet_policy_create_proposal():
         proposal_id = create_policy_proposal(
             proposal_payload, str(session.get("tenant_user_id") or "platform-general-manager"),
         )
-    except RuntimeError as exc:
-        return jsonify(error=str(exc)), 503
+    except (OSError, RuntimeError) as exc:
+        app.logger.exception("Wallet policy proposal preparation failed")
+        return jsonify(error=str(exc) or "تعذر تجهيز مقترح السياسة."), 503
     except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 400
     except sqlite3.Error:

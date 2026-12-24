@@ -539,3 +539,69 @@ def admin_release_wallet_reservation(path, *, reservation_id, actor_user_id, rea
         )
         conn.commit()
     return True
+
+
+
+def wallet_reconciliation_summary(path, month):
+    try:
+        parsed = datetime.strptime(str(month), "%Y-%m")
+    except ValueError as exc:
+        raise ValueError("month must use YYYY-MM") from exc
+    if parsed.strftime("%Y-%m") != str(month):
+        raise ValueError("month must use YYYY-MM")
+    if parsed.month == 12:
+        next_month = parsed.replace(year=parsed.year + 1, month=1)
+    else:
+        next_month = parsed.replace(month=parsed.month + 1)
+    start = str(month) + "-01T00:00:00"
+    end = next_month.strftime("%Y-%m") + "-01T00:00:00"
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        rows = conn.execute(
+            """SELECT tenant_id,usage_source,
+                      SUM(actual_units) AS settled_units,
+                      COUNT(*) AS settled_calls
+               FROM wallet_reservations
+               WHERE state='settled' AND updated_at>=? AND updated_at<?
+               GROUP BY tenant_id,usage_source""",
+            (start, end),
+        ).fetchall()
+        pending = conn.execute(
+            """SELECT tenant_id,SUM(reserved_units) AS pending_units,
+                      COUNT(*) AS pending_calls
+               FROM wallet_reservations
+               WHERE state IN ('pending','submitted') AND created_at>=? AND created_at<?
+               GROUP BY tenant_id""",
+            (start, end),
+        ).fetchall()
+        result = {}
+        for row in rows:
+            item = result.setdefault(row["tenant_id"], {
+                "tenant_id": row["tenant_id"],
+                "wallet_provider_reported_units": 0,
+                "wallet_provider_reported_calls": 0,
+                "wallet_estimated_units": 0,
+                "wallet_estimated_calls": 0,
+                "pending_reserved_units": 0,
+                "pending_reservations": 0,
+            })
+            source = row["usage_source"]
+            if source == "provider_reported":
+                item["wallet_provider_reported_units"] += int(row["settled_units"] or 0)
+                item["wallet_provider_reported_calls"] += int(row["settled_calls"] or 0)
+            else:
+                item["wallet_estimated_units"] += int(row["settled_units"] or 0)
+                item["wallet_estimated_calls"] += int(row["settled_calls"] or 0)
+        for row in pending:
+            item = result.setdefault(row["tenant_id"], {
+                "tenant_id": row["tenant_id"],
+                "wallet_provider_reported_units": 0,
+                "wallet_provider_reported_calls": 0,
+                "wallet_estimated_units": 0,
+                "wallet_estimated_calls": 0,
+                "pending_reserved_units": 0,
+                "pending_reservations": 0,
+            })
+            item["pending_reserved_units"] = int(row["pending_units"] or 0)
+            item["pending_reservations"] = int(row["pending_calls"] or 0)
+        return list(result.values())

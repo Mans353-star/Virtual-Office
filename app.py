@@ -30,6 +30,7 @@ from wallet_ledger import (
     WalletInsufficientBalance, tenant_wallet_balance, reserve_wallet_units,
     transition_wallet_reservation, record_platform_funding, create_topup_request,
     list_topup_requests, approve_topup_request, reject_topup_request,
+    tenant_wallet_transactions,
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
@@ -1878,6 +1879,18 @@ def customer_wallet_summary():
         app.logger.exception("Customer wallet usage summary failed for tenant %s", tenant_id)
         return jsonify(error="تعذر تحميل ملخص استهلاك المحفظة."), 503
 
+    try:
+        wallet_units = tenant_wallet_balance(WALLET_DB_PATH, tenant_id)
+        topups = list_topup_requests(
+            WALLET_DB_PATH, tenant_id=tenant_id, limit=30,
+        )
+        wallet_transactions = tenant_wallet_transactions(
+            WALLET_DB_PATH, tenant_id, limit=50,
+        )
+    except Exception:
+        app.logger.exception("Customer wallet ledger read failed for tenant %s", tenant_id)
+        return jsonify(error="تعذر تحميل دفتر المحفظة."), 503
+
     totals = {
         "provider_reported_tokens": 0,
         "provider_reported_mintora_units": 0,
@@ -1911,13 +1924,127 @@ def customer_wallet_summary():
             "available_today": available_tokens,
             "unit": "tokens",
         },
+        wallet_units_ledger={
+            "enabled": True,
+            **wallet_units,
+            "enforced_before_provider_calls": _wallet_ledger_enforced_for_tenant(tenant_id),
+        },
+        topup_requests=topups,
+        wallet_transactions=wallet_transactions,
         financial_ledger={
-            "enabled": False,
+            "enabled": True,
             "balance": None,
             "currency": None,
-            "message": "الرصيد النقدي والشحن والتحويلات المالية غير مفعّلة؛ وحدات Mintora والتوكنز ليست رصيداً نقدياً.",
+            "manual_topup_requests": True,
+            "message": "طلبات الشحن تسجل بمرجع إيصال وتظل معلقة حتى تمويل حساب المنصة ثم اعتماد المدير العام للتحويل. لا يوجد رصيد نقدي آلي أو بوابة دفع.",
         },
     )
+
+
+@app.route("/api/wallet/topup-requests", methods=["GET", "POST"])
+def wallet_topup_requests_api():
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    platform_admin = tenant_id == "legacy" and session.get("tenant_role") == "superadmin"
+    if request.method == "GET":
+        if not tenant_id:
+            return jsonify(error="يلزم تسجيل الدخول."), 401
+        rows = list_topup_requests(
+            WALLET_DB_PATH,
+            tenant_id=None if platform_admin else tenant_id,
+            status=request.args.get("status") or None,
+            limit=request.args.get("limit", 100, type=int),
+        )
+        return jsonify(requests=rows)
+    if platform_admin:
+        return jsonify(error="مدير المنصة لا ينشئ طلب شحن كعميل."), 403
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        request_id = uuid.uuid4().hex
+        create_topup_request(
+            WALLET_DB_PATH, request_id=request_id, tenant_id=tenant_id,
+            amount_minor=data.get("amount_minor"), currency=data.get("currency"),
+            receipt_ref=data.get("receipt_ref"),
+            requested_by=str(session.get("tenant_user_id") or "tenant-admin"),
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    except sqlite3.IntegrityError:
+        return jsonify(error="تعذر تسجيل طلب الشحن؛ تحقق من بيانات الإيصال."), 409
+    return jsonify(ok=True, request_id=request_id, status="pending"), 201
+
+
+def _require_platform_wallet_admin():
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="عمليات دفتر المحفظة المركزي متاحة للمدير العام فقط."), 403
+    return None
+
+
+@app.route("/api/wallet/admin/fund-platform", methods=["POST"])
+def wallet_admin_fund_platform():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        transaction_id = record_platform_funding(
+            WALLET_DB_PATH,
+            transaction_id=uuid.uuid4().hex,
+            idempotency_key=data.get("idempotency_key"),
+            amount_units=data.get("amount_units"),
+            amount_minor=data.get("amount_minor"),
+            currency=data.get("currency"),
+            receipt_ref=data.get("receipt_ref"),
+            actor_user_id=str(session.get("tenant_user_id") or "platform-gm"),
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    except sqlite3.IntegrityError:
+        return jsonify(error="مفتاح العملية مستخدم بالفعل أو بيانات التمويل غير صالحة."), 409
+    return jsonify(ok=True, transaction_id=transaction_id, status="platform_funded"), 201
+
+
+@app.route("/api/wallet/admin/topup-requests/<request_id>/approve", methods=["POST"])
+def wallet_admin_approve_topup(request_id):
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    if data.get("decision") != "approve":
+        return jsonify(error="قرار الاعتماد الصريح مطلوب."), 400
+    try:
+        transaction_id = approve_topup_request(
+            WALLET_DB_PATH, request_id=request_id,
+            amount_units=data.get("amount_units"),
+            idempotency_key=data.get("idempotency_key"),
+            actor_user_id=str(session.get("tenant_user_id") or "platform-gm"),
+        )
+    except WalletInsufficientBalance as exc:
+        return jsonify(error=str(exc), code="platform_wallet_insufficient"), 402
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    except sqlite3.IntegrityError:
+        return jsonify(error="مفتاح العملية مستخدم بالفعل؛ راجع سجل المحفظة قبل إعادة المحاولة."), 409
+    return jsonify(ok=True, transaction_id=transaction_id, status="approved"), 200
+
+
+@app.route("/api/wallet/admin/topup-requests/<request_id>/reject", methods=["POST"])
+def wallet_admin_reject_topup(request_id):
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        reject_topup_request(
+            WALLET_DB_PATH, request_id=request_id,
+            actor_user_id=str(session.get("tenant_user_id") or "platform-gm"),
+            reason=data.get("reason", ""),
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, status="rejected"), 200
 
 
 @app.route("/api/wallet/demo", methods=["GET"])

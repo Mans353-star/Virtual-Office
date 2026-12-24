@@ -494,6 +494,10 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
         current["tenant_id"] = "legacy"
         current["tenant_user_id"] = "platform-gm"
         current["tenant_role"] = "superadmin"
+    all_pending = api_client.get(
+        "/api/wallet/topup-requests?status=pending", headers=headers,
+    ).get_json()["requests"]
+    assert {item["tenant_id"] for item in all_pending} == {"customer-a", "customer-b"}
     denied = api_client.post(
         "/api/wallet/admin/topup-requests/" + request_id + "/approve",
         json={"decision": "approve", "amount_units": 60000, "idempotency_key": "customer-a-credit"},

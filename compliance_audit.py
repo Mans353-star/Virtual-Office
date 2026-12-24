@@ -260,6 +260,13 @@ def export_month(
                FROM task_files WHERE created_at>=? AND created_at<? ORDER BY id""",
             (start, end),
         )
+        office_logic_history = _read_optional_rows(
+            db_path,
+            """SELECT office_id,profile_office_id,version,approved_by,created_at
+               FROM office_logic_binding_history
+               WHERE created_at>=? AND created_at<? ORDER BY version""",
+            (start, end),
+        )
         prefix = f"tenants/{tenant_id}"
         payloads[f"{prefix}/audit-events.jsonl"] = _jsonl(events)
         payloads[f"{prefix}/task-events.csv"] = _csv_bytes(task_events)
@@ -267,15 +274,17 @@ def export_month(
         payloads[f"{prefix}/quality-evaluations.csv"] = _csv_bytes(quality)
         payloads[f"{prefix}/storage-exports.csv"] = _csv_bytes(storage_exports)
         payloads[f"{prefix}/file-events.csv"] = _csv_bytes(file_events)
+        payloads[f"{prefix}/office-logic-history.csv"] = _csv_bytes(office_logic_history)
         event_count += (
             len(events) + len(task_events) + len(approvals) + len(quality)
-            + len(storage_exports) + len(file_events)
+            + len(storage_exports) + len(file_events) + len(office_logic_history)
         )
         tenant_manifest.append({
             "tenant_id": tenant_id, "tenant_name": tenant_name,
             "api_events": len(events), "task_events": len(task_events),
             "human_approvals": len(approvals), "quality_evaluations": len(quality),
             "storage_exports": len(storage_exports), "file_events": len(file_events),
+            "office_logic_changes": len(office_logic_history),
             "audit_chain_valid": verify_audit_chain(events),
             "audit_chain_anchor": events[0]["previous_hash"] if events else None,
         })

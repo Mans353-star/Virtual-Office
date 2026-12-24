@@ -268,6 +268,10 @@ def admin_usage_summary():
         rows = platform_usage_month_summary(PLATFORM_USAGE_DB_PATH, month, include_simulated=True)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
+    tenant_names = {item["id"]: item["name"] for item in list_tenants(TENANT_REGISTRY_PATH)}
+    tenant_names["legacy"] = "إدارة منصة MINTORA"
+    for row in rows:
+        row["tenant_name"] = tenant_names.get(row["tenant_id"], "عميل غير معروف")
     return jsonify(month=month, records=rows, simulated_included=True)
 
 
@@ -277,7 +281,11 @@ def admin_usage_monthly_export():
         return jsonify(error="تصدير استهلاك المنصة متاح لحساب الإدارة العامة فقط."), 403
     month = (request.args.get("month") or "").strip()
     try:
-        archive, manifest = create_platform_usage_archive(PLATFORM_USAGE_DB_PATH, month)
+        tenant_names = {item["id"]: item["name"] for item in list_tenants(TENANT_REGISTRY_PATH)}
+        tenant_names["legacy"] = "إدارة منصة MINTORA"
+        archive, manifest = create_platform_usage_archive(
+            PLATFORM_USAGE_DB_PATH, month, tenant_names=tenant_names,
+        )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     filename = f"mintora-usage-{month}.zip"
@@ -299,7 +307,11 @@ def admin_compliance_monthly_export():
                 TENANT_REGISTRY_PATH, TENANT_DATA_DIR, workdir, month,
                 legacy_db_path=DB_PATH,
             )
-            usage_bytes, usage_manifest = create_platform_usage_archive(PLATFORM_USAGE_DB_PATH, month)
+            tenant_names = {item["id"]: item["name"] for item in list_tenants(TENANT_REGISTRY_PATH)}
+            tenant_names["legacy"] = "إدارة منصة MINTORA"
+            usage_bytes, usage_manifest = create_platform_usage_archive(
+                PLATFORM_USAGE_DB_PATH, month, tenant_names=tenant_names,
+            )
             with open(operations["path"], "rb") as operations_file:
                 operations_bytes = operations_file.read()
             bundle_manifest = {

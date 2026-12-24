@@ -25,6 +25,7 @@ from provider_usage_capture import clear_provider_usage, capture_provider_usage,
 from platform_usage_ledger import record_usage as record_platform_usage
 from platform_usage_routes import create_platform_usage_blueprint
 from platform_token_pricing import calculate_usage_pricing, load_rate_card
+from wallet_preflight import estimate_task_preflight
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -1869,6 +1870,139 @@ def demo_wallet_summary():
     return jsonify(payload)
 
 
+def _wallet_demo_enabled_for_session():
+    environment = os.environ.get("MINTORA_ENV", "production").strip().lower()
+    demo_enabled = os.environ.get("MINTORA_DEMO_MODE", "false").strip().lower() == "true"
+    demo_tenant_id = os.environ.get("MINTORA_DEMO_TENANT_ID", "").strip()
+    return (
+        environment in ("development", "test", "testing")
+        and demo_enabled
+        and bool(demo_tenant_id)
+        and session.get("tenant_id") == demo_tenant_id
+    )
+
+
+def _wallet_default_model(provider):
+    return {
+        "gemini": GEMINI_MODEL,
+        "openai": OPENAI_MODEL,
+        "claude": CLAUDE_MODEL,
+    }.get(provider)
+
+
+def _wallet_resolve_preflight_target(data):
+    office = None
+    desk_id = data.get("desk_id")
+    skill = data.get("skill")
+    if desk_id:
+        with db() as conn:
+            office = check_office_exists(conn, desk_id=int(desk_id))
+    elif skill and skill in SKILLS:
+        with db() as conn:
+            office = check_office_exists(conn, specialty=SKILLS[skill]["office"])
+    if office:
+        provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
+        model = str(office.get("model") or _wallet_default_model(provider) or "")
+    else:
+        provider = str(data.get("provider") or DEFAULT_PROVIDER).lower()
+        model = str(_wallet_default_model(provider) or "")
+    if provider not in PROVIDERS or not model:
+        raise ValueError("تعذر تحديد المزوّد والموديل المعتمدين للمهمة.")
+    return provider, model
+
+
+@app.route("/api/wallet/preflight", methods=["POST"])
+def wallet_preflight():
+    """Create a short-lived demo-only estimate before a task can start."""
+    if not _wallet_demo_enabled_for_session():
+        return jsonify(enabled=False, mode="disabled")
+    data = request.get_json(silent=True) or {}
+    description = (data.get("description") or "").strip() or "مهمة على الملفات المرفقة"
+    try:
+        provider, model = _wallet_resolve_preflight_target(data)
+        output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
+        estimate = estimate_task_preflight(
+            provider=provider, model=model, description=description,
+            output_tokens_per_call=output_tokens, estimated_calls=9,
+        )
+        balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+        if balance < 0:
+            raise ValueError("رصيد المحفظة التجريبية لا يمكن أن يكون سالباً.")
+    except (ValueError, AIError) as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Wallet preflight estimate failed")
+        return jsonify(error="تعذر حساب تقدير المحفظة؛ لم تبدأ المهمة."), 503
+    units = estimate.get("mintora_total_units")
+    can_start = estimate.get("pricing_status") == "priced" and units is not None and units <= balance
+    quote_id = token_urlsafe(24)
+    session["wallet_preflight_quote"] = {
+        "quote_id": quote_id,
+        "description_sha256": hashlib.sha256(description.encode("utf-8")).hexdigest(),
+        "provider": provider,
+        "model": model,
+        "can_start": bool(can_start),
+        "expires_at": time.time() + 300,
+        "confirmed": False,
+    }
+    return jsonify(
+        enabled=True, mode="demo_preflight", quote_id=quote_id,
+        estimate=estimate, balance=balance,
+        remaining_after_estimate=max(0, balance - units) if units is not None else None,
+        can_start=bool(can_start),
+        requires_confirmation=True,
+    )
+
+
+@app.route("/api/wallet/preflight/confirm", methods=["POST"])
+def confirm_wallet_preflight():
+    if not _wallet_demo_enabled_for_session():
+        return jsonify(enabled=False, mode="disabled")
+    data = request.get_json(silent=True) or {}
+    quote = session.get("wallet_preflight_quote") or {}
+    if not quote or quote.get("quote_id") != data.get("quote_id"):
+        return jsonify(error="تقدير المحفظة غير موجود أو انتهت صلاحيته."), 409
+    if quote.get("expires_at", 0) < time.time():
+        session.pop("wallet_preflight_quote", None)
+        return jsonify(error="انتهت صلاحية تقدير المحفظة؛ أعد حسابه قبل البدء."), 409
+    if data.get("accepted") is not True:
+        session.pop("wallet_preflight_quote", None)
+        return jsonify(error="تم إلغاء المهمة قبل التنفيذ.", code="wallet_preflight_declined"), 409
+    if not quote.get("can_start"):
+        return jsonify(error="الرصيد التجريبي لا يكفي للتقدير الحالي.", code="insufficient_wallet_balance"), 402
+    quote["confirmed"] = True
+    session["wallet_preflight_quote"] = quote
+    return jsonify(ok=True, confirmed=True)
+
+
+def _consume_demo_wallet_preflight(data, description, provider, model):
+    if not _wallet_demo_enabled_for_session():
+        return None
+    quote = session.get("wallet_preflight_quote") or {}
+    expected_hash = hashlib.sha256(str(description).encode("utf-8")).hexdigest()
+    valid = (
+        quote.get("quote_id")
+        and quote.get("quote_id") == data.get("wallet_quote_id")
+        and quote.get("description_sha256") == expected_hash
+        and quote.get("provider") == provider
+        and quote.get("model") == model
+        and quote.get("confirmed") is True
+        and quote.get("expires_at", 0) >= time.time()
+    )
+    if not valid:
+        return jsonify(
+            error="اعرض تقدير الرصيد ووافق عليه قبل بدء المهمة.",
+            code="wallet_preflight_required",
+        ), 428
+    if not quote.get("can_start"):
+        return jsonify(
+            error="الرصيد التجريبي لا يكفي لبدء المهمة.",
+            code="insufficient_wallet_balance",
+        ), 402
+    session.pop("wallet_preflight_quote", None)
+    return None
+
+
 @app.route("/api/office-logic/profiles", methods=["GET"])
 def list_office_logic_profiles_api():
     denied = require_office_admin()
@@ -2129,6 +2263,11 @@ def manager_route():
         return jsonify(error="المهمة فاضية"), 400
     if provider not in PROVIDERS:
         return jsonify(error="المزوّد غير معروف: " + provider), 400
+    wallet_denial = _consume_demo_wallet_preflight(
+        data, task, provider, _wallet_default_model(provider),
+    )
+    if wallet_denial:
+        return wallet_denial
 
     # 1) توثيق وصول الأمر (بالتاريخ والوقت) قبل أي تحليل
     with db() as conn:
@@ -4188,6 +4327,13 @@ def create_task_for_office():
             return jsonify(error="المكتب مش موجود"), 404
         if office.get("slug") == "platform_compliance" and (session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin"):
             return jsonify(error="المكتب الداخلي متاح لحساب الإدارة العامة فقط."), 403
+        wallet_provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
+        wallet_model = str(office.get("model") or _wallet_default_model(wallet_provider) or "")
+        wallet_denial = _consume_demo_wallet_preflight(
+            data, description, wallet_provider, wallet_model,
+        )
+        if wallet_denial:
+            return wallet_denial
         task_id = create_task_row(conn, description, desk_id, "أُرسلت مباشرة من الواجهة", "routed")
         log_event(conn, task_id, "received", "مدير النظام", "وصل أمر جديد: " + description[:300])
         log_event(conn, task_id, "routed", "مدير النظام", f"موجّه يدوياً من الواجهة إلى مكتب ({office['specialty']})")

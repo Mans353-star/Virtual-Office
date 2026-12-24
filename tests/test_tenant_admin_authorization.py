@@ -49,6 +49,7 @@ def test_member_cannot_mutate_offices_hr_reviews_lessons_or_delete_tasks(api_cli
         ("GET", "/api/manager/reviews", None),
         ("POST", "/api/manager/reviews/1/confirm", {"confirm": True}),
         ("POST", "/api/learning/lessons", {"lesson": "درس غير مصرح"}),
+        ("POST", "/api/voice", {"text": "أسلوب مشترك غير مصرح"}),
         ("DELETE", "/api/tasks/1", {}),
     ]
     for method, path, payload in requests:

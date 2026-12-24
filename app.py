@@ -2157,6 +2157,8 @@ def wallet_policy_status():
             status = {"policy": load_active_policy(), "accepted": True, "acceptance_required": False}
         else:
             status = tenant_policy_status(tenant_id)
+        role = str(session.get("tenant_role") or "")
+        can_submit = admin or (tenant_id != "legacy" and role in ("owner", "admin"))
         proposals = list_policy_proposals(limit=50) if admin else []
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         app.logger.exception("Wallet policy read failed")
@@ -2167,14 +2169,18 @@ def wallet_policy_status():
         acceptance_required=status["acceptance_required"],
         proposals=proposals,
         can_manage=admin,
+        can_submit=can_submit,
     )
 
 
 @app.route("/api/wallet/policy/proposals", methods=["POST"])
 def wallet_policy_create_proposal():
-    denied = _require_platform_wallet_admin()
-    if denied:
-        return denied
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    role = str(session.get("tenant_role") or "")
+    platform_admin = tenant_id == "legacy" and role == "superadmin"
+    tenant_admin = bool(tenant_id and tenant_id != "legacy" and role in ("owner", "admin"))
+    if not (platform_admin or tenant_admin):
+        return jsonify(error="إرسال مقترح التعريفة متاح لمدير الحساب أو المدير العام فقط."), 403
     data = request.get_json(silent=True) or {}
     try:
         proposal_payload = dict(data)
@@ -2200,9 +2206,11 @@ def wallet_policy_create_proposal():
             proposal_payload["previous_model_price_snapshot"] = [
                 item for item in previous if isinstance(item, dict) and item.get("model") in openrouter_ids
             ]
-        proposal_id = create_policy_proposal(
-            proposal_payload, str(session.get("tenant_user_id") or "platform-general-manager"),
+        actor_id = (
+            "platform-general-manager:" + str(session.get("tenant_user_id") or "owner")
+            if platform_admin else tenant_id + ":" + str(session.get("tenant_user_id") or "tenant-admin")
         )
+        proposal_id = create_policy_proposal(proposal_payload, actor_id)
     except (OSError, RuntimeError) as exc:
         app.logger.exception("Wallet policy proposal preparation failed")
         return jsonify(error=str(exc) or "تعذر تجهيز مقترح السياسة."), 503

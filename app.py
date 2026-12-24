@@ -1591,7 +1591,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         elif "headline" in schema or agent_role == "communicator":
             raw = {"headline": "اكتملت المراجعة التجريبية", "message": "تم تجهيز النتيجة داخل بيئة الاختبار."}
         elif "passed" in schema or "score" in schema or agent_role == "monitor":
-            raw = {"passed": True, "score": 96, "issues": "", "root_cause": ""}
+            raw = {"passed": True, "score": 96, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "", "root_cause": ""}
         elif "approved" in schema or agent_role == "supervisor":
             raw = {"approved": True, "notes": "اعتماد تجريبي من وكيل الاختبار."}
         elif '"tools"' in schema:

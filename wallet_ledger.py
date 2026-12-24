@@ -12,6 +12,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 
+MAX_LEDGER_AMOUNT = 10**15
+
+
 class WalletInsufficientBalance(ValueError):
     """Raised when an account cannot cover a requested reservation or transfer."""
 

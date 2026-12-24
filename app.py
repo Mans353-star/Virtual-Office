@@ -1626,7 +1626,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
     ready = [m for m in chain if COOLDOWNS.get((provider, m), 0) <= now]
     attempts, last_err = [], "غير معروف"
     for m in ready or chain:
-        reservation_id, submitted = None, False
+        reservation_id, ai_submitted, provider_called = None, False, False
         wallet_reservation_id, wallet_reserved_units = None, None
         wallet_actual_units, wallet_submitted = None, False
         try:
@@ -1655,13 +1655,14 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 kw["max_output_tokens"] = output_tokens
             if not transition_ai_reservation(reservation_id, "submitted", expected_state="pending"):
                 raise AIError("تعذر تثبيت حجز محاولة المزود؛ أُوقف الطلب لمنع التكرار.")
-            submitted = True
+            ai_submitted = True
             if wallet_reservation_id:
                 if not transition_wallet_reservation(
                     WALLET_DB_PATH, wallet_reservation_id, "submitted",
                 ):
                     raise AIError("تعذر تثبيت حجز وحدات المحفظة؛ أوقفنا استدعاء المزود.")
                 wallet_submitted = True
+            provider_called = True
             clear_provider_usage()
             response_text = provider_fn(system, user, **kw)
             native_usage = consume_provider_usage()
@@ -1712,13 +1713,16 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 raise ValueError("رد فاضي")
             return value, m, attempts
         except WalletInsufficientBalance as e:
-            if wallet_reservation_id and not wallet_submitted:
+            if wallet_reservation_id and not provider_called:
                 transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
-            if reservation_id is not None and not submitted:
-                transition_ai_reservation(reservation_id, "released", expected_state="pending")
+            if reservation_id is not None:
+                transition_ai_reservation(
+                    reservation_id, "released",
+                    expected_state="submitted" if ai_submitted else "pending",
+                )
             raise AIError(str(e)) from e
         except AIError:
-            if wallet_reservation_id and not wallet_submitted:
+            if wallet_reservation_id and not provider_called:
                 transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
             elif wallet_reservation_id and wallet_actual_units:
                 transition_wallet_reservation(
@@ -1726,8 +1730,8 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     actual_units=wallet_actual_units, usage_source="provider_reported",
                 )
             if reservation_id is not None:
-                transition_ai_reservation(reservation_id, "charged" if submitted else "released",
-                                           expected_state="submitted" if submitted else "pending")
+                transition_ai_reservation(reservation_id, "charged" if provider_called else "released",
+                                           expected_state="submitted" if ai_submitted else "pending")
             raise
         except Exception as e:
             if wallet_reservation_id and not wallet_submitted:

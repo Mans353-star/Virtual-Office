@@ -300,7 +300,8 @@ def admin_compliance_monthly_export():
                 legacy_db_path=DB_PATH,
             )
             usage_bytes, usage_manifest = create_platform_usage_archive(PLATFORM_USAGE_DB_PATH, month)
-            operations_bytes = open(operations["path"], "rb").read()
+            with open(operations["path"], "rb") as operations_file:
+                operations_bytes = operations_file.read()
             bundle_manifest = {
                 "schema_version": 1, "month": month,
                 "operations_archive_sha256": hashlib.sha256(operations_bytes).hexdigest(),
@@ -315,7 +316,7 @@ def admin_compliance_monthly_export():
                 archive.writestr("usage.zip", usage_bytes)
                 archive.writestr(
                     "bundle-manifest.json",
-                    json.dumps(bundle_manifest, ensure_ascii=False, indent=2) + "\\n",
+                    json.dumps(bundle_manifest, ensure_ascii=False, indent=2) + "\n",
                 )
             bundle.seek(0)
             response = send_file(

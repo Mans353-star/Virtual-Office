@@ -457,7 +457,7 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
                 )
             conn.commit()
             return {"proposal_id": str(proposal_id), "status": status, "policy_version": version}
-        except BaseException:
+        except Exception:
             try:
                 conn.rollback()
             except Exception:
@@ -477,7 +477,7 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
 
 def tenant_policy_status(tenant_id, *, file_path=None, db_path=None):
     tenant = str(tenant_id or "").strip()
-    policy = load_active_policy(file_path)
+    policy = load_active_policy(file_path, db_path=db_path)
     if not tenant or not policy.get("configured"):
         return {"policy": policy, "accepted": not policy.get("configured"), "acceptance_required": False}
     if not policy.get("requires_customer_acceptance"):

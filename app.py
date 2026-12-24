@@ -67,6 +67,7 @@ app.config.update(
 TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"))
 TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(TENANT_DATA_DIR, "registry.sqlite3"))
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
+_EXPECTED_PIPELINE_FAILURE = ContextVar("mintora_expected_pipeline_failure", default=False)
 init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
 
 
@@ -3014,7 +3015,13 @@ def run_pipeline(task_id, initial_reservation_id=None):
         release_pending_ai_reservations(task_id)
         return True, ""
     except Exception as e:
-        app.logger.exception("فشل مسار المكتب")
+        if _EXPECTED_PIPELINE_FAILURE.get():
+            app.logger.warning(
+                "اختبار سلبي متوقع: فشل جميع مزودات الاختبار وتم تسجيل pipeline_failed: %s",
+                e,
+            )
+        else:
+            app.logger.exception("فشل مسار المكتب")
         release_pending_ai_reservations(task_id)
         with db() as conn:
             conn.execute("UPDATE tasks SET status='new', stage='failed', progress=0 WHERE id=?", (task_id,))
@@ -5190,9 +5197,11 @@ def run_tests():
             raise RuntimeError("503 unavailable")
 
         PROVIDERS["gemini"] = down
+        expected_failure_token = _EXPECTED_PIPELINE_FAILURE.set(True)
         try:
             r = client.post(f"/api/tasks/{first_task}/run", json={"wait": True})
         finally:
+            _EXPECTED_PIPELINE_FAILURE.reset(expected_failure_token)
             PROVIDERS["gemini"] = orig_gemini
             COOLDOWNS.clear()
         assert r.status_code == 502 and get_task(first_task)["stage"] == "failed"

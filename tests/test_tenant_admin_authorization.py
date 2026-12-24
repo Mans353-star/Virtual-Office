@@ -250,3 +250,24 @@ def test_failed_login_is_audited_without_plaintext_username_or_password(api_clie
     assert row["actor_email"].startswith("sha256:")
     assert username not in row["actor_email"]
     assert row["status_code"] == 401
+
+
+def test_tenant_owner_cannot_access_platform_wallet_admin_operations(api_client):
+    set_role(api_client, "owner")
+    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["tenant_id"] = "tenant-customer-a"
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    requests = [
+        ("GET", "/api/wallet/admin/summary", None),
+        ("GET", "/api/wallet/admin/reservations", None),
+        ("GET", "/api/wallet/admin/reconciliation", None),
+        ("POST", "/api/wallet/admin/fund-platform", {}),
+        ("POST", "/api/wallet/admin/topup-requests/not-a-real-request/approve", {}),
+        ("POST", "/api/wallet/admin/topup-requests/not-a-real-request/reject", {}),
+        ("POST", "/api/wallet/admin/reservations/not-a-real-reservation/release", {}),
+    ]
+    for method, path, payload in requests:
+        response = api_client.open(path, method=method, json=payload, headers=headers)
+        assert response.status_code == 403, (
+            f"tenant owner {method} {path} returned {response.status_code}, expected 403"
+        )

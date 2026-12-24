@@ -259,7 +259,7 @@ def test_simple_task_uses_sampled_light_qa_for_fifteen_percent_bucket(tmp_path, 
     }
     result, roles, rendered = _run_pipeline_with_fake_agents(
         tmp_path, monkeypatch, task_id, plan,
-        [{"passed": True, "score": 90, "issues": "", "root_cause": ""}],
+        [{"passed": True, "score": 90, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "", "root_cause": ""}],
     )
     assert result == (True, "")
     assert [role for role, _stage in roles] == ["manager", "executor", "monitor", "supervisor"]
@@ -276,8 +276,8 @@ def test_medium_task_requires_full_qa_minimum_score_before_approval(tmp_path, mo
         tmp_path, monkeypatch, 901,
         plan,
         [
-            {"passed": True, "score": 85, "issues": "تفصيل ناقص", "root_cause": "بيانات غير مكتملة"},
-            {"passed": True, "score": 92, "issues": "", "root_cause": ""},
+            {"passed": True, "score": 85, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "تفصيل ناقص", "root_cause": "بيانات غير مكتملة"},
+            {"passed": True, "score": 92, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "", "root_cause": ""},
         ],
     )
     assert result == (True, "")
@@ -319,7 +319,7 @@ def test_critical_task_cannot_use_direct_bypass_or_auto_approve(tmp_path, monkey
     }
     result, roles, rendered = _run_pipeline_with_fake_agents(
         tmp_path, monkeypatch, 1901, plan,
-        [{"passed": True, "score": 95, "issues": "", "root_cause": ""}],
+        [{"passed": True, "score": 95, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "", "root_cause": ""}],
     )
     assert result == (True, "")
     assert [role for role, _stage in roles] == [
@@ -402,9 +402,9 @@ def test_critical_task_with_failed_qa_is_blocked_before_human_approval(tmp_path,
     result, _roles, rendered = _run_pipeline_with_fake_agents(
         tmp_path, monkeypatch, 1902, plan,
         [
-            {"passed": False, "score": 55, "issues": "مخاطر غير محلولة", "root_cause": "بيانات ناقصة"},
-            {"passed": False, "score": 60, "issues": "ما زالت المخاطر قائمة", "root_cause": "بيانات ناقصة"},
-            {"passed": False, "score": 58, "issues": "لم يتحقق حد الجودة", "root_cause": "بيانات ناقصة"},
+            {"passed": False, "score": 55, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "مخاطر غير محلولة", "root_cause": "بيانات ناقصة"},
+            {"passed": False, "score": 60, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "ما زالت المخاطر قائمة", "root_cause": "بيانات ناقصة"},
+            {"passed": False, "score": 58, "hallucination_flag": False, "critical_error": False, "evidence": "تمت مراجعة المخرج التجريبي.", "issues": "لم يتحقق حد الجودة", "root_cause": "بيانات ناقصة"},
         ],
     )
     assert result == (True, "")

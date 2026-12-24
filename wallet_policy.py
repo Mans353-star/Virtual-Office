@@ -219,11 +219,70 @@ def list_policy_proposals(*, db_path=None, limit=50):
         conn.close()
 
 
+def _fsync_directory(directory):
+    try:
+        fd = os.open(str(directory), getattr(os, "O_DIRECTORY", 0) | os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _atomic_write_policy(target, content, mode=0o600):
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temp_name = tempfile.mkstemp(prefix=".mintora-policy-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp_name, mode)
+        os.replace(temp_name, target)
+        _fsync_directory(target.parent)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+
+
+def _restore_policy_file(target, previous_bytes, previous_mode):
+    target = Path(target)
+    if previous_bytes is None:
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
+        _fsync_directory(target.parent)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temp_name = tempfile.mkstemp(prefix=".mintora-policy-restore-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(previous_bytes)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp_name, previous_mode or 0o600)
+        os.replace(temp_name, target)
+        _fsync_directory(target.parent)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+
+
 def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=None, db_path=None):
     actor = str(actor_user_id or "").strip()
-    if not actor:
-        raise ValueError("هوية المدير العام مطلوبة.")
+    if not actor or not isinstance(approve, bool):
+        raise ValueError("هوية المدير العام وقرار الاعتماد مطلوبان.")
     conn = _connect(db_path)
+    published_target = None
+    previous_policy_bytes = None
+    previous_policy_mode = 0o600
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -233,8 +292,10 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
         if not row or row["status"] != "pending_gm":
             raise ValueError("طلب السياسة غير موجود أو سبق اتخاذ قرار بشأنه.")
         version = None
+        policy = None
         if approve:
-            active = load_active_policy(file_path)
+            target = Path(file_path) if file_path else policy_path()
+            active = load_active_policy(target)
             version = int(active.get("version") or 0) + 1
             payload = json.loads(row["payload_json"])
             priced_models = {
@@ -260,40 +321,53 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
                 "approved_at": _now(),
                 "source": "general_manager_approval",
             }
-            target = Path(file_path) if file_path else policy_path()
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd, temp_name = tempfile.mkstemp(prefix=".mintora-policy-", dir=str(target.parent))
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump(policy, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                    handle.write("\n")
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.chmod(temp_name, 0o600)
-                os.replace(temp_name, target)
-            finally:
-                try:
-                    os.unlink(temp_name)
-                except FileNotFoundError:
-                    pass
+                previous_policy_bytes = target.read_bytes()
+                previous_policy_mode = target.stat().st_mode & 0o777
+            except FileNotFoundError:
+                previous_policy_bytes = None
+            serialized_policy = json.dumps(
+                policy, ensure_ascii=False, indent=2, sort_keys=True,
+            ) + "\\n"
+            _atomic_write_policy(target, serialized_policy, 0o600)
+            published_target = target
+
         status = "approved" if approve else "rejected"
         decided_at = _now()
-        conn.execute(
-            "UPDATE wallet_policy_proposals SET status=?,decided_by=?,decided_at=?,policy_version=? WHERE proposal_id=?",
+        cursor = conn.execute(
+            """UPDATE wallet_policy_proposals
+               SET status=?,decided_by=?,decided_at=?,policy_version=?
+               WHERE proposal_id=? AND status='pending_gm'""",
             (status, actor, decided_at, version, str(proposal_id)),
         )
+        if cursor.rowcount != 1:
+            raise RuntimeError("تعذر تثبيت قرار السياسة؛ لم يعد الطلب معلقًا.")
         conn.execute(
             """INSERT INTO wallet_policy_audit_events
                (proposal_id,event_type,actor_user_id,details_json,created_at)
                VALUES(?, 'proposal_' || ?, ?, ?, ?)""",
-            (str(proposal_id), status, actor,
-             json.dumps({"policy_version": version, "policy_version_id": policy.get("policy_version_id") if approve else None}, sort_keys=True),
-             decided_at),
+            (
+                str(proposal_id), status, actor,
+                json.dumps({
+                    "policy_version": version,
+                    "policy_version_id": policy.get("policy_version_id") if approve else None,
+                }, sort_keys=True),
+                decided_at,
+            ),
         )
         conn.commit()
         return {"proposal_id": str(proposal_id), "status": status, "policy_version": version}
     except Exception:
         conn.rollback()
+        if published_target is not None:
+            try:
+                _restore_policy_file(
+                    published_target, previous_policy_bytes, previous_policy_mode,
+                )
+            except Exception as restore_error:
+                raise RuntimeError(
+                    "فشل تثبيت قرار السياسة وتعذرت استعادة الملف السابق؛ يلزم فحص يدوي قبل أي تنفيذ مالي."
+                ) from restore_error
         raise
     finally:
         conn.close()

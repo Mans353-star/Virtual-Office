@@ -92,3 +92,24 @@ def test_demo_wallet_is_never_exposed_in_production(api_client, monkeypatch, tmp
 
     assert response.status_code == 200
     assert response.get_json() == {"enabled": False, "mode": "disabled"}
+
+
+
+def test_demo_wallet_fails_closed_when_environment_is_unspecified(
+    api_client, monkeypatch, tmp_path,
+):
+    monkeypatch.delenv("MINTORA_ENV", raising=False)
+    monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app,
+        "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
+    )
+    _set_demo_session(api_client, "demo-tenant-123")
+
+    response = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
+
+    assert response.status_code == 200
+    assert response.get_json() == {"enabled": False, "mode": "disabled"}

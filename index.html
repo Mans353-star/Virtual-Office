@@ -35,6 +35,7 @@
       <button data-page="log">📜 سجل التشغيل</button>
       <button data-page="reviews">🧭 مراجعة المدير</button>
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
+      <button data-page="platform-usage" id="platformUsageNav" class="hidden">📊 استهلاك المنصة</button>
     </nav>
     <section id="walletPanel" class="wallet-panel hidden" aria-live="polite">
       <h3>محفظة التوكنز</h3>
@@ -128,6 +129,15 @@
     <section id="log" class="page"><div class="toolbar"><select id="logTask" class="select-control"></select></div><div class="panel" id="logList"></div></section>
     <section id="reviews" class="page"><div id="reviewsList"></div></section>
     <section id="hr" class="page"><div id="hrList"></div></section>
+    <section id="platform-usage" class="page">
+      <div class="panel">
+        <div class="toolbar toolbar--responsive">
+          <div><h3 class="heading-reset">مراقبة استهلاك المنصة</h3><p class="hint">عرض إداري فقط. القيم المحاكاة منفصلة عن استهلاك المزود الحقيقي.</p></div>
+          <div class="usage-controls"><label for="usageMonth">الشهر</label><input id="usageMonth" type="month"><button class="secondary" id="usageRefreshBtn" type="button">تحديث</button><a class="btn primary" id="usageArchiveLink" href="#" download>تنزيل أرشيف الشهر</a></div>
+        </div>
+        <div id="platformUsageSummary" class="usage-summary"><div class="empty">جاري تحميل سجل الاستهلاك...</div></div>
+      </div>
+    </section>
   </main>
 </div>
 </div>

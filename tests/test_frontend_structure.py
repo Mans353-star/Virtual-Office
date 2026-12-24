@@ -52,4 +52,6 @@ def test_wallet_office_frontend_uses_server_review_and_stays_inside_wallet_page(
     assert 'data-page="walletOffice"' not in nav
     assert "walletSummaryData?.wallet_office_review" in js
     assert "officeReview.metrics?.provider_tokens" in js
+    assert "officeReview.ledger_review?.provider_reported_debits_units" in js
+    assert "officeReview.ledger_review?.available_units" in js
     assert "automatic_model_switch" not in js

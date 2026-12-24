@@ -8,3 +8,8 @@ ENV_FILE = os.path.join(PROJECT_DIR, ".env")
 
 # Existing shell/host variables always take precedence over local .env values.
 load_dotenv(ENV_FILE, override=False)
+
+# Configure an explicitly opted-in disposable sandbox before any module reads DB paths.
+from sandbox_runtime import configure_sandbox_environment
+
+configure_sandbox_environment()

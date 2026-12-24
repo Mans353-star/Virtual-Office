@@ -17,7 +17,6 @@ import tempfile
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
 
 _TENANT_ID = re.compile(r"^[a-f0-9]{32}$")
 
@@ -258,7 +257,11 @@ def export_month(
                 archive.writestr(name, data)
         final_path = destination / archive_name
         os.replace(temp_name, final_path)
-        archive_hash = hashlib.sha256(final_path.read_bytes()).hexdigest()
+        digest = hashlib.sha256()
+        with final_path.open("rb") as archive_file:
+            for chunk in iter(lambda: archive_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        archive_hash = digest.hexdigest()
         checksum_path = destination / f"{archive_name}.sha256"
         checksum_tmp = checksum_path.with_suffix(checksum_path.suffix + ".tmp")
         checksum_tmp.write_text(f"{archive_hash}  {archive_name}\n", encoding="ascii")

@@ -31,6 +31,10 @@ def _connect(path=None):
     target = Path(path) if path else state_path()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     conn = sqlite3.connect(str(target), timeout=15)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript("""

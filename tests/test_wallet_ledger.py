@@ -260,10 +260,14 @@ def test_wallet_rejects_fractional_and_boolean_financial_amounts(tmp_path):
 def test_wallet_reservation_pins_policy_version_immutably(tmp_path):
     path = tmp_path / "wallet.sqlite3"
     _fund_platform(path, units=100)
-    from wallet_ledger import transfer_platform_units
-    transfer_platform_units(
-        path, transaction_id="policy-credit", idempotency_key="policy-credit",
-        tenant_id="tenant-policy", amount_units=50, actor_user_id="platform-gm",
+    create_topup_request(
+        path, request_id="policy-topup", tenant_id="tenant-policy",
+        amount_minor=1000, currency="USD", receipt_ref="mock-policy-receipt",
+        requested_by="tenant-owner",
+    )
+    approve_topup_request(
+        path, request_id="policy-topup", amount_units=50,
+        idempotency_key="policy-credit", actor_user_id="platform-gm",
     )
     reserve_wallet_units(
         path, "tenant-policy", "reservation-policy-1", 10,

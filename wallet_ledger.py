@@ -1,0 +1,421 @@
+"""Append-only Mintora unit ledger with tenant isolation and manual funding approval.
+
+This module never contacts a payment provider. External deposits and customer transfers
+are recorded only after an authorized platform operator confirms the receipt.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+
+
+class WalletInsufficientBalance(ValueError):
+    """Raised when an account cannot cover a requested reservation or transfer."""
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _connect(path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    conn = sqlite3.connect(path, timeout=15, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_wallet_ledger(path):
+    with _connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_accounts (
+                account_id TEXT PRIMARY KEY,
+                tenant_id TEXT UNIQUE,
+                account_type TEXT NOT NULL CHECK(account_type IN ('platform','tenant','external')),
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS wallet_transactions (
+                transaction_id TEXT PRIMARY KEY,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                transaction_type TEXT NOT NULL,
+                tenant_id TEXT,
+                from_account_id TEXT NOT NULL,
+                to_account_id TEXT NOT NULL,
+                amount_units INTEGER NOT NULL CHECK(amount_units > 0),
+                amount_minor INTEGER,
+                currency TEXT,
+                receipt_ref TEXT,
+                actor_user_id TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS wallet_entries (
+                entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                transaction_id TEXT NOT NULL REFERENCES wallet_transactions(transaction_id),
+                account_id TEXT NOT NULL REFERENCES wallet_accounts(account_id),
+                direction TEXT NOT NULL CHECK(direction IN ('debit','credit')),
+                amount_units INTEGER NOT NULL CHECK(amount_units > 0),
+                created_at TEXT NOT NULL,
+                UNIQUE(transaction_id, account_id, direction)
+            );
+            CREATE TABLE IF NOT EXISTS wallet_reservations (
+                reservation_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                task_id INTEGER,
+                agent_role TEXT,
+                model TEXT,
+                reserved_units INTEGER NOT NULL CHECK(reserved_units > 0),
+                actual_units INTEGER,
+                state TEXT NOT NULL CHECK(state IN ('pending','submitted','settled','released')),
+                usage_source TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_wallet_reservations_tenant_state
+                ON wallet_reservations(tenant_id, state);
+            CREATE TABLE IF NOT EXISTS wallet_topup_requests (
+                request_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+                currency TEXT NOT NULL,
+                receipt_ref TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
+                requested_by TEXT,
+                requested_at TEXT NOT NULL,
+                reviewed_by TEXT,
+                reviewed_at TEXT,
+                credited_units INTEGER,
+                transfer_transaction_id TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_wallet_topups_tenant
+                ON wallet_topup_requests(tenant_id, requested_at DESC);
+            CREATE TABLE IF NOT EXISTS wallet_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                request_id TEXT,
+                transaction_id TEXT,
+                tenant_id TEXT,
+                event_type TEXT NOT NULL,
+                actor_user_id TEXT,
+                details TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS wallet_entries_no_update
+                BEFORE UPDATE ON wallet_entries BEGIN SELECT RAISE(ABORT, 'wallet entries are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_entries_no_delete
+                BEFORE DELETE ON wallet_entries BEGIN SELECT RAISE(ABORT, 'wallet entries are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_transactions_no_update
+                BEFORE UPDATE ON wallet_transactions BEGIN SELECT RAISE(ABORT, 'wallet transactions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_transactions_no_delete
+                BEFORE DELETE ON wallet_transactions BEGIN SELECT RAISE(ABORT, 'wallet transactions are immutable'); END;
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO wallet_accounts(account_id,tenant_id,account_type,created_at) VALUES('platform:reserve','platform','platform',?)",
+            (_now(),),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO wallet_accounts(account_id,tenant_id,account_type,created_at) VALUES('external:funding','external','external',?)",
+            (_now(),),
+        )
+
+
+def _ensure_tenant_account(conn, tenant_id):
+    tenant_id = str(tenant_id or "").strip()
+    if not tenant_id or len(tenant_id) > 160:
+        raise ValueError("tenant_id is required")
+    account_id = "tenant:" + tenant_id
+    conn.execute(
+        "INSERT OR IGNORE INTO wallet_accounts(account_id,tenant_id,account_type,created_at) VALUES(?,?, 'tenant', ?)",
+        (account_id, tenant_id, _now()),
+    )
+    return account_id
+
+
+def _balance(conn, account_id):
+    row = conn.execute(
+        """SELECT COALESCE(SUM(CASE WHEN direction='credit' THEN amount_units ELSE -amount_units END),0)
+           AS balance FROM wallet_entries WHERE account_id=?""",
+        (account_id,),
+    ).fetchone()
+    return int(row["balance"] or 0)
+
+
+def tenant_wallet_balance(path, tenant_id):
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        account_id = _ensure_tenant_account(conn, tenant_id)
+        balance = _balance(conn, account_id)
+        reserved = int(conn.execute(
+            "SELECT COALESCE(SUM(reserved_units),0) FROM wallet_reservations WHERE tenant_id=? AND state IN ('pending','submitted')",
+            (str(tenant_id),),
+        ).fetchone()[0] or 0)
+        return {"balance_units": balance, "reserved_units": reserved, "available_units": max(0, balance - reserved)}
+
+
+def platform_wallet_balance(path):
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        return _balance(conn, "platform:reserve")
+
+
+def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model=""):
+    units = int(units)
+    if units <= 0:
+        raise ValueError("wallet reservation units must be positive")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        account_id = _ensure_tenant_account(conn, tenant_id)
+        existing = conn.execute(
+            "SELECT tenant_id,reserved_units,state FROM wallet_reservations WHERE reservation_id=?",
+            (str(reservation_id),),
+        ).fetchone()
+        if existing:
+            if existing["tenant_id"] != str(tenant_id) or int(existing["reserved_units"]) != units:
+                raise ValueError("wallet reservation idempotency conflict")
+            return str(reservation_id)
+        balance = _balance(conn, account_id)
+        held = int(conn.execute(
+            "SELECT COALESCE(SUM(reserved_units),0) FROM wallet_reservations WHERE tenant_id=? AND state IN ('pending','submitted')",
+            (str(tenant_id),),
+        ).fetchone()[0] or 0)
+        if balance - held < units:
+            raise WalletInsufficientBalance("رصيد وحدات Mintora غير كافٍ؛ أوقفنا الطلب قبل استدعاء المزود.")
+        now = _now()
+        conn.execute(
+            """INSERT INTO wallet_reservations
+               (reservation_id,tenant_id,task_id,agent_role,model,reserved_units,state,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,'pending',?,?)""",
+            (str(reservation_id), str(tenant_id), task_id, str(agent_role), str(model), units, now, now),
+        )
+        conn.commit()
+    return str(reservation_id)
+
+
+def transition_wallet_reservation(path, reservation_id, state, *, actual_units=None, usage_source="provider_reported"):
+    if state not in ("submitted", "settled", "released"):
+        raise ValueError("invalid wallet reservation state")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM wallet_reservations WHERE reservation_id=?",
+            (str(reservation_id),),
+        ).fetchone()
+        if not row:
+            return False
+        if row["state"] == "settled":
+            conn.commit()
+            return state == "settled"
+        if row["state"] == "released":
+            conn.commit()
+            return state == "released"
+        now = _now()
+        if state == "submitted":
+            if row["state"] != "pending":
+                conn.rollback()
+                return False
+            conn.execute(
+                "UPDATE wallet_reservations SET state='submitted',updated_at=? WHERE reservation_id=?",
+                (now, str(reservation_id)),
+            )
+        elif state == "released":
+            conn.execute(
+                "UPDATE wallet_reservations SET state='released',updated_at=? WHERE reservation_id=?",
+                (now, str(reservation_id)),
+            )
+        else:
+            if row["state"] != "submitted":
+                conn.rollback()
+                return False
+            units = int(actual_units if actual_units is not None else row["reserved_units"])
+            if units <= 0:
+                conn.rollback()
+                raise ValueError("actual wallet units must be positive")
+            tenant_id = str(row["tenant_id"])
+            account_id = _ensure_tenant_account(conn, tenant_id)
+            transaction_id = "usage:" + str(reservation_id)
+            idem = transaction_id
+            conn.execute(
+                """INSERT OR IGNORE INTO wallet_transactions
+                   (transaction_id,idempotency_key,transaction_type,tenant_id,from_account_id,to_account_id,
+                    amount_units,actor_user_id,created_at)
+                   VALUES(?,?, 'provider_usage', ?, ?, ?, ?, 'system', ?)""",
+                (transaction_id, idem, tenant_id, account_id, "external:funding", units, now),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at)
+                   VALUES(?,?,'debit',?,?)""",
+                (transaction_id, account_id, units, now),
+            )
+            conn.execute(
+                "UPDATE wallet_reservations SET state='settled',actual_units=?,usage_source=?,updated_at=? WHERE reservation_id=?",
+                (units, str(usage_source), now, str(reservation_id)),
+            )
+        conn.commit()
+    return True
+
+
+def record_platform_funding(path, *, transaction_id, idempotency_key, amount_units, amount_minor,
+                            currency, receipt_ref, actor_user_id):
+    amount_units, amount_minor = int(amount_units), int(amount_minor)
+    if amount_units <= 0 or amount_minor <= 0:
+        raise ValueError("funding amounts must be positive")
+    if not str(receipt_ref or "").strip():
+        raise ValueError("receipt_ref is required")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT transaction_id FROM wallet_transactions WHERE idempotency_key=?",
+            (str(idempotency_key),),
+        ).fetchone()
+        if existing:
+            conn.commit()
+            return existing["transaction_id"]
+        now = _now()
+        tx = str(transaction_id or uuid.uuid4().hex)
+        conn.execute(
+            """INSERT INTO wallet_transactions
+               (transaction_id,idempotency_key,transaction_type,tenant_id,from_account_id,to_account_id,
+                amount_units,amount_minor,currency,receipt_ref,actor_user_id,created_at)
+               VALUES(?,?, 'platform_funding','platform','external:funding','platform:reserve',?,?,?,?,?,?)""",
+            (tx, str(idempotency_key), amount_units, amount_minor, str(currency).upper(),
+             str(receipt_ref)[:200], str(actor_user_id)[:120], now),
+        )
+        conn.execute(
+            "INSERT INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at) VALUES(?, 'external:funding','debit',?,?)",
+            (tx, amount_units, now),
+        )
+        conn.execute(
+            "INSERT INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at) VALUES(?, 'platform:reserve','credit',?,?)",
+            (tx, amount_units, now),
+        )
+        conn.execute(
+            "INSERT INTO wallet_events(transaction_id,tenant_id,event_type,actor_user_id,details,created_at) VALUES(?,'platform','platform_funded',?,?,?)",
+            (tx, str(actor_user_id)[:120], str(receipt_ref)[:200], now),
+        )
+        conn.commit()
+        return tx
+
+
+def create_topup_request(path, *, request_id, tenant_id, amount_minor, currency, receipt_ref, requested_by):
+    amount_minor = int(amount_minor)
+    currency = str(currency or "").strip().upper()
+    receipt_ref = str(receipt_ref or "").strip()
+    if amount_minor <= 0 or len(currency) != 3 or not currency.isalpha() or not receipt_ref:
+        raise ValueError("amount_minor, 3-letter currency and receipt_ref are required")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        now = _now()
+        conn.execute(
+            """INSERT INTO wallet_topup_requests
+               (request_id,tenant_id,amount_minor,currency,receipt_ref,status,requested_by,requested_at)
+               VALUES(?,?,?,?,?,'pending',?,?)""",
+            (str(request_id), str(tenant_id), amount_minor, currency, receipt_ref[:200],
+             str(requested_by)[:120], now),
+        )
+        conn.execute(
+            "INSERT INTO wallet_events(request_id,tenant_id,event_type,actor_user_id,details,created_at) VALUES(?,?,'topup_requested',?,?,?)",
+            (str(request_id), str(tenant_id), str(requested_by)[:120], f"{amount_minor} {currency}", now),
+        )
+    return str(request_id)
+
+
+def list_topup_requests(path, *, tenant_id=None, status=None, limit=100):
+    init_wallet_ledger(path)
+    query = "SELECT * FROM wallet_topup_requests WHERE 1=1"
+    args = []
+    if tenant_id is not None:
+        query += " AND tenant_id=?"
+        args.append(str(tenant_id))
+    if status is not None:
+        query += " AND status=?"
+        args.append(str(status))
+    query += " ORDER BY requested_at DESC LIMIT ?"
+    args.append(max(1, min(int(limit), 200)))
+    with _connect(path) as conn:
+        return [dict(row) for row in conn.execute(query, args).fetchall()]
+
+
+def approve_topup_request(path, *, request_id, amount_units, idempotency_key, actor_user_id):
+    amount_units = int(amount_units)
+    if amount_units <= 0:
+        raise ValueError("amount_units must be positive")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        request = conn.execute(
+            "SELECT * FROM wallet_topup_requests WHERE request_id=?",
+            (str(request_id),),
+        ).fetchone()
+        if not request:
+            raise ValueError("topup request not found")
+        if request["status"] == "approved":
+            existing = request["transfer_transaction_id"]
+            conn.commit()
+            return existing
+        if request["status"] != "pending":
+            raise ValueError("topup request is not pending")
+        platform_balance = _balance(conn, "platform:reserve")
+        if platform_balance < amount_units:
+            raise WalletInsufficientBalance("رصيد حساب الإدارة لا يكفي للتحويل؛ لم يتم شحن حساب العميل.")
+        now = _now()
+        tx = "transfer:" + str(request_id)
+        conn.execute(
+            """INSERT INTO wallet_transactions
+               (transaction_id,idempotency_key,transaction_type,tenant_id,from_account_id,to_account_id,
+                amount_units,amount_minor,currency,receipt_ref,actor_user_id,created_at)
+               VALUES(?,?, 'customer_credit', ?, 'platform:reserve', ?, ?, ?, ?, ?, ?, ?)""",
+            (tx, str(idempotency_key), request["tenant_id"], "tenant:" + request["tenant_id"],
+             amount_units, request["amount_minor"], request["currency"], request["receipt_ref"],
+             str(actor_user_id)[:120], now),
+        )
+        account_id = _ensure_tenant_account(conn, request["tenant_id"])
+        conn.execute(
+            "INSERT INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at) VALUES(?, 'platform:reserve','debit',?,?)",
+            (tx, amount_units, now),
+        )
+        conn.execute(
+            "INSERT INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at) VALUES(?,?,'credit',?,?)",
+            (tx, account_id, amount_units, now),
+        )
+        conn.execute(
+            """UPDATE wallet_topup_requests
+               SET status='approved',reviewed_by=?,reviewed_at=?,credited_units=?,transfer_transaction_id=?
+               WHERE request_id=?""",
+            (str(actor_user_id)[:120], now, amount_units, tx, str(request_id)),
+        )
+        conn.execute(
+            "INSERT INTO wallet_events(request_id,transaction_id,tenant_id,event_type,actor_user_id,details,created_at) VALUES(?,?,?,'topup_approved',?,?,?)",
+            (str(request_id), tx, request["tenant_id"], str(actor_user_id)[:120],
+             f"credited_units={amount_units}", now),
+        )
+        conn.commit()
+        return tx
+
+
+def reject_topup_request(path, *, request_id, actor_user_id, reason=""):
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM wallet_topup_requests WHERE request_id=?",
+            (str(request_id),),
+        ).fetchone()
+        if not row:
+            raise ValueError("topup request not found")
+        if row["status"] != "pending":
+            raise ValueError("topup request is not pending")
+        now = _now()
+        conn.execute(
+            "UPDATE wallet_topup_requests SET status='rejected',reviewed_by=?,reviewed_at=? WHERE request_id=?",
+            (str(actor_user_id)[:120], now, str(request_id)),
+        )
+        conn.execute(
+            "INSERT INTO wallet_events(request_id,tenant_id,event_type,actor_user_id,details,created_at) VALUES(?,?,'topup_rejected',?,?,?)",
+            (str(request_id), row["tenant_id"], str(actor_user_id)[:120], str(reason)[:500], now),
+        )
+        conn.commit()

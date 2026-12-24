@@ -45,6 +45,10 @@ def _tenant_fixture(tmp_path):
                 id INTEGER PRIMARY KEY, task_id INTEGER, name TEXT, ext TEXT,
                 kind TEXT, path TEXT, source_name TEXT, created_at TEXT
             );
+            CREATE TABLE office_logic_binding_history (
+                id INTEGER PRIMARY KEY, office_id INTEGER, profile_office_id TEXT,
+                version INTEGER, approved_by TEXT, created_at TEXT
+            );
             """
         )
         first = append_request_event(
@@ -76,6 +80,9 @@ def _tenant_fixture(tmp_path):
         conn.execute(
             "INSERT INTO task_files VALUES (1,1,'result.md','md','document','/private/server/path/result.md','approved result','2026-12-24T01:04:00+00:00')"
         )
+        conn.execute(
+            "INSERT INTO office_logic_binding_history VALUES (1,2,'content_creation',2,'hr-user','2026-12-24T01:05:00+00:00')"
+        )
     return registry, tenants, tenant_db, tenant_id
 
 
@@ -100,7 +107,7 @@ def test_monthly_export_contains_metadata_and_checksum_without_task_content(tmp_
     )
     archive_path = result["path"]
     assert result["tenant_count"] == 1
-    assert result["record_count"] == 7
+    assert result["record_count"] == 9
     assert result["sha256"] == hashlib.sha256(open(archive_path, "rb").read()).hexdigest()
     with zipfile.ZipFile(archive_path) as archive:
         names = set(archive.namelist())
@@ -108,6 +115,7 @@ def test_monthly_export_contains_metadata_and_checksum_without_task_content(tmp_
         assert "manifest.json" in names
         assert f"tenants/{tenant_id}/storage-exports.csv" in names
         assert f"tenants/{tenant_id}/file-events.csv" in names
+        assert f"tenants/{tenant_id}/office-logic-history.csv" in names
         assert "SHA256SUMS.json" in names
         audit = archive.read(f"tenants/{tenant_id}/audit-events.jsonl").decode("utf-8")
         task_events = archive.read(f"tenants/{tenant_id}/task-events.csv").decode("utf-8")
@@ -119,7 +127,7 @@ def test_monthly_export_contains_metadata_and_checksum_without_task_content(tmp_
         assert "tenant-output:result.md" in storage_events
         assert "/private/server/path" not in file_events
         assert manifest["month"] == "2026-12"
-        assert manifest["record_count"] == 7
+        assert manifest["record_count"] == 8
 
 
 def test_monthly_export_refuses_destination_inside_tenant_storage(tmp_path):

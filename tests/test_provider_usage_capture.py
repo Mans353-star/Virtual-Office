@@ -20,6 +20,7 @@ def test_sandbox_task_records_simulated_usage_but_excludes_it_from_official_arch
         "gemini", "sandbox-model", "Return JSON only: {\"output\":\"...\"}",
         "fake task request", task_id=123, agent_role="executor",
     )
+    assert value
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     rows = month_summary(mintora_app.PLATFORM_USAGE_DB_PATH, month, include_simulated=True)
     archive, manifest = create_month_archive(mintora_app.PLATFORM_USAGE_DB_PATH, month)

@@ -4668,6 +4668,9 @@ def voice_get():
 
 @app.route("/api/voice", methods=["POST"])
 def voice_set():
+    denied = require_tenant_admin()
+    if denied:
+        return denied
     text = str((request.get_json(silent=True) or {}).get("text") or "").strip()[:8000]
     with db() as conn:
         conn.execute(

@@ -423,14 +423,14 @@ function renderWalletPolicy(){
     action.classList.add("hidden");
     action.innerHTML = "";
   }
-  adminPanel.classList.toggle("hidden", !data.can_manage);
+  adminPanel.classList.toggle("hidden", !data.can_submit);
   if(data.can_manage && proposalsPanel){
     const proposals = data.proposals || [];
     proposalsPanel.innerHTML = proposals.map(item => {
       const payload = item.payload || {};
       const pending = item.status === "pending_gm";
       return `<article class="wallet-policy-proposal">
-        <div class="wallet-policy-meta"><span class="pill">${esc(item.status)}</span><span class="hint">تاريخ الإرسال: ${esc(item.created_at)}</span></div>
+        <div class="wallet-policy-meta"><span class="pill">${esc(item.status)}</span><span class="hint">تاريخ الإرسال: ${esc(item.created_at)}</span><span class="hint">مقدم الطلب: ${esc(item.created_by || "—")}</span></div>
         <h4>${esc(payload.title || "مقترح تعريفة")}</h4><p>${esc(payload.summary || "")}</p>
         <p class="hint">الموديلات: ${(payload.affected_models || []).map(esc).join("، ")}</p>
         <p class="hint">هامش الخدمة: ${payload.service_margin_percent === null || payload.service_margin_percent === undefined ? "غير محدد" : Number(payload.service_margin_percent) + "%"}</p>

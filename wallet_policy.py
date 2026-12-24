@@ -429,10 +429,10 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
                 conn.commit()
                 # The durable journal is committed before the external file is replaced.
                 _atomic_write_policy(target, serialized_policy, 0o600)
+                conn.execute("BEGIN IMMEDIATE")
 
             status = "approved" if approve else "rejected"
             decided_at = _now()
-            conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
                 """UPDATE wallet_policy_proposals
                    SET status=?,decided_by=?,decided_at=?,policy_version=?

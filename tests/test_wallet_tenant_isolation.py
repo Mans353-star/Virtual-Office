@@ -6,7 +6,7 @@ from werkzeug.security import generate_password_hash
 import app as mintora_app
 import mintora_tenants
 import mintora_security
-from platform_usage_ledger import init_usage_db
+from platform_usage_ledger import init_usage_db, record_usage
 from wallet_ledger import (
     approve_topup_request,
     create_topup_request,
@@ -68,7 +68,7 @@ def isolated_wallet_environment(tmp_path, monkeypatch):
         receipt_ref="platform-receipt-test",
         actor_user_id="platform-admin",
     )
-    for (tenant, units) in tenants:
+    for index, (tenant, units) in enumerate(tenants):
         request_id = f"topup-{tenant['tenant_id']}"
         create_topup_request(
             mintora_app.WALLET_DB_PATH,
@@ -85,6 +85,20 @@ def isolated_wallet_environment(tmp_path, monkeypatch):
             amount_units=units,
             idempotency_key=f"credit-{tenant['tenant_id']}",
             actor_user_id="platform-admin",
+        )
+        record_usage(
+            mintora_app.PLATFORM_USAGE_DB_PATH,
+            tenant_id=tenant["tenant_id"],
+            task_id=index + 1,
+            agent_role="executor",
+            provider="gemini",
+            model=f"private-model-{suffix}",
+            input_units=10,
+            output_units=5,
+            total_units=15,
+            provider_request_id=f"wallet-isolation-{suffix}",
+            usage_source="provider_reported",
+            event_id=f"wallet-usage-{suffix}",
         )
 
     yield tenants
@@ -145,11 +159,20 @@ def test_wallet_summary_and_topups_are_isolated_between_tenants(isolated_wallet_
     assert body_b["wallet_units_ledger"]["balance_units"] == units_b
     assert {row["tenant_id"] for row in body_a["topup_requests"]} == {tenant_a["tenant_id"]}
     assert {row["tenant_id"] for row in body_b["topup_requests"]} == {tenant_b["tenant_id"]}
-    assert all(row["tenant_id"] == tenant_a["tenant_id"] for row in body_a["wallet_transactions"])
-    assert all(row["tenant_id"] == tenant_b["tenant_id"] for row in body_b["wallet_transactions"])
+    assert {row["transaction_id"] for row in body_a["wallet_transactions"]} == {
+        f"transfer:topup-{tenant_a['tenant_id']}"
+    }
+    assert {row["transaction_id"] for row in body_b["wallet_transactions"]} == {
+        f"transfer:topup-{tenant_b['tenant_id']}"
+    }
+
+    models_a = {row["model"] for row in body_a["records"]}
+    models_b = {row["model"] for row in body_b["records"]}
+    assert models_a == {"private-model-a"}
+    assert models_b == {"private-model-b"}
 
     csv_a = client_a.get("/api/wallet/export.csv", headers=headers_a)
     csv_b = client_b.get("/api/wallet/export.csv", headers=headers_b)
     assert csv_a.status_code == csv_b.status_code == 200
-    assert tenant_b["tenant_id"].encode() not in csv_a.data
-    assert tenant_a["tenant_id"].encode() not in csv_b.data
+    assert b"private-model-a" in csv_a.data and b"private-model-b" not in csv_a.data
+    assert b"private-model-b" in csv_b.data and b"private-model-a" not in csv_b.data

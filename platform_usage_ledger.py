@@ -154,7 +154,7 @@ def record_usage(
         return bool(cursor.rowcount)
 
 
-def month_summary(path, month, *, include_simulated=False):
+def month_summary(path, month, *, include_simulated=False, tenant_id=None):
     try:
         parsed_month = datetime.strptime(str(month), "%Y-%m")
     except ValueError as exc:
@@ -180,6 +180,12 @@ def month_summary(path, month, *, include_simulated=False):
     params = [month + "-01T00:00:00", _next_month(month) + "-01T00:00:00"]
     if not include_simulated:
         query += " AND usage_source='provider_reported'"
+    if tenant_id is not None:
+        tenant_id = str(tenant_id).strip()
+        if not tenant_id:
+            raise ValueError("tenant_id must be non-empty when supplied")
+        query += " AND tenant_id=?"
+        params.append(tenant_id)
     query += " GROUP BY tenant_id,provider,model,usage_unit,usage_source,pricing_status,rate_version ORDER BY provider,model,tenant_id,usage_source"
     with _connect(path) as conn:
         rows = [dict(row) for row in conn.execute(query, params).fetchall()]

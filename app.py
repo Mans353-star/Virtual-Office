@@ -1,5 +1,6 @@
 import os
 import re
+import csv
 import json
 import time
 import threading
@@ -2010,6 +2011,36 @@ def customer_wallet_summary():
             "message": "طلبات الشحن تسجل بمرجع إيصال وتظل معلقة حتى تمويل حساب المنصة ثم اعتماد المدير العام للتحويل. لا يوجد رصيد نقدي آلي أو بوابة دفع.",
         },
     )
+
+
+@app.route("/api/wallet/export.csv", methods=["GET"])
+def customer_wallet_export_csv():
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    if not tenant_id:
+        return jsonify(error="يلزم تسجيل الدخول لتصدير سجل المحفظة."), 401
+    month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+    try:
+        records = platform_month_summary(
+            PLATFORM_USAGE_DB_PATH, month,
+            include_simulated=True, tenant_id=tenant_id,
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Tenant wallet CSV export failed for %s", tenant_id)
+        return jsonify(error="تعذر تصدير سجل المحفظة."), 503
+    records.sort(key=lambda item: int(item.get("total_units") or 0), reverse=True)
+    fields = (
+        "provider", "model", "usage_source", "input_units", "output_units",
+        "total_units", "mintora_total_units", "estimated_cost", "pricing_status", "call_count",
+    )
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(records)
+    response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = f'attachment; filename="mintora-wallet-{month}.csv"'
+    return response
 
 
 @app.route("/api/wallet/topup-requests", methods=["GET", "POST"])

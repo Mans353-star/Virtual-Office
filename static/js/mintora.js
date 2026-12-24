@@ -228,8 +228,12 @@ function renderWallet(){
   const customerTopups = walletSummaryData?.topup_requests || [];
   const providerReported = records.filter(item => item.usage_source === "provider_reported");
   const providerModelCount = new Set(providerReported.map(item => String(item.provider || "") + "::" + String(item.model || ""))).size;
-  const pendingTopupCount = customerTopups.filter(item => item.status === "pending").length;
-  const pendingReservationCount = (walletSummaryData?.wallet_reservations || []).length;
+  const pendingTopupCount = isPlatformAdmin()
+    ? walletAdminTopups.length
+    : customerTopups.filter(item => item.status === "pending").length;
+  const pendingReservationCount = isPlatformAdmin()
+    ? walletAdminReservations.length
+    : (walletSummaryData?.wallet_reservations || []).length;
   const rows = records.map(item => `<tr>
     <td>${format(item.usage_rank)}</td>
     <td>${esc(item.usage_classification || "")}</td>

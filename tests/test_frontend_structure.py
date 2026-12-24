@@ -34,3 +34,10 @@ def test_wallet_management_office_is_embedded_and_not_a_general_office():
     js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
     assert "walletOfficeOverview" in js
     assert "providerModelCount" in js
+
+
+def test_wallet_office_uses_platform_wide_pending_counts_for_superadmin():
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    assert "isPlatformAdmin()" in js
+    assert "? walletAdminTopups.length" in js
+    assert "? walletAdminReservations.length" in js

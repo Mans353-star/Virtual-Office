@@ -54,6 +54,7 @@ def test_member_cannot_mutate_offices_hr_reviews_lessons_or_delete_tasks(api_cli
         ("POST", "/api/learning/lessons", {"lesson": "درس غير مصرح"}),
         ("POST", "/api/voice", {"text": "أسلوب مشترك غير مصرح"}),
         ("DELETE", "/api/tasks/1", {}),
+        ("POST", "/api/tasks/1/status", {"status": "done"}),
     ]
     for method, path, payload in requests:
         response = api_client.open(
@@ -191,3 +192,15 @@ def test_hr_approval_binds_selected_profile_to_new_office(api_client, monkeypatc
     )
     assert binding.status_code == 200
     assert binding.get_json()["binding"]["profile_office_id"] == "general_engineering"
+
+
+
+def test_admin_cannot_manually_mark_task_done_outside_pipeline(api_client):
+    set_role(api_client, "owner")
+    response = api_client.post(
+        "/api/tasks/999/status",
+        json={"status": "done"},
+        headers={"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"},
+    )
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "pipeline_owned_status"

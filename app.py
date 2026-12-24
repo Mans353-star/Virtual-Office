@@ -4381,6 +4381,17 @@ def run_task(task_id):
         return jsonify(error="المهمة مش موجودة"), 404
     if not row["desk_id"]:
         return jsonify(error="المهمة دي لسه مش متوجّهة لمكتب"), 400
+    with db() as conn:
+        office = check_office_exists(conn, desk_id=row["desk_id"])
+    if not office:
+        return jsonify(error="المكتب المرتبط بالمهمة غير موجود."), 404
+    wallet_provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
+    wallet_model = str(office.get("model") or _wallet_default_model(wallet_provider) or "")
+    wallet_denial = _consume_demo_wallet_preflight(
+        data, row["description"], wallet_provider, wallet_model,
+    )
+    if wallet_denial:
+        return wallet_denial
     admission = {}
     if not start_pipeline(task_id, wait=bool(data.get("wait")), admission=admission):
         if isinstance(admission.get("error"), InsufficientTokens):

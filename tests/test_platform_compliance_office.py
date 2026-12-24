@@ -33,6 +33,9 @@ def test_internal_compliance_office_is_visible_only_to_platform_superadmin(tmp_p
         assert office["specialty"] == "مركز الامتثال ومطابقة الاستهلاك"
         admin_profiles = client.get("/api/office-logic/profiles")
         assert any(item["profile_office_id"] == "platform_compliance" for item in admin_profiles.get_json()["profiles"])
+        _login_as(client, "owner")
+        assert client.get(f"/api/offices/{office['id']}/logic").status_code == 404
+        assert client.get(f"/api/offices/{office['id']}/logic/history").status_code == 404
 
 
 def test_only_platform_superadmin_can_read_or_export_platform_usage(tmp_path, monkeypatch):

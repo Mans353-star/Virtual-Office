@@ -262,6 +262,22 @@ def _prepare_production_wallet_tenant(tmp_path, monkeypatch, client, *, daily_li
         mintora_app, "resolve_tenant_db_path", lambda *_args: str(tenant_db),
     )
     _set_demo_session(client, "production-tenant")
+    from wallet_ledger import record_platform_funding, create_topup_request, approve_topup_request
+    record_platform_funding(
+        wallet_db, transaction_id="test-platform-fund",
+        idempotency_key="test-platform-fund-once", amount_units=1_000_000,
+        amount_minor=100_000, currency="EGP", receipt_ref="test-platform-receipt",
+        actor_user_id="platform-gm",
+    )
+    create_topup_request(
+        wallet_db, request_id="test-production-topup", tenant_id="production-tenant",
+        amount_minor=5_000, currency="EGP", receipt_ref="test-customer-receipt",
+        requested_by="tenant-owner",
+    )
+    approve_topup_request(
+        wallet_db, request_id="test-production-topup", amount_units=500_000,
+        idempotency_key="test-production-credit", actor_user_id="platform-gm",
+    )
     return {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
 
 
@@ -277,8 +293,8 @@ def test_production_wallet_preflight_shows_daily_token_quota_and_requires_confir
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["enabled"] is True
-    assert payload["mode"] == "token_quota_preflight"
-    assert payload["balance_label"] == "المتاح من حد التوكنز اليومي"
+    assert payload["mode"] == "wallet_ledger_preflight"
+    assert payload["balance_label"] == "رصيد وحدات Mintora المتاح"
     assert payload["estimate"]["pricing_status"] == "priced"
     assert payload["estimate"]["estimated_total_tokens"] == (
         payload["estimate"]["estimated_input_tokens"]
@@ -384,7 +400,8 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert payload["records"][0]["provider"] == "openai"
     assert payload["totals"]["provider_reported_tokens"] == 150
     assert payload["totals"]["provider_reported_mintora_units"] == 180
-    assert payload["financial_ledger"]["enabled"] is False
+    assert payload["financial_ledger"]["enabled"] is True
+    assert payload["financial_ledger"]["balance"] is None
 
 
 

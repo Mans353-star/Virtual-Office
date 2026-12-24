@@ -5,7 +5,6 @@ import pytest
 import app as mintora_app
 from platform_usage_ledger import init_usage_db
 from wallet_ledger import (
-    WalletInsufficientBalance,
     approve_topup_request,
     create_topup_request,
     record_platform_funding,

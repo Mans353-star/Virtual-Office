@@ -40,7 +40,7 @@ def test_sandbox_refuses_production_and_missing_confirmation(tmp_path):
     }
     with pytest.raises(RuntimeError, match="development/test"):
         configure_sandbox_environment({**base, "MINTORA_ENV": "production"})
-    with pytest.raises(RuntimeError, match="confirmation"):
+    with pytest.raises(RuntimeError, match="phrase"):
         configure_sandbox_environment({
             **base, "MINTORA_ENV": "test", "MINTORA_SANDBOX_CONFIRM": "wrong",
         })

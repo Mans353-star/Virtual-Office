@@ -849,7 +849,7 @@ if($("walletPlatformFundBtn")) $("walletPlatformFundBtn").addEventListener("clic
   try{
     await api("/api/wallet/admin/fund-platform", {
       method: "POST",
-      body: JSON.stringify({amount_minor: amountMinor, amount_units: amountUnits, currency, receipt_ref: receiptRef, idempotency_key: idempotencyKey}),
+      body: JSON.stringify({amount_minor: amountMinor, amount_units: amountUnits, currency, receipt_ref: receiptRef, idempotency_key: idempotencyKey, confirmed: true}),
     });
     notify("تم تسجيل تمويل حساب المنصة بعد إدخال مرجع الإيصال.");
     await loadAll();

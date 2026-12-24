@@ -72,6 +72,76 @@ def test_default_gemini_model_is_priced():
     assert result["mintora_total_units"] == 800_000
 
 
+def test_gm_approved_openrouter_tariff_applies_conversion_and_margin():
+    card = load_rate_card()
+    policy = {
+        "configured": True, "status": "active", "pricing_application_enabled": True,
+        "affected_models": ["vendor/model"],
+        "usd_to_mintora_units_rate": "100",
+        "service_margin_percent": "20",
+        "model_price_snapshot": [{
+            "model": "vendor/model",
+            "prompt_usd_per_million": "1.25",
+            "completion_usd_per_million": "4.50",
+        }],
+    }
+    result = calculate_usage_pricing(
+        provider="openrouter", model="vendor/model",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2026-12-24", rate_card=card,
+        commercial_policy=policy,
+    )
+    assert result["pricing_status"] == "priced"
+    assert result["provider_input_cost_usd"] == "1.25000000"
+    assert result["provider_output_cost_usd"] == "4.50000000"
+    assert result["mintora_input_units"] == 150
+    assert result["mintora_output_units"] == 540
+    assert result["mintora_total_units"] == 690
+    assert result["tariff_source"] == "gm_approved_policy"
+    assert result["usd_to_mintora_units_rate"] == "100"
+    assert result["service_margin_percent"] == "20"
+
+
+def test_affected_model_without_complete_approved_tariff_is_not_billable():
+    card = load_rate_card()
+    policy = {
+        "configured": True, "status": "active", "pricing_application_enabled": False,
+        "affected_models": ["vendor/model"],
+        "usd_to_mintora_units_rate": None,
+        "service_margin_percent": None,
+        "model_price_snapshot": [{
+            "model": "vendor/model",
+            "prompt_usd_per_million": 1,
+            "completion_usd_per_million": 2,
+        }],
+    }
+    result = calculate_usage_pricing(
+        provider="openrouter", model="vendor/model",
+        input_tokens=1000, output_tokens=500,
+        rate_card=card, commercial_policy=policy,
+    )
+    assert result["pricing_status"] == "tariff_unconfigured"
+    assert result["provider_total_cost_usd"] is not None
+    assert result["mintora_total_units"] is None
+
+
+def test_approved_policy_does_not_make_missing_provider_price_free():
+    policy = {
+        "configured": True, "status": "active", "pricing_application_enabled": True,
+        "affected_models": ["vendor/missing"],
+        "usd_to_mintora_units_rate": 100,
+        "service_margin_percent": 0,
+        "model_price_snapshot": [],
+    }
+    result = calculate_usage_pricing(
+        provider="openrouter", model="vendor/missing",
+        input_tokens=1000, output_tokens=500,
+        rate_card=load_rate_card(), commercial_policy=policy,
+    )
+    assert result["pricing_status"] == "unpriced_model"
+    assert result["mintora_total_units"] is None
+
+
 def test_unknown_model_is_unpriced_not_free():
     card = load_rate_card()
     result = calculate_usage_pricing(

@@ -1,0 +1,168 @@
+"""Platform-wide, append-only ledger for provider-reported AI usage.
+
+This database stores operational token metadata only (no prompts, outputs or secrets).
+It is intentionally separate from each tenant's private task database so the platform
+owner can reconcile customer-attributed usage against official provider statements.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import sqlite3
+import uuid
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def _connect(path):
+    target = str(path)
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_usage_db(path):
+    with _connect(path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS provider_usage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                occurred_at TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                task_id INTEGER,
+                agent_role TEXT,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                usage_unit TEXT NOT NULL,
+                input_units INTEGER NOT NULL CHECK(input_units >= 0),
+                output_units INTEGER NOT NULL CHECK(output_units >= 0),
+                cached_units INTEGER NOT NULL DEFAULT 0 CHECK(cached_units >= 0),
+                total_units INTEGER NOT NULL CHECK(total_units >= 0),
+                provider_request_id TEXT,
+                usage_source TEXT NOT NULL CHECK(usage_source IN ('provider_reported','simulated')),
+                estimated_cost REAL,
+                currency TEXT,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_provider_usage_month
+               ON provider_usage_events(occurred_at, provider, model, usage_unit)"""
+        )
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_provider_usage_tenant
+               ON provider_usage_events(tenant_id, occurred_at)"""
+        )
+        conn.executescript(
+            """
+            CREATE TRIGGER IF NOT EXISTS provider_usage_no_update
+            BEFORE UPDATE ON provider_usage_events
+            BEGIN SELECT RAISE(ABORT, 'provider usage ledger is append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS provider_usage_no_delete
+            BEFORE DELETE ON provider_usage_events
+            BEGIN SELECT RAISE(ABORT, 'provider usage ledger is append-only'); END;
+            """
+        )
+
+
+def record_usage(
+    path, *, tenant_id, task_id, agent_role, provider, model,
+    input_units, output_units, total_units=None, cached_units=0,
+    provider_request_id=None, usage_source="provider_reported",
+    occurred_at=None, estimated_cost=None, currency=None, event_id=None,
+):
+    values = [input_units, output_units, cached_units]
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in values):
+        raise ValueError("Usage units must be non-negative integers")
+    total = input_units + output_units if total_units is None else total_units
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        raise ValueError("total_units must be a non-negative integer")
+    if total < max(input_units, output_units) or total > input_units + output_units:
+        raise ValueError("total_units is inconsistent with input/output units")
+    if cached_units > input_units:
+        raise ValueError("cached_units cannot exceed input_units")
+    if usage_source not in ("provider_reported", "simulated"):
+        raise ValueError("Unsupported usage source")
+    provider = str(provider or "").strip().lower()
+    model = str(model or "").strip()
+    tenant_id = str(tenant_id or "").strip()
+    if not provider or not model or not tenant_id:
+        raise ValueError("tenant_id, provider and model are required")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = occurred_at or now
+    event_id = event_id or str(uuid.uuid4())
+    with _connect(path) as conn:
+        cursor = conn.execute(
+            """INSERT OR IGNORE INTO provider_usage_events
+               (event_id,occurred_at,tenant_id,task_id,agent_role,provider,model,usage_unit,
+                input_units,output_units,cached_units,total_units,provider_request_id,
+                usage_source,estimated_cost,currency,created_at)
+               VALUES(?,?,?,?,?,?,?,'tokens',?,?,?,?,?,?,?,?,?)""",
+            (event_id, stamp, tenant_id, task_id, agent_role, provider, model,
+             input_units, output_units, cached_units, total, provider_request_id,
+             usage_source, estimated_cost, currency, now),
+        )
+        return bool(cursor.rowcount)
+
+
+def month_summary(path, month, *, include_simulated=False):
+    if len(str(month)) != 7 or str(month)[4:5] != "-":
+        raise ValueError("month must use YYYY-MM")
+    query = """SELECT tenant_id,provider,model,usage_unit,
+                      SUM(input_units) AS input_units,
+                      SUM(output_units) AS output_units,
+                      SUM(cached_units) AS cached_units,
+                      SUM(total_units) AS total_units,
+                      COUNT(*) AS call_count
+               FROM provider_usage_events
+               WHERE occurred_at >= ? AND occurred_at < ?"""
+    params = [month + "-01T00:00:00", _next_month(month) + "-01T00:00:00"]
+    if not include_simulated:
+        query += " AND usage_source='provider_reported'"
+    query += " GROUP BY tenant_id,provider,model,usage_unit ORDER BY provider,model,tenant_id"
+    with _connect(path) as conn:
+        rows = [dict(row) for row in conn.execute(query, params).fetchall()]
+    return rows
+
+
+def _next_month(month):
+    year, number = map(int, month.split("-"))
+    return f"{year + (number == 12):04d}-{1 if number == 12 else number + 1:02d}"
+
+
+def create_month_archive(path, month):
+    rows = month_summary(path, month, include_simulated=False)
+    output = io.StringIO(newline="")
+    fields = ["tenant_id","provider","model","usage_unit","input_units","output_units",
+              "cached_units","total_units","call_count"]
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    writer.writerows(rows)
+    usage_csv = output.getvalue().encode("utf-8")
+    manifest = {
+        "schema_version": 1,
+        "month": month,
+        "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "record_count": len(rows),
+        "usage_source": "provider_reported",
+        "usage_csv_sha256": hashlib.sha256(usage_csv).hexdigest(),
+        "contains_prompts": False,
+        "contains_provider_credentials": False,
+    }
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    sums = {"usage.csv": manifest["usage_csv_sha256"],
+            "manifest.json": hashlib.sha256(manifest_bytes).hexdigest()}
+    sums_bytes = (json.dumps(sums, indent=2) + "\n").encode("utf-8")
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("usage.csv", usage_csv)
+        zf.writestr("manifest.json", manifest_bytes)
+        zf.writestr("SHA256SUMS.json", sums_bytes)
+    return archive.getvalue(), manifest

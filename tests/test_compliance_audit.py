@@ -5,7 +5,7 @@ import zipfile
 
 import pytest
 
-from compliance_audit import append_request_event, export_month, init_audit_schema
+from compliance_audit import append_request_event, export_month, init_audit_schema, verify_audit_chain
 
 
 def _tenant_fixture(tmp_path):
@@ -153,3 +153,21 @@ def test_monthly_export_includes_legacy_platform_audit_when_configured(tmp_path,
     with zipfile.ZipFile(result["path"]) as archive:
         legacy_events = archive.read("tenants/legacy/audit-events.jsonl").decode("utf-8")
         assert "platform-admin@mintora.invalid" in legacy_events
+
+
+def test_hash_chain_verifier_detects_exported_event_tampering(tmp_path):
+    _registry, _tenants, tenant_db, _tenant_id = _tenant_fixture(tmp_path)
+    with sqlite3.connect(tenant_db) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [
+            dict(row) for row in conn.execute(
+                """SELECT occurred_at,tenant_id,actor_user_id,actor_email,actor_role,
+                          method,path,status_code,request_id,request_body_sha256,
+                          client_ip_sha256,previous_hash,event_hash
+                   FROM audit_events ORDER BY id"""
+            )
+        ]
+    assert verify_audit_chain(rows) is True
+    tampered = [dict(row) for row in rows]
+    tampered[0]["path"] = "/tampered-after-export"
+    assert verify_audit_chain(tampered) is False

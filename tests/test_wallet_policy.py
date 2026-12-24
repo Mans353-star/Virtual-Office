@@ -304,19 +304,23 @@ def test_policy_file_is_restored_when_approval_database_commit_fails(
     class CommitFailure:
         def __init__(self, connection):
             self.connection = connection
+            self.commit_count = 0
 
         def __getattr__(self, name):
             return getattr(self.connection, name)
 
         def commit(self):
-            raise sqlite3.OperationalError("injected commit failure")
+            self.commit_count += 1
+            if self.commit_count == 2:
+                raise sqlite3.OperationalError("injected final approval commit failure")
+            return self.connection.commit()
 
     monkeypatch.setattr(
         wallet_policy, "_connect",
         lambda path=None: CommitFailure(real_connect(path)),
     )
 
-    with pytest.raises(sqlite3.OperationalError, match="injected commit failure"):
+    with pytest.raises(sqlite3.OperationalError, match="injected final approval commit failure"):
         decide_policy_proposal(
             proposal_id, "general-manager", approve=True,
             file_path=policy_file, db_path=db,

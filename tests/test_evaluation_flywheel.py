@@ -11,6 +11,7 @@ if ROOT not in sys.path:
 
 import app as mintora_app  # noqa: E402
 import mintora_security  # noqa: E402
+from quality_evaluation import QualityDetectionError, validate_detection_result  # noqa: E402
 
 
 @pytest.fixture
@@ -189,3 +190,39 @@ def test_member_cannot_approve_pending_institutional_lesson(secured_client):
         f"/api/learning/lessons/{lesson_id}/approve", json={}, headers=headers,
     )
     assert denied.status_code == 403
+
+
+@pytest.mark.parametrize("payload", [
+    {"hallucination_flag": False, "critical_error": False, "evidence": ""},
+    {"hallucination_flag": False, "critical_error": False, "evidence": "   "},
+    {"hallucination_flag": False, "critical_error": False},
+    {"hallucination_flag": 0, "critical_error": False, "evidence": "checked"},
+    {"hallucination_flag": False, "critical_error": "false", "evidence": "checked"},
+    None,
+])
+def test_quality_detection_rejects_missing_or_invalid_evidence(payload):
+    with pytest.raises(QualityDetectionError):
+        validate_detection_result(payload)
+
+
+def test_quality_detection_preserves_flags_and_bounds_evidence():
+    evidence = "  checked claim against task and source material  "
+    result = validate_detection_result({
+        "hallucination_flag": True,
+        "critical_error": False,
+        "evidence": evidence,
+    })
+    assert result == {
+        "hallucination_flag": True,
+        "critical_error": False,
+        "evidence": "checked claim against task and source material",
+    }
+
+
+def test_quality_detection_truncates_oversized_evidence():
+    result = validate_detection_result({
+        "hallucination_flag": False,
+        "critical_error": False,
+        "evidence": "x" * 2000,
+    })
+    assert len(result["evidence"]) == 1500

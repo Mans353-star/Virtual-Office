@@ -219,12 +219,12 @@ def test_tariff_activation_requires_conversion_margin_and_openrouter_price_snaps
         "title": "OpenRouter approved tariff",
         "summary": "Explicit GM conversion and margin approval.",
         "affected_models": ["vendor/model"],
-        "usd_to_mintora_units_rate": "1250.5",
-        "service_margin_percent": "15",
+        "usd_to_mintora_units_rate": 1250.5,
+        "service_margin_percent": 15,
         "model_price_snapshot": [{
             "model": "vendor/model",
-            "prompt_usd_per_million": "0.2",
-            "completion_usd_per_million": "0.8",
+            "prompt_usd_per_million": 0.2,
+            "completion_usd_per_million": 0.8,
         }],
     }
     proposal = create_policy_proposal(base, "tenant-a:owner", db_path=db)

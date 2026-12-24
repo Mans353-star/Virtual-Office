@@ -1679,48 +1679,49 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             spend_approval = None
             spend_execution_token = None
             if _wallet_ledger_enforced_for_tenant(usage_tenant):
-                if task_id is None:
-                    raise AIError("لا يمكن تنفيذ إنفاق محفظة دون ربطه بمهمة محددة وموافقة المدير العام.")
                 estimated_units = _estimate_wallet_units(
                     provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
                 )
-                estimated_input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
-                quote_payload = {
-                    "provider": provider, "model": m, "system": str(system),
-                    "user": str(user), "files": files or [],
-                    "output_tokens": output_tokens, "estimated_units": estimated_units,
-                    "policy_version_id": policy_version_id,
-                    "rate_version": str(task_policy_snapshot.get("rate_version") or "unknown"),
-                }
-                quote_sha256 = hashlib.sha256(json.dumps(
-                    quote_payload, ensure_ascii=False, sort_keys=True, default=str,
-                    separators=(",", ":"),
-                ).encode("utf-8")).hexdigest()
-                spend_approval = create_or_get_spend_approval(
-                    tenant_id=usage_tenant, task_id=task_id, agent_role=agent_role,
-                    provider=provider, model=m, estimated_units=estimated_units,
-                    estimated_input_tokens=estimated_input_tokens,
-                    estimated_output_tokens=output_tokens,
-                    policy_version_id=policy_version_id,
-                    rate_version=str(task_policy_snapshot.get("rate_version") or "unknown"),
-                    quote_sha256=quote_sha256,
-                    requester_id=str(session.get("tenant_user_id") or "task-worker"),
-                )
-                if spend_approval["status"] == "pending_gm":
-                    raise AIError(
-                        "المهمة متوقفة قبل الاتصال بالمزود: تنتظر موافقة المدير العام على "
-                        f"إنفاق تقديري قدره {estimated_units} وحدة Mintora. رقم طلب الاعتماد: "
-                        f"{spend_approval['approval_id']}."
+                if estimated_units > 0:
+                    if task_id is None:
+                        raise AIError("لا يمكن تنفيذ إنفاق محفظة دون ربطه بمهمة محددة وموافقة المدير العام.")
+                    estimated_input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
+                    quote_payload = {
+                        "provider": provider, "model": m, "system": str(system),
+                        "user": str(user), "files": files or [],
+                        "output_tokens": output_tokens, "estimated_units": estimated_units,
+                        "policy_version_id": policy_version_id,
+                        "rate_version": str(task_policy_snapshot.get("rate_version") or "unknown"),
+                    }
+                    quote_sha256 = hashlib.sha256(json.dumps(
+                        quote_payload, ensure_ascii=False, sort_keys=True, default=str,
+                        separators=(",", ":"),
+                    ).encode("utf-8")).hexdigest()
+                    spend_approval = create_or_get_spend_approval(
+                        tenant_id=usage_tenant, task_id=task_id, agent_role=agent_role,
+                        provider=provider, model=m, estimated_units=estimated_units,
+                        estimated_input_tokens=estimated_input_tokens,
+                        estimated_output_tokens=output_tokens,
+                        policy_version_id=policy_version_id,
+                        rate_version=str(task_policy_snapshot.get("rate_version") or "unknown"),
+                        quote_sha256=quote_sha256,
+                        requester_id=str(session.get("tenant_user_id") or "task-worker"),
                     )
-                if spend_approval["status"] != "approved":
-                    raise AIError(
-                        "طلب الإنفاق ليس في حالة اعتماد قابلة للتنفيذ. لا نعيد استخدام موافقة "
-                        "مستهلكة أو مرفوضة؛ راجع طلب الاعتماد وأنشئ مهمة جديدة عند الحاجة."
-                    )
-                claim = claim_approved_spend(spend_approval["approval_id"])
-                if not claim:
-                    raise AIError("تعذر حجز موافقة المدير العام لهذه المحاولة؛ قد تكون استُخدمت بالفعل.")
-                spend_execution_token = claim["execution_token"]
+                    if spend_approval["status"] == "pending_gm":
+                        raise AIError(
+                            "المهمة متوقفة قبل الاتصال بالمزود: تنتظر موافقة المدير العام على "
+                            f"إنفاق تقديري قدره {estimated_units} وحدة Mintora. رقم طلب الاعتماد: "
+                            f"{spend_approval['approval_id']}."
+                        )
+                    if spend_approval["status"] != "approved":
+                        raise AIError(
+                            "طلب الإنفاق ليس في حالة اعتماد قابلة للتنفيذ. لا نعيد استخدام موافقة "
+                            "مستهلكة أو مرفوضة؛ راجع طلب الاعتماد وأنشئ مهمة جديدة عند الحاجة."
+                        )
+                    claim = claim_approved_spend(spend_approval["approval_id"])
+                    if not claim:
+                        raise AIError("تعذر حجز موافقة المدير العام لهذه المحاولة؛ قد تكون استُخدمت بالفعل.")
+                    spend_execution_token = claim["execution_token"]
             if pre_reserved_id is not None:
                 reservation_id, pre_reserved_id = pre_reserved_id, None
             else:

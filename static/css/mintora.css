@@ -170,3 +170,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .usage-table td{font-size:13px}
 
 .usage-tenant-id{font-size:10px;color:var(--muted);margin-top:3px}
+
+.usage-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px}
+.usage-totals .usage-total{margin-bottom:0}

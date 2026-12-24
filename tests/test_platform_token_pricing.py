@@ -154,3 +154,11 @@ def test_gemini_lite_fallback_models_have_verified_rates():
         )
         assert result["provider_input_cost_usd"] == expected_input
         assert result["provider_output_cost_usd"] == expected_output
+
+
+def test_all_gemini_fallback_models_have_a_rate_card_entry():
+    from app import FALLBACK_ORDER
+
+    card = load_rate_card()
+    assert FALLBACK_ORDER
+    assert all(model in card["providers"]["gemini"] for model in FALLBACK_ORDER)

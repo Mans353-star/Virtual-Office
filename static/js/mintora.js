@@ -222,12 +222,19 @@ function renderPlatformUsage(){
     return;
   }
   const total = rows.reduce((sum, row) => sum + Number(row.total_units || 0), 0);
+  const providerCost = rows.reduce((sum, row) => sum + Number(row.estimated_cost || 0), 0);
+  const mintoraUnits = rows.reduce((sum, row) => sum + Number(row.mintora_total_units || 0), 0);
+  const unpriced = rows.filter(row => row.usage_source !== "simulated" && row.pricing_status !== "priced").length;
   panel.innerHTML = `
-    <div class="usage-total"><span>إجمالي الوحدات المسجلة في السجل</span><strong>${total.toLocaleString("en-US")}</strong></div>
-    <div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>الإدخال</th><th>الإخراج</th><th>الإجمالي</th><th>عدد الطلبات</th></tr></thead><tbody>
-      ${rows.map(row => `<tr><td><strong>${esc(row.tenant_name || row.tenant_id)}</strong><div class="usage-tenant-id" dir="ltr">${esc(row.tenant_id)}</div></td><td>${row.usage_source === "simulated" ? "محاكاة" : "فعلي من المزود"}</td><td>${esc(row.provider)}</td><td dir="ltr">${esc(row.model)}</td><td>${Number(row.input_units || 0).toLocaleString("en-US")}</td><td>${Number(row.output_units || 0).toLocaleString("en-US")}</td><td><strong>${Number(row.total_units || 0).toLocaleString("en-US")}</strong></td><td>${Number(row.call_count || 0)}</td></tr>`).join("")}
+    <div class="usage-totals">
+      <div class="usage-total"><span>توكنز المزود المسجلة</span><strong>${total.toLocaleString("en-US")}</strong></div>
+      <div class="usage-total"><span>التكلفة التقديرية بالدولار</span><strong>${providerCost.toFixed(6)} $</strong></div>
+      <div class="usage-total"><span>وحدات Mintora المحسوبة</span><strong>${mintoraUnits.toLocaleString("en-US")}</strong></div>
+    </div>
+    <div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال المزود</th><th>إخراج المزود</th><th>تكلفة المزود</th><th>وحدات إدخال Mintora</th><th>وحدات إخراج Mintora</th><th>إجمالي Mintora</th><th>حالة التسعير</th><th>عدد الطلبات</th></tr></thead><tbody>
+      ${rows.map(row => `<tr><td><strong>${esc(row.tenant_name || row.tenant_id)}</strong><div class="usage-tenant-id" dir="ltr">${esc(row.tenant_id)}</div></td><td>${row.usage_source === "simulated" ? "محاكاة" : "فعلي من المزود"}</td><td>${esc(row.provider)}</td><td dir="ltr">${esc(row.model)}</td><td>${Number(row.input_units || 0).toLocaleString("en-US")}</td><td>${Number(row.output_units || 0).toLocaleString("en-US")}</td><td dir="ltr">${row.estimated_cost == null ? "—" : Number(row.estimated_cost).toFixed(6) + " $"}</td><td>${row.mintora_input_units == null ? "—" : Number(row.mintora_input_units).toLocaleString("en-US")}</td><td>${row.mintora_output_units == null ? "—" : Number(row.mintora_output_units).toLocaleString("en-US")}</td><td><strong>${row.mintora_total_units == null ? "—" : Number(row.mintora_total_units).toLocaleString("en-US")}</strong></td><td>${row.usage_source === "simulated" ? "محاكاة" : row.pricing_status === "priced" ? "مسعّر" : "غير مسعّر"}</td><td>${Number(row.call_count || 0)}</td></tr>`).join("")}
     </tbody></table></div>
-    <p class="hint">هذا إجمالي الأحداث المسجلة فقط. المقارنة النهائية مع كشف المزود الرسمي تتم في مركز الامتثال المحلي. صفوف sandbox محاكاة ولا تدخل في الأرشيف الرسمي.</p>`;
+    <p class="hint">التكلفة تقديرية حسب بطاقة الأسعار السارية وقت الطلب، وليست فاتورة المزود. ${unpriced ? "تنبيه: يوجد " + unpriced + " سجل غير مسعّر، ولا يتم اعتباره صفراً." : "كل السجلات الفعلية الظاهرة لها سعر موثق."} المقارنة النهائية مع كشف المزود الرسمي تتم في مركز الامتثال المحلي.</p>`;
 }
 
 function renderAll(){

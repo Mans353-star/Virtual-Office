@@ -1536,15 +1536,11 @@ PROVIDERS = {"openai": ask_openai, "claude": ask_claude, "gemini": ask_gemini}
 # بنجرب الموديل اللي بعده فوراً، ومن غير ما العميل يعمل حاجة.
 # الموديل اللي فشل بيتخطّاه النظام فترة قصيرة عشان ما نضيعش وقت في المحاولة عليه تاني.
 FALLBACK_ORDER = [
+    # Only models with a maintained, verified provider rate-card entry.
     "gemini-3.8-flash",
-    "gemini-3.7-flash",
     "gemini-3.6-flash",
-    "gemini-3.5-flash",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
 ]
 QUOTA_COOLDOWN = 15 * 60  # ثواني: لما الحصة تخلص (429)
 ERROR_COOLDOWN = 60       # ثواني: لأي خطأ تاني
@@ -1552,7 +1548,7 @@ COOLDOWNS = {}            # (provider, model) -> وقت انتهاء التخط�
 
 
 def build_chain(provider, model):
-    """الموديل الأساسي أولاً، وبعده باقي الموديلات المجانية من الأقوى للأضعف."""
+    """الموديل الأساسي أولاً، وبعده الموديلات البديلة ذات الأسعار الموثقة."""
     if provider != "gemini":
         return [model]
     first = model or GEMINI_MODEL

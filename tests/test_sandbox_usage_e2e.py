@@ -3,10 +3,13 @@ from datetime import datetime, timezone
 import app as mintora_app
 import mintora_security
 from platform_usage_ledger import create_month_archive, month_summary
+import sandbox_runtime
 from sandbox_runtime import seed_sandbox_workspace
 
 
 def test_sandbox_customer_task_runs_without_live_provider_and_records_ephemeral_usage(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox_runtime, "_SANDBOX_TENANT_ID", None)
+    monkeypatch.setattr(sandbox_runtime, "_SANDBOX_ACCOUNTS", ())
     registry = tmp_path / "sandbox-registry.sqlite3"
     tenants = tmp_path / "sandbox-tenants"
     monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(registry))
@@ -50,11 +53,12 @@ def test_sandbox_customer_task_runs_without_live_provider_and_records_ephemeral_
         )
         assert result.status_code == 200, result.get_json()
 
+    tenant_id = sandbox_runtime.sandbox_status()["tenant_id"]
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     rows = month_summary(mintora_app.PLATFORM_USAGE_DB_PATH, month, include_simulated=True)
     assert rows
     assert all(row["usage_source"] == "simulated" for row in rows)
-    assert all(row["tenant_id"] == manager["tenant_id"] for row in rows)
+    assert all(row["tenant_id"] == tenant_id for row in rows)
     archive, manifest = create_month_archive(mintora_app.PLATFORM_USAGE_DB_PATH, month)
     assert manifest["record_count"] == 0
     assert archive

@@ -1761,7 +1761,9 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     )
             if _wallet_ledger_enforced_for_tenant(usage_tenant):
                 wallet_reserved_units = _estimate_wallet_units(
-                    provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
+                    provider, m, system, user, output_tokens,
+                    rate_card=pinned_rate_card,
+                    commercial_policy=task_policy_snapshot.get("commercial_policy"),
                 )
                 if wallet_reserved_units > 0:
                     wallet_reservation_id = f"{usage_tenant}:{reservation_id}"

@@ -109,7 +109,7 @@ def test_sandbox_hr_login_receives_scoped_hr_session_role(tmp_path, monkeypatch)
     monkeypatch.setattr(mintora_app, "OUTPUT_DIR", str(tmp_path / "outputs"))
     monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
     monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate.sqlite3"))
-    monkeypatch.setattr(mintora_app.app.config, "TESTING", True)
+    monkeypatch.setitem(mintora_app.app.config, "TESTING", True)
 
     accounts = seed_sandbox_workspace(
         registry, tenants, mintora_app.init_db,

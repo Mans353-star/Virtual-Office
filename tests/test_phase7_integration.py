@@ -305,6 +305,11 @@ def test_critical_human_approval_detection_requires_explicit_flag_or_sensitive_a
 
 
 def test_critical_task_cannot_use_direct_bypass_or_auto_approve(tmp_path, monkeypatch):
+    import office_reference_registry
+    monkeypatch.setattr(
+        office_reference_registry, "approved_references",
+        lambda *_args, **_kwargs: [],
+    )
     plan = {
         "type": "quick", "complexity": "simple", "routing_confidence": 0.99,
         "requires_human_approval": True, "critical_reason": "نشر خارجي",

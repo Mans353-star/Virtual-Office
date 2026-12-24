@@ -127,6 +127,36 @@ def test_live_provider_usage_settles_wallet_debit_from_provider_report(monkeypat
     assert usage_history["usage_source"] == "provider_reported"
 
 
+def test_provider_call_is_blocked_when_affected_model_has_no_approved_tariff(monkeypatch, tmp_path):
+    wallet_path, _usage_path = _configure_live_wallet(monkeypatch, tmp_path)
+    _fund_tenant(wallet_path, "tenant-wallet", 500_000)
+    policy = {
+        "configured": True, "status": "active", "version": 8,
+        "policy_version_id": "wallet-policy-v8-incomplete",
+        "pricing_application_enabled": False,
+        "affected_models": ["gemini-3.8-flash"],
+        "usd_to_mintora_units_rate": None,
+        "service_margin_percent": None,
+        "model_price_snapshot": [],
+    }
+    monkeypatch.setattr(mintora_app, "load_active_policy", lambda: policy)
+    calls = []
+    monkeypatch.setitem(
+        mintora_app.PROVIDERS, "gemini",
+        lambda *_args, **_kwargs: calls.append("provider-called") or '{"ok": true}',
+    )
+    mintora_app.COOLDOWNS.clear()
+    before = tenant_wallet_balance(wallet_path, "tenant-wallet")
+    with pytest.raises(mintora_app.AIError, match="لا يوجد تسعير موثق"):
+        mintora_app.call_with_fallback(
+            "gemini", "gemini-3.8-flash", "system", "user",
+            chain=["gemini-3.8-flash"], task_id=810002, agent_role="executor",
+        )
+    after = tenant_wallet_balance(wallet_path, "tenant-wallet")
+    assert calls == []
+    assert after == before
+
+
 def test_wallet_settlement_uses_pinned_gm_conversion_and_margin(monkeypatch, tmp_path):
     wallet_path, usage_path = _configure_live_wallet(monkeypatch, tmp_path)
     _fund_tenant(wallet_path, "tenant-wallet", 500_000)

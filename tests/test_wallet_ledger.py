@@ -1,0 +1,126 @@
+import sqlite3
+
+import pytest
+
+from wallet_ledger import (
+    WalletInsufficientBalance,
+    approve_topup_request,
+    create_topup_request,
+    platform_wallet_balance,
+    record_platform_funding,
+    reject_topup_request,
+    reserve_wallet_units,
+    tenant_wallet_balance,
+    transition_wallet_reservation,
+)
+
+
+def _fund_platform(path, units=1000):
+    return record_platform_funding(
+        path, transaction_id="fund-1", idempotency_key="fund-once",
+        amount_units=units, amount_minor=2500, currency="EGP",
+        receipt_ref="bank-receipt-001", actor_user_id="platform-owner",
+    )
+
+
+def test_double_entry_manual_funding_and_tenant_transfer(path=None, tmp_path=None):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 1000)
+    request_id = create_topup_request(
+        path, request_id="request-a", tenant_id="tenant-a",
+        amount_minor=2500, currency="EGP", receipt_ref="customer-receipt-9",
+        requested_by="tenant-owner",
+    )
+    tx = approve_topup_request(
+        path, request_id=request_id, amount_units=700,
+        idempotency_key="tenant-a-credit-1", actor_user_id="platform-gm",
+    )
+    assert tx == "transfer:request-a"
+    assert platform_wallet_balance(path) == 300
+    assert tenant_wallet_balance(path, "tenant-a") == {
+        "balance_units": 700, "reserved_units": 0, "available_units": 700,
+    }
+    assert tenant_wallet_balance(path, "tenant-b")["balance_units"] == 0
+
+
+def test_wallet_reservation_blocks_overcommit_and_settles_actual_usage(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 500)
+    create_topup_request(
+        path, request_id="request-b", tenant_id="tenant-b",
+        amount_minor=1000, currency="EGP", receipt_ref="receipt-b",
+        requested_by="owner-b",
+    )
+    approve_topup_request(
+        path, request_id="request-b", amount_units=400,
+        idempotency_key="credit-b", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(
+        path, "tenant-b", "reservation-1", 250,
+        task_id=4, agent_role="executor", model="gpt-4o-mini",
+    )
+    assert tenant_wallet_balance(path, "tenant-b")["available_units"] == 150
+    with pytest.raises(WalletInsufficientBalance):
+        reserve_wallet_units(path, "tenant-b", "reservation-2", 151, task_id=5)
+    assert transition_wallet_reservation(path, "reservation-1", "submitted") is True
+    assert transition_wallet_reservation(
+        path, "reservation-1", "settled", actual_units=200,
+        usage_source="provider_reported",
+    ) is True
+    balance = tenant_wallet_balance(path, "tenant-b")
+    assert balance["balance_units"] == 200
+    assert balance["reserved_units"] == 0
+    assert balance["available_units"] == 200
+    with sqlite3.connect(path) as conn:
+        entry = conn.execute(
+            "SELECT direction,amount_units FROM wallet_entries WHERE transaction_id='usage:reservation-1'",
+        ).fetchone()
+    assert entry == ("debit", 200)
+
+
+def test_wallet_reservation_release_does_not_debit(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 100)
+    create_topup_request(
+        path, request_id="request-c", tenant_id="tenant-c",
+        amount_minor=500, currency="EGP", receipt_ref="receipt-c",
+        requested_by="owner-c",
+    )
+    approve_topup_request(
+        path, request_id="request-c", amount_units=80,
+        idempotency_key="credit-c", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(path, "tenant-c", "reservation-c", 60)
+    assert transition_wallet_reservation(path, "reservation-c", "released") is True
+    balance = tenant_wallet_balance(path, "tenant-c")
+    assert balance["balance_units"] == 80
+    assert balance["reserved_units"] == 0
+
+
+def test_manual_transfer_requires_funded_platform_account(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    create_topup_request(
+        path, request_id="request-d", tenant_id="tenant-d",
+        amount_minor=100, currency="EGP", receipt_ref="receipt-d",
+        requested_by="owner-d",
+    )
+    with pytest.raises(WalletInsufficientBalance):
+        approve_topup_request(
+            path, request_id="request-d", amount_units=10,
+            idempotency_key="credit-d", actor_user_id="platform-gm",
+        )
+    assert tenant_wallet_balance(path, "tenant-d")["balance_units"] == 0
+    assert reject_topup_request(
+        path, request_id="request-d", actor_user_id="platform-gm",
+        reason="receipt not valid",
+    ) is None
+
+
+def test_wallet_transactions_and_entries_are_immutable(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 100)
+    with sqlite3.connect(path) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE wallet_entries SET amount_units=1")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("DELETE FROM wallet_transactions")

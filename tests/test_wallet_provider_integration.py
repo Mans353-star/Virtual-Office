@@ -9,6 +9,7 @@ from wallet_ledger import (
     create_topup_request,
     record_platform_funding,
     tenant_wallet_balance,
+    tenant_wallet_transactions,
 )
 
 
@@ -97,6 +98,8 @@ def test_live_provider_usage_settles_wallet_debit_from_provider_report(monkeypat
                WHERE transaction_type='provider_usage' AND tenant_id='tenant-wallet'""",
         ).fetchone()
     assert row and row[0] == "provider_usage" and row[1] > 0
+    history = tenant_wallet_transactions(wallet_path, "tenant-wallet")
+    assert history[0]["usage_source"] == "provider_reported"
 
 
 def test_provider_error_keeps_submitted_wallet_hold_for_manual_reconciliation(monkeypatch, tmp_path):

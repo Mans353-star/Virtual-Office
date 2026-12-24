@@ -155,6 +155,7 @@
   <div class="field"><label for="taskSkill">مهارة (اختياري، بتوجّه المهمة للمكتب المناسب تلقائياً)</label><select id="taskSkill"></select></div>
   <div class="field"><label for="taskFiles">ملفات (اختياري): md, json, txt, csv, pdf, docx, صور, فيديو, صوت...</label><input type="file" id="taskFiles" multiple><div class="hint">النتيجة بتنزل بنفس الصيغة: PDF يطلع Word، صورة PNG/JPG، فيديو MP4، صوت MP3، والنصوص بنفس الامتداد. تعديل الصور والفيديو والصوت في مكتب المونتاج.</div></div>
   <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label><select id="providerSelect"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option></select></div>
+  <div class="field"><label for="modelSelect">الموديل المعتمد للمهمة (ثابت طوال التنفيذ)</label><select id="modelSelect"></select></div>
   <div class="modal-actions"><button class="primary" id="sendTaskBtn">إرسال للمدير</button><button class="secondary" data-close="taskModal">إلغاء</button></div>
   <div id="taskResult" class="hint task-result"></div>
 </div></div>

@@ -466,3 +466,28 @@ def test_approved_critical_task_generates_local_deliverables_after_approval(tmp_
     assert response.get_json()["deliverables_status"] == "created"
     assert len(delivered) == 1
     assert delivered[0][5] == "Approved video draft"
+
+
+
+def test_high_score_with_hallucination_or_critical_error_is_rejected(tmp_path, monkeypatch):
+    plan = {
+        "type": "analytical", "complexity": "medium", "routing_confidence": 0.95,
+        "min_score": 85, "brief": {},
+    }
+    flagged = {
+        "passed": True, "score": 99,
+        "hallucination_flag": True, "critical_error": True,
+        "evidence": "ادعاء رقمي غير مدعوم وخطأ تنفيذي حرج.",
+        "issues": "تم رصد ادعاء غير مدعوم وخطأ حرج.",
+        "root_cause": "غياب مصدر إثبات وفحص تنفيذي.",
+    }
+    result, _roles, rendered = _run_pipeline_with_fake_agents(
+        tmp_path, monkeypatch, 2901, plan, [dict(flagged), dict(flagged)],
+    )
+    assert result == (True, "")
+    assert rendered["quality"]["score"] == 99
+    assert rendered["quality"]["passed"] is False
+    assert rendered["quality"]["hallucination_flag"] is True
+    assert rendered["quality"]["critical_error"] is True
+    assert rendered["quality"]["detection_status"] == "evaluated"
+    assert "هلوسة" in rendered["quality"]["issues"]

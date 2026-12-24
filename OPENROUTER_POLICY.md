@@ -20,7 +20,7 @@ Do not place API keys or other secrets in either file. Provider credentials belo
 
 ## Approval flow
 
-1. A general-manager-only proposal records the title, explanation, affected models, optional service margin, and effective-date proposal.
+1. A tenant owner/admin may submit a tariff-review proposal. The proposal is only a request; only the general manager can approve or reject it. The request records the title, explanation, affected models, optional service margin, and proposed effective date.
 2. For OpenRouter model IDs, the server verifies each ID against the live model catalog and snapshots the current input/output prices, plus the previous approved snapshot when available.
 3. Creating a proposal does not change the active policy, prices, or wallet ledger.
 4. Only an explicit general-manager approval writes the next policy version to the external JSON file. Rejection leaves the active policy unchanged.

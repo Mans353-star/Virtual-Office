@@ -77,3 +77,13 @@ def test_month_archive_hashes_and_manifest_are_verifiable(tmp_path):
 def test_invalid_usage_values_are_rejected(tmp_path, field, value):
     with pytest.raises(ValueError):
         _record(tmp_path / "usage.sqlite3", **{field: value})
+
+def test_usage_database_file_permissions_are_owner_only_on_posix(tmp_path):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file permission semantics only")
+    path = tmp_path / "private-usage.sqlite3"
+    _record(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

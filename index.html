@@ -291,7 +291,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "";
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review"];
@@ -400,11 +400,12 @@ async function loadGmailAccounts(){
 
 async function loadAll(){
   try{
+    const adminAccess = isTenantAdmin();
     const [o, t, rv, hr, m, lg, tl, fl, sk] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
-      api("/api/manager/reviews?status=pending_manager_review"),
-      api("/api/hr/requests?status=pending_creation"),
+      adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
+      adminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
       api("/api/models"),
       api("/api/log?limit=300"),
       api("/api/tools"),

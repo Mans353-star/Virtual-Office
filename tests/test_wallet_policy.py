@@ -182,3 +182,30 @@ def test_approved_policy_has_immutable_version_identifier(tmp_path):
     policy = load_active_policy(file)
     assert result["policy_version"] == 1
     assert policy["policy_version_id"].startswith("wallet-policy-v1-")
+    assert policy["usd_to_mintora_units_rate"] is None
+    assert policy["service_margin_percent"] is None
+
+
+
+def test_conversion_rate_requires_positive_finite_gm_proposal_value(tmp_path):
+    db = tmp_path / "policy.sqlite3"
+    base = {"title": "Conversion", "summary": "Test", "affected_models": ["vendor/model"]}
+    for invalid in (0, -1, True, float("inf"), float("nan")):
+        with pytest.raises(ValueError):
+            create_policy_proposal(
+                {**base, "usd_to_mintora_units_rate": invalid},
+                "tenant-a:owner", db_path=db,
+            )
+    proposal = create_policy_proposal(
+        {**base, "usd_to_mintora_units_rate": 1250.5, "service_margin_percent": 55},
+        "tenant-a:owner", db_path=db,
+    )
+    result = decide_policy_proposal(
+        proposal, "platform-gm", approve=True,
+        file_path=tmp_path / "policy.json", db_path=db,
+    )
+    policy = load_active_policy(tmp_path / "policy.json")
+    assert result["status"] == "approved"
+    assert policy["usd_to_mintora_units_rate"] == 1250.5
+    assert policy["service_margin_percent"] == 55
+    assert policy["pricing_application_enabled"] is False

@@ -42,6 +42,7 @@ from wallet_policy import (
     tenant_policy_status, accept_tenant_policy, load_active_policy,
 )
 from openrouter_catalog import fetch_openrouter_models
+from provider_adapters import ask_openrouter, ask_omniroute, ProviderAdapterError
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -1222,8 +1223,8 @@ KEYWORD_MODELS = [
     (("موارد", "hr", "توظيف", "شؤون"), "gemini-3.5-flash"),
 ]
 
-VALID_PROVIDERS = ("gemini", "openai", "claude")
-MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
+VALID_PROVIDERS = ("gemini", "openai", "claude", "openrouter", "omniroute")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,200}$")
 
 
 def load_office_config(db_path=None):
@@ -1297,6 +1298,33 @@ def model_catalog():
         item["pricing_status"] = "priced"
         item["default"] = item["model"] == _wallet_default_model(item["provider"])
         items.append(item)
+    # Provider catalog prices are reference data only; they are not Mintora tariffs.
+    try:
+        for item in fetch_openrouter_models():
+            items.append({
+                "provider": "openrouter", "model": item["model"],
+                "label": item["label"], "free": item["free"],
+                "pricing_status": "provider_reference_only",
+                "pricing_source": item["pricing_source"],
+                "provider_pricing": item["pricing"],
+                "pricing_is_mintora_tariff": False,
+                "default": item["model"] == _wallet_default_model("openrouter"),
+                "execution_enabled": False,
+            })
+    except RuntimeError:
+        pass
+    omni_models = [
+        item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
+        if item.strip() and MODEL_ID_RE.fullmatch(item.strip())
+    ]
+    for model in omni_models:
+        items.append({
+            "provider": "omniroute", "model": model, "label": "OmniRoute · " + model,
+            "free": False, "pricing_status": "unpriced_model",
+            "pricing_is_mintora_tariff": False,
+            "default": model == _wallet_default_model("omniroute"),
+            "execution_enabled": False,
+        })
     return items
 # =====================================================
 
@@ -1572,7 +1600,7 @@ def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
     return resp.text
 
 
-PROVIDERS = {"openai": ask_openai, "claude": ask_claude, "gemini": ask_gemini}
+PROVIDERS = {"openai": ask_openai, "claude": ask_claude, "gemini": ask_gemini, "openrouter": ask_openrouter, "omniroute": ask_omniroute}
 
 # ===================== اختيار موديل واحد معتمد لكل طلب =====================
 # قائمة موديلات Gemini التي لها أسعار مسجلة؛ لا تستخدم كقائمة تبديل تلقائي.
@@ -2512,6 +2540,8 @@ def _wallet_default_model(provider):
         "gemini": GEMINI_MODEL,
         "openai": OPENAI_MODEL,
         "claude": CLAUDE_MODEL,
+        "openrouter": os.environ.get("OPENROUTER_DEFAULT_MODEL", "").strip(),
+        "omniroute": os.environ.get("OMNIROUTE_DEFAULT_MODEL", "").strip(),
     }.get(provider)
 
 def _wallet_preflight_enabled_for_session():
@@ -2583,10 +2613,19 @@ def _wallet_resolve_preflight_target(data):
         model = str(_wallet_default_model(provider) or "")
     if provider not in PROVIDERS or not model:
         raise ValueError("تعذر تحديد المزوّد والموديل المعتمدين للمهمة.")
-    if provider in VALID_PROVIDERS:
+    if provider == "openrouter":
+        allowed = {item["model"] for item in fetch_openrouter_models()}
+    elif provider == "omniroute":
+        allowed = {
+            item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
+            if item.strip() and MODEL_ID_RE.fullmatch(item.strip())
+        }
+    elif provider in VALID_PROVIDERS:
         allowed = {item["model"] for item in model_catalog() if item["provider"] == provider}
-        if model not in allowed:
-            raise ValueError("الموديل غير موجود ضمن قائمة الموديلات المعتمدة لهذا المزوّد.")
+    else:
+        allowed = set()
+    if model not in allowed:
+        raise ValueError("الموديل غير موجود ضمن قائمة الموديلات المعتمدة لهذا المزوّد.")
     return provider, model
 
 

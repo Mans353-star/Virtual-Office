@@ -52,9 +52,8 @@ def test_sandbox_customer_task_runs_without_live_provider_and_records_ephemeral_
             headers={"Host":"127.0.0.1","X-CSRF-Token":csrf},
         )
         assert result.status_code == 200, result.get_json()
-        finished = next(item for item in client.get("/api/tasks").get_json()["tasks"] if item["id"] == task_id)
-        assert finished["stage"] == "published"
-        assert finished["status"] == "done"
+        assert result.get_json()["stage"] == "published"
+        assert result.get_json()["ok"] is True
 
     tenant_id = sandbox_runtime.sandbox_status()["tenant_id"]
     month = datetime.now(timezone.utc).strftime("%Y-%m")

@@ -64,3 +64,49 @@ def test_wallet_office_breaks_ties_deterministically():
     ]
     result = build_wallet_office_review(records, [])
     assert [(row["provider"], row["model"]) for row in result["ranked_models"]] == [("z", "b"), ("a", "a")]
+
+
+def test_wallet_office_reviews_ledger_topups_reservations_and_quota():
+    result = build_wallet_office_review(
+        [],
+        [],
+        wallet_transactions=[
+            {"transaction_type": "provider_usage", "amount_units": 120, "usage_source": "provider_reported"},
+            {"transaction_type": "provider_usage", "amount_units": 30, "usage_source": "estimated"},
+            {"transaction_type": "provider_usage", "amount_units": 500, "usage_source": "simulated"},
+            {"transaction_type": "customer_credit", "amount_units": 900},
+        ],
+        topup_requests=[
+            {"status": "pending", "amount_minor": 1500, "currency": "EGP"},
+            {"status": "pending", "amount_minor": 250, "currency": "USD"},
+            {"status": "approved", "amount_minor": 1000, "currency": "EGP"},
+        ],
+        reservations=[
+            {"state": "pending", "reserved_units": 40},
+            {"state": "submitted", "reserved_units": 60},
+            {"state": "settled", "reserved_units": 200},
+        ],
+        wallet_balance={
+            "balance_units": 800, "reserved_units": 100, "available_units": 700,
+        },
+        token_quota={
+            "daily_limit": 1000, "reserved_or_submitted_today": 850,
+            "available_today": 150,
+        },
+        quota_recommendation={"type": "review_quota_increase", "usage_percent": 85},
+    )
+    ledger = result["ledger_review"]
+    assert ledger["transaction_count"] == 4
+    assert ledger["provider_reported_debits_units"] == 120
+    assert ledger["estimated_debits_units"] == 30
+    assert ledger["simulated_debits_units"] == 500
+    assert ledger["customer_credited_units"] == 900
+    assert ledger["pending_reservation_count"] == 2
+    assert ledger["pending_reserved_units"] == 100
+    assert ledger["pending_topup_count"] == 2
+    assert ledger["pending_topup_amounts_minor_by_currency"] == {"EGP": 1500, "USD": 250}
+    assert ledger["available_units"] == 700
+    assert result["quota_review"]["usage_percent"] == 85
+    assert result["quota_review"]["recommendation"]["type"] == "review_quota_increase"
+    assert result["cash_balance_enabled"] is False
+    assert result["cash_balance"] is None

@@ -68,7 +68,7 @@ SANDBOX_MODE = bool(SANDBOX_ROOT)
 
 app = Flask(__name__)
 install_security(app)
-_is_production = os.environ.get("MINTORA_ENV", "").strip().lower() == "production"
+_is_production = os.environ.get("MINTORA_ENV", "production").strip().lower() == "production"
 _session_secret = os.environ.get("MINTORA_SESSION_SECRET", "").strip()
 if _is_production and len(_session_secret) < 32:
     raise RuntimeError("MINTORA_SESSION_SECRET must be set to a strong random value (at least 32 characters) in production.")

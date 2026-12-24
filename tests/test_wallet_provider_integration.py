@@ -11,6 +11,7 @@ from wallet_ledger import (
     tenant_wallet_balance,
     tenant_wallet_transactions,
 )
+from wallet_spend_approvals import decide_spend_approval, list_spend_approvals
 
 
 def _fund_tenant(path, tenant_id, units):
@@ -36,6 +37,7 @@ def _configure_live_wallet(monkeypatch, tmp_path, tenant_id="tenant-wallet"):
     wallet_path = tmp_path / "wallet.sqlite3"
     usage_path = tmp_path / "usage.sqlite3"
     monkeypatch.setenv("MINTORA_ENV", "production")
+    monkeypatch.setenv("MINTORA_WALLET_POLICY_DB_PATH", str(tmp_path / "wallet-policy.sqlite3"))
     monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_path))
     monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(usage_path))
     monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: tenant_id)
@@ -43,6 +45,27 @@ def _configure_live_wallet(monkeypatch, tmp_path, tenant_id="tenant-wallet"):
     monkeypatch.setattr(mintora_app, "transition_ai_reservation", lambda *_args, **_kwargs: True)
     init_usage_db(usage_path)
     return wallet_path, usage_path
+
+
+def _request_and_approve_spend(task_id, role="executor"):
+    import os
+
+    policy_db = os.environ["MINTORA_WALLET_POLICY_DB_PATH"]
+    with pytest.raises(mintora_app.AIError, match="تنتظر موافقة المدير العام"):
+        mintora_app.call_with_fallback(
+            "gemini", "gemini-3.8-flash", "system", "user",
+            chain=["gemini-3.8-flash"], task_id=task_id, agent_role=role,
+        )
+    pending = [
+        item for item in list_spend_approvals(
+            statuses=("pending_gm",), db_path=policy_db,
+        ) if item["task_id"] == task_id
+    ]
+    assert len(pending) == 1
+    return decide_spend_approval(
+        pending[0]["approval_id"], "platform-test-gm",
+        approve=True, confirmed=True, db_path=policy_db,
+    )
 
 
 def test_live_provider_call_is_blocked_before_network_when_wallet_is_empty(monkeypatch, tmp_path):
@@ -81,6 +104,7 @@ def test_live_provider_usage_settles_wallet_debit_from_provider_report(monkeypat
     monkeypatch.setitem(mintora_app.PROVIDERS, "gemini", provider)
     mintora_app.COOLDOWNS.clear()
     before = tenant_wallet_balance(wallet_path, "tenant-wallet")
+    _request_and_approve_spend(78)
     result, model, attempts = mintora_app.call_with_fallback(
         "gemini", "gemini-3.8-flash", "system", "user",
         chain=["gemini-3.8-flash"], task_id=78, agent_role="executor",
@@ -112,6 +136,7 @@ def test_provider_error_keeps_submitted_wallet_hold_for_manual_reconciliation(mo
 
     monkeypatch.setitem(mintora_app.PROVIDERS, "gemini", provider)
     mintora_app.COOLDOWNS.clear()
+    _request_and_approve_spend(79)
     with pytest.raises(mintora_app.AIError):
         mintora_app.call_with_fallback(
             "gemini", "gemini-3.8-flash", "system", "user",

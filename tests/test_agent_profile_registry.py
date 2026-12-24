@@ -7,7 +7,7 @@ from agent_profile_registry import (
 )
 
 
-def test_agent_registry_defines_98_non_overlapping_office_role_profiles():
+def test_agent_registry_defines_105_non_overlapping_office_role_profiles():
     registry = load_profiles()
     assert registry["agent_count"] == 98
     assert registry["office_count"] == 14

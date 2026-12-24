@@ -1718,10 +1718,6 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                             "طلب الإنفاق ليس في حالة اعتماد قابلة للتنفيذ. لا نعيد استخدام موافقة "
                             "مستهلكة أو مرفوضة؛ راجع طلب الاعتماد وأنشئ مهمة جديدة عند الحاجة."
                         )
-                    claim = claim_approved_spend(spend_approval["approval_id"])
-                    if not claim:
-                        raise AIError("تعذر حجز موافقة المدير العام لهذه المحاولة؛ قد تكون استُخدمت بالفعل.")
-                    spend_execution_token = claim["execution_token"]
             if pre_reserved_id is not None:
                 reservation_id, pre_reserved_id = pre_reserved_id, None
             else:
@@ -1790,6 +1786,10 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 ):
                     raise AIError("تعذر تثبيت حجز الحصة المجانية؛ أوقفنا استدعاء OpenRouter.")
             if spend_approval:
+                claim = claim_approved_spend(spend_approval["approval_id"])
+                if not claim:
+                    raise AIError("تعذر حجز موافقة المدير العام لهذه المحاولة؛ قد تكون استُخدمت بالفعل.")
+                spend_execution_token = claim["execution_token"]
                 if not mark_spend_submitted(spend_approval["approval_id"], spend_execution_token):
                     raise AIError("تعذر تثبيت موافقة الإنفاق قبل الاتصال بالمزود؛ أوقفنا التنفيذ.")
             provider_called = True

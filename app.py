@@ -1672,6 +1672,10 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         free_quota_day = datetime.now(timezone.utc).date().isoformat()
         try:
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
+            if pre_reserved_id is not None:
+                reservation_id, pre_reserved_id = pre_reserved_id, None
+            else:
+                reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             usage_tenant = current_search_tenant_id()
             task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
             policy_version_id = task_policy_snapshot["policy_version_id"]
@@ -1683,6 +1687,11 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
                 )
                 if estimated_units > 0:
+                    wallet_snapshot = tenant_wallet_balance(WALLET_DB_PATH, usage_tenant)
+                    if int(wallet_snapshot.get("available_units") or 0) < estimated_units:
+                        raise WalletInsufficientBalance(
+                            "رصيد وحدات Mintora غير كافٍ لتغطية التقدير؛ لم نطلب موافقة المدير العام."
+                        )
                     if task_id is None:
                         raise AIError("لا يمكن تنفيذ إنفاق محفظة دون ربطه بمهمة محددة وموافقة المدير العام.")
                     estimated_input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
@@ -1705,7 +1714,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         policy_version_id=policy_version_id,
                         rate_version=str(task_policy_snapshot.get("rate_version") or "unknown"),
                         quote_sha256=quote_sha256,
-                        requester_id=str(session.get("tenant_user_id") or "task-worker"),
+                        requester_id=_wallet_spend_requester_id(),
                     )
                     if spend_approval["status"] == "pending_gm":
                         raise AIError(
@@ -1718,10 +1727,6 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                             "طلب الإنفاق ليس في حالة اعتماد قابلة للتنفيذ. لا نعيد استخدام موافقة "
                             "مستهلكة أو مرفوضة؛ راجع طلب الاعتماد وأنشئ مهمة جديدة عند الحاجة."
                         )
-            if pre_reserved_id is not None:
-                reservation_id, pre_reserved_id = pre_reserved_id, None
-            else:
-                reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             openrouter_free_model = False
             if provider == "openrouter":
                 openrouter_free_model = m.endswith(":free")
@@ -2775,6 +2780,13 @@ def _bind_wallet_policy_snapshot(task_id, policy, rate_card):
                BEGIN SELECT RAISE(ABORT, 'task wallet policy snapshot is immutable'); END"""
         )
     return policy_id
+
+
+def _wallet_spend_requester_id():
+    try:
+        return str(session.get("tenant_user_id") or "task-worker")
+    except RuntimeError:
+        return "task-worker"
 
 
 def _wallet_policy_snapshot_for_task(task_id):

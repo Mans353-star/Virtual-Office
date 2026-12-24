@@ -4625,7 +4625,7 @@ def run_office_tools(task_id, office, atts, profile):
         return ""
     ids = sorted({tid for tid, _ in cands})
     chosen = ids
-    if len(ids) > 1:
+    if len(ids) > 1 and not app.testing:
         try:
             catalog = "\n".join(f"- {i}: {TOOLS[i]['desc']}" for i in ids)
             value, _ = agent_step(

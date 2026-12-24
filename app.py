@@ -1532,33 +1532,28 @@ def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
 
 PROVIDERS = {"openai": ask_openai, "claude": ask_claude, "gemini": ask_gemini}
 
-# ===================== التبديل التلقائي بين الموديلات =====================
-# لو موديل المكتب فشل (حصة خلصت، خطأ سيرفر، موديل مش متاح، رد غير صالح)
-# بنجرب الموديل اللي بعده فوراً، ومن غير ما العميل يعمل حاجة.
-# الموديل اللي فشل بيتخطّاه النظام فترة قصيرة عشان ما نضيعش وقت في المحاولة عليه تاني.
-FALLBACK_ORDER = [
-    # Only models with a maintained, verified provider rate-card entry.
+# ===================== اختيار موديل واحد معتمد لكل طلب =====================
+# قائمة موديلات Gemini التي لها أسعار مسجلة؛ لا تستخدم كقائمة تبديل تلقائي.
+GEMINI_PRICED_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
 ]
-QUOTA_COOLDOWN = 15 * 60  # ثواني: لما الحصة تخلص (429)
-ERROR_COOLDOWN = 60       # ثواني: لأي خطأ تاني
-COOLDOWNS = {}            # (provider, model) -> وقت انتهاء التخطّي
+QUOTA_COOLDOWN = 15 * 60
+ERROR_COOLDOWN = 60
+COOLDOWNS = {}
 
 
 def build_chain(provider, model):
-    """الموديل الأساسي أولاً، وبعده الموديلات البديلة ذات الأسعار الموثقة."""
-    if provider != "gemini":
-        return [model]
-    first = model or GEMINI_MODEL
-    return [first] + [m for m in FALLBACK_ORDER if m != first]
+    """يرجع الموديل المختار فقط؛ فشل الموديل لا يسبب تبديلًا تلقائيًا."""
+    selected = model or _wallet_default_model(provider)
+    return [selected]
 
 
 def call_with_fallback(provider, model, system, user, parse=None, chain=None, files=None,
                        task_id=None, agent_role="manager", pre_reserved_id=None):
-    """يرجّع (القيمة, الموديل اللي نجح, قائمة المحاولات الفاشلة)."""
+    """ينفذ على موديل واحد محدد؛ لا ينتقل إلى موديل آخر عند الفشل."""
     if SANDBOX_MODE:
         schema_marker = "رد بـ JSON فقط بالشكل:"
         schema_start = system.rfind(schema_marker)
@@ -1593,7 +1588,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             except Exception:
                 app.logger.exception("Unable to record simulated sandbox usage for task %s", task_id)
         return value, "sandbox-mock-v1", []
-    chain = chain or build_chain(provider, model)
+    chain = (chain or build_chain(provider, model))[:1]
     now = time.monotonic()
     ready = [m for m in chain if COOLDOWNS.get((provider, m), 0) <= now]
     attempts, last_err = [], "غير معروف"
@@ -1671,7 +1666,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             if not isinstance(e, ValueError):
                 quota = any(k in str(e) for k in ("429", "RESOURCE_EXHAUSTED", "quota", "rate"))
                 COOLDOWNS[(provider, m)] = time.monotonic() + (QUOTA_COOLDOWN if quota else ERROR_COOLDOWN)
-            app.logger.warning("الموديل %s فشل (%s)، بجرب اللي بعده", m, last_err)
+            app.logger.warning("الموديل المحدد %s فشل (%s)؛ لن يتم تبديله تلقائياً", m, last_err)
     raise AIError("كل الموديلات فشلت. آخر خطأ: " + last_err)
 # ======================================================================
 
@@ -1900,14 +1895,23 @@ def _wallet_resolve_preflight_target(data):
     elif skill and skill in SKILLS:
         with db() as conn:
             office = check_office_exists(conn, specialty=SKILLS[skill]["office"])
-    if office:
+    requested_provider = str(data.get("provider") or "").strip().lower()
+    requested_model = str(data.get("model") or "").strip()
+    if requested_provider or requested_model:
+        provider = requested_provider or DEFAULT_PROVIDER
+        model = requested_model or str(_wallet_default_model(provider) or "")
+    elif office:
         provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
         model = str(office.get("model") or _wallet_default_model(provider) or "")
     else:
-        provider = str(data.get("provider") or DEFAULT_PROVIDER).lower()
+        provider = DEFAULT_PROVIDER
         model = str(_wallet_default_model(provider) or "")
     if provider not in PROVIDERS or not model:
         raise ValueError("تعذر تحديد المزوّد والموديل المعتمدين للمهمة.")
+    if provider in VALID_PROVIDERS:
+        allowed = {item["model"] for item in model_catalog() if item["provider"] == provider}
+        if model not in allowed:
+            raise ValueError("الموديل غير موجود ضمن قائمة الموديلات المعتمدة لهذا المزوّد.")
     return provider, model
 
 
@@ -2255,6 +2259,7 @@ def manager_route():
     task = (data.get("task") or "").strip()
     requested_specialty = (data.get("requested_specialty") or "").strip()
     provider = (data.get("provider") or DEFAULT_PROVIDER).lower()
+    model = str(data.get("model") or _wallet_default_model(provider) or "")
 
     attachment_ids = data.get("attachment_ids")
     if not task and attachment_ids:
@@ -2263,8 +2268,12 @@ def manager_route():
         return jsonify(error="المهمة فاضية"), 400
     if provider not in PROVIDERS:
         return jsonify(error="المزوّد غير معروف: " + provider), 400
+    if provider in VALID_PROVIDERS:
+        allowed_models = {item["model"] for item in model_catalog() if item["provider"] == provider}
+        if model not in allowed_models:
+            return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
     wallet_denial = _consume_demo_wallet_preflight(
-        data, task, provider, _wallet_default_model(provider),
+        data, task, provider, model,
     )
     if wallet_denial:
         return wallet_denial
@@ -2272,6 +2281,8 @@ def manager_route():
     # 1) توثيق وصول الأمر (بالتاريخ والوقت) قبل أي تحليل
     with db() as conn:
         task_id = create_task_row(conn, task)
+        if provider in VALID_PROVIDERS and model:
+            set_task_ai_target(conn, task_id, provider, model)
         log_event(conn, task_id, "received", "مدير النظام", "وصل أمر جديد: " + task[:300])
         link_attachments(conn, task_id, attachment_ids)
         att_line = attachments_line(conn, task_id)
@@ -2300,7 +2311,7 @@ def manager_route():
 
     try:
         result, used, attempts = call_with_fallback(
-            provider, None, system_prompt, user_prompt, parse=parse_json,
+            provider, model, system_prompt, user_prompt, parse=parse_json,
             task_id=task_id, agent_role="manager",
         )
     except InsufficientTokens as e:
@@ -2715,7 +2726,46 @@ def assign_task(conn, task_id, desk_id, reason, stage="routed"):
     )
 
 
-# ===================== اختيار الموديل تلقائياً =====================
+def set_task_ai_target(conn, task_id, provider, model):
+    """Persist the customer-selected provider/model in the tenant's own database."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS task_ai_settings (
+            task_id INTEGER PRIMARY KEY,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO task_ai_settings (task_id, provider, model, created_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(task_id) DO UPDATE SET
+             provider=excluded.provider, model=excluded.model, created_at=excluded.created_at""",
+        (int(task_id), str(provider), str(model), now_iso()),
+    )
+
+
+def get_task_ai_target(conn, task_id, office):
+    """Return a task-specific model override, or the office's configured model."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS task_ai_settings (
+            task_id INTEGER PRIMARY KEY,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )"""
+    )
+    row = conn.execute(
+        "SELECT provider, model FROM task_ai_settings WHERE task_id=?",
+        (int(task_id),),
+    ).fetchone()
+    if row:
+        return row["provider"], row["model"]
+    provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
+    return provider, str(office.get("model") or _wallet_default_model(provider) or "")
+
+
+# ===================== اختيار الموديل المعتمد =====================
 # الطبقة (سريع/متوازن/قوي) بتتحدد من نوع المهمة وتعقيدها ودور الوكيل.
 TIER_ORDER = ["fast", "balanced", "strong"]
 TIERS = {
@@ -2773,25 +2823,10 @@ def role_tier(role, profile):
 
 
 def pick_models(role, profile, office, avoid=()):
-    """يرجّع (provider, chain): أول موديل هو المختار، والباقي بدائل للتبديل التلقائي."""
+    """كل أدوار المهمة تستخدم موديل المكتب/المهمة المعتمد نفسه دون تبديل."""
     provider = office.get("provider") or "gemini"
-    if provider != "gemini":
-        return provider, [office.get("model")]
-    tier = role_tier(role, profile)
-    cands = list(TIERS[tier])
-    ordered = []
-    for m in (office.get("model"), TYPE_PREFERRED.get(profile["type"])):
-        if m in cands and m not in ordered:
-            ordered.append(m)
-    ordered += [m for m in cands if m not in ordered]
-    ordered = [m for m in ordered if m not in avoid] + [m for m in ordered if m in avoid]
-    ti = TIER_ORDER.index(tier)
-    others = []
-    for d in (1, 2):
-        for j in (ti + d, ti - d):
-            if 0 <= j < len(TIER_ORDER):
-                others += TIERS[TIER_ORDER[j]]
-    return "gemini", ordered + [m for m in others if m not in ordered]
+    model = office.get("model") or _wallet_default_model(provider)
+    return provider, [model]
 
 
 # ===================== مسار عمل الوكلاء =====================
@@ -2801,7 +2836,7 @@ def clip(s, n=3500):
 
 
 def need(*keys):
-    """مُحلّل JSON يرفض الرد الناقص عشان يتبدّل الموديل تلقائياً."""
+    """مُحلّل JSON يرفض الرد الناقص؛ الفشل يوقف الدور ولا يبدّل الموديل."""
     def parse(text):
         d = parse_json(text)
         for k in keys:
@@ -2858,7 +2893,7 @@ def agent_step(task_id, office, role, stage, progress, system, user, profile, av
         conn.execute("UPDATE tasks SET stage=?, progress=? WHERE id=?", (stage, progress, task_id))
         log_event(
             conn, task_id, "agent_started", ROLE_AR[role],
-            f"الطبقة: {role_tier(role, profile)} | الموديل المختار: {chain[0] or 'الافتراضي'}",
+            f"الموديل المعتمد للمهمة: {chain[0] or 'غير محدد'}",
         )
     try:
         value, used, attempts = call_with_fallback(
@@ -2964,6 +2999,8 @@ def preflight_pipeline_tokens(task_id):
         office = check_office_exists(conn, desk_id=task["desk_id"]) if task["desk_id"] else None
         if not office:
             raise AIError("المهمة لسه مش متوجّهة لمكتب")
+        provider, model = get_task_ai_target(conn, task_id, office)
+        office["provider"], office["model"] = provider, model
         atts = attachments_for(conn, task_id)
     profile = heuristic_profile(task["description"])
     _, chain = pick_models("manager", profile, office)
@@ -2984,6 +3021,8 @@ def run_pipeline(task_id, initial_reservation_id=None):
         office = check_office_exists(conn, desk_id=task["desk_id"]) if task["desk_id"] else None
         if not office:
             return False, "المهمة لسه مش متوجّهة لمكتب"
+        provider, model = get_task_ai_target(conn, task_id, office)
+        office["provider"], office["model"] = provider, model
         ensure_agents(conn, office["id"])
         conn.execute(
             """UPDATE tasks SET status='working', stage='planning', progress=5, result=NULL,
@@ -4327,14 +4366,16 @@ def create_task_for_office():
             return jsonify(error="المكتب مش موجود"), 404
         if office.get("slug") == "platform_compliance" and (session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin"):
             return jsonify(error="المكتب الداخلي متاح لحساب الإدارة العامة فقط."), 403
-        wallet_provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
-        wallet_model = str(office.get("model") or _wallet_default_model(wallet_provider) or "")
+        wallet_provider = str(data.get("provider") or office.get("provider") or DEFAULT_PROVIDER).lower()
+        wallet_model = str(data.get("model") or office.get("model") or _wallet_default_model(wallet_provider) or "")
         wallet_denial = _consume_demo_wallet_preflight(
             data, description, wallet_provider, wallet_model,
         )
         if wallet_denial:
             return wallet_denial
         task_id = create_task_row(conn, description, desk_id, "أُرسلت مباشرة من الواجهة", "routed")
+        if wallet_provider in VALID_PROVIDERS and wallet_model:
+            set_task_ai_target(conn, task_id, wallet_provider, wallet_model)
         log_event(conn, task_id, "received", "مدير النظام", "وصل أمر جديد: " + description[:300])
         log_event(conn, task_id, "routed", "مدير النظام", f"موجّه يدوياً من الواجهة إلى مكتب ({office['specialty']})")
         link_attachments(conn, task_id, data.get("attachment_ids"))
@@ -4385,8 +4426,9 @@ def run_task(task_id):
         office = check_office_exists(conn, desk_id=row["desk_id"])
     if not office:
         return jsonify(error="المكتب المرتبط بالمهمة غير موجود."), 404
-    wallet_provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
-    wallet_model = str(office.get("model") or _wallet_default_model(wallet_provider) or "")
+    wallet_provider, wallet_model = get_task_ai_target(
+        conn, task_id, office,
+    )
     wallet_denial = _consume_demo_wallet_preflight(
         data, row["description"], wallet_provider, wallet_model,
     )

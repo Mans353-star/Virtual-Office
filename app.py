@@ -1967,6 +1967,8 @@ def customer_wallet_summary():
     }
     model_usage = {}
     for item in records:
+        if item.get("usage_source") != "provider_reported":
+            continue
         key = (item.get("provider"), item.get("model"))
         aggregate = model_usage.setdefault(
             key, {"provider": key[0], "model": key[1], "calls": 0, "tokens": 0, "cost_usd": 0.0},

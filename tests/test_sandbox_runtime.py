@@ -128,3 +128,18 @@ def test_sandbox_hr_login_receives_scoped_hr_session_role(tmp_path, monkeypatch)
         ).get_json()
         assert session["authenticated"] is True
         assert session["role"] == "hr"
+        remote = client.get(
+            "/api/auth/session",
+            headers={"Host": "127.0.0.1"},
+            environ_base={"REMOTE_ADDR": "10.10.10.10"},
+        )
+        assert remote.status_code == 403
+        external = client.get(
+            "/api/gmail/accounts", headers={"Host": "127.0.0.1"},
+        )
+        assert external.status_code == 503
+        cloud = client.post(
+            "/api/tasks/1/storage", json={"action": "gcs"},
+            headers={"Host": "127.0.0.1"},
+        )
+        assert cloud.status_code == 503

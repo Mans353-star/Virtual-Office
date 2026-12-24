@@ -88,3 +88,13 @@ def test_usage_database_file_permissions_are_owner_only_on_posix(tmp_path):
     path = tmp_path / "private-usage.sqlite3"
     _record(path)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+
+def test_month_summary_can_be_scoped_to_one_tenant(tmp_path):
+    path = tmp_path / "tenant-filter.sqlite3"
+    _record(path, tenant_id="tenant-a", event_id="tenant-a-1")
+    _record(path, tenant_id="tenant-b", event_id="tenant-b-1")
+    rows = month_summary(path, "2026-12", include_simulated=True, tenant_id="tenant-a")
+    assert len(rows) == 1
+    assert rows[0]["tenant_id"] == "tenant-a"

@@ -35,6 +35,7 @@ from wallet_ledger import (
     platform_wallet_balance, wallet_reconciliation_summary,
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
+from quality_evaluation import validate_detection_result, QualityDetectionError
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -3872,12 +3873,14 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     f"المهمة:\\n{text}\\n\\nالمخرج:\\n{d_txt}",
                     profile, parse=need("passed", "score", "hallucination_flag", "critical_error", "evidence"), handoff_from="executor",
                 )
-                if not isinstance(mon.get("hallucination_flag"), bool) or not isinstance(mon.get("critical_error"), bool):
-                    raise AIError("مراجع الجودة لم يقدم أعلام كشف صريحة؛ أوقفنا اعتماد المهمة.")
-                hallucination_flag = mon["hallucination_flag"]
-                critical_error_flag = mon["critical_error"]
+                try:
+                    detection = validate_detection_result(mon)
+                except QualityDetectionError as exc:
+                    raise AIError("مراجع الجودة لم يقدم أعلام كشف وأدلة صريحة؛ أوقفنا اعتماد المهمة.") from exc
+                hallucination_flag = detection["hallucination_flag"]
+                critical_error_flag = detection["critical_error"]
                 qa_detection_status = "evaluated"
-                qa_evidence = str(mon.get("evidence") or "")[:1500]
+                qa_evidence = detection["evidence"]
                 score = _as_score(mon.get("score"))
                 reported_root_cause = str(mon.get("root_cause", "")).strip()
                 if reported_root_cause:
@@ -3953,12 +3956,14 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     profile, avoid=(models["executor"],), parse=need("passed", "score", "hallucination_flag", "critical_error", "evidence"),
                     handoff_from="executor",
                 )
-                if not isinstance(mon.get("hallucination_flag"), bool) or not isinstance(mon.get("critical_error"), bool):
-                    raise AIError("مراجع الجودة لم يقدم أعلام كشف صريحة؛ أوقفنا اعتماد المهمة.")
-                hallucination_flag = mon["hallucination_flag"]
-                critical_error_flag = mon["critical_error"]
+                try:
+                    detection = validate_detection_result(mon)
+                except QualityDetectionError as exc:
+                    raise AIError("مراجع الجودة لم يقدم أعلام كشف وأدلة صريحة؛ أوقفنا اعتماد المهمة.") from exc
+                hallucination_flag = detection["hallucination_flag"]
+                critical_error_flag = detection["critical_error"]
                 qa_detection_status = "evaluated"
-                qa_evidence = str(mon.get("evidence") or "")[:1500]
+                qa_evidence = detection["evidence"]
                 score = _as_score(mon.get("score"))
                 reported_root_cause = str(mon.get("root_cause", "")).strip()
                 if reported_root_cause:

@@ -1,0 +1,79 @@
+import csv
+import hashlib
+import io
+import json
+import sqlite3
+import zipfile
+
+import pytest
+
+from platform_usage_ledger import create_month_archive, month_summary, record_usage
+
+
+def _record(path, **overrides):
+    values = dict(
+        tenant_id="tenant-a", task_id=41, agent_role="executor",
+        provider="openai", model="gpt-test", input_units=100,
+        output_units=40, total_units=140, cached_units=10,
+        provider_request_id="req-1", usage_source="provider_reported",
+        occurred_at="2026-12-10T12:00:00+00:00", event_id="event-1",
+    )
+    values.update(overrides)
+    return record_usage(path, **values)
+
+
+def test_usage_ledger_is_idempotent_and_append_only(tmp_path):
+    path = tmp_path / "platform-usage.sqlite3"
+    assert _record(path) is True
+    assert _record(path) is False
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM provider_usage_events").fetchone()[0] == 1
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE provider_usage_events SET total_units=999 WHERE event_id='event-1'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM provider_usage_events WHERE event_id='event-1'")
+
+
+def test_month_summary_keeps_tenants_and_providers_separate(tmp_path):
+    path = tmp_path / "usage.sqlite3"
+    _record(path)
+    _record(path, event_id="event-2", tenant_id="tenant-b", provider="gemini",
+            model="gemini-test", input_units=20, output_units=5, total_units=25,
+            cached_units=0, provider_request_id="gem-2")
+    _record(path, event_id="event-3", tenant_id="tenant-a", occurred_at="2027-01-01T00:00:00+00:00")
+    rows = month_summary(path, "2026-12")
+    assert len(rows) == 2
+    assert {row["tenant_id"] for row in rows} == {"tenant-a", "tenant-b"}
+    assert sum(row["total_units"] for row in rows) == 165
+
+
+def test_simulated_usage_never_enters_provider_archive(tmp_path):
+    path = tmp_path / "usage.sqlite3"
+    _record(path, usage_source="simulated")
+    archive, manifest = create_month_archive(path, "2026-12")
+    assert manifest["record_count"] == 0
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        rows = list(csv.DictReader(io.StringIO(zf.read("usage.csv").decode("utf-8"))))
+        assert rows == []
+
+
+def test_month_archive_hashes_and_manifest_are_verifiable(tmp_path):
+    path = tmp_path / "usage.sqlite3"
+    _record(path)
+    archive, manifest = create_month_archive(path, "2026-12")
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        usage = zf.read("usage.csv")
+        saved_manifest = json.loads(zf.read("manifest.json"))
+        sums = json.loads(zf.read("SHA256SUMS.json"))
+    assert saved_manifest == manifest
+    assert hashlib.sha256(usage).hexdigest() == sums["usage.csv"]
+    assert hashlib.sha256(zf_manifest := (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()).hexdigest() == sums["manifest.json"]
+    assert b"private prompt" not in usage
+
+
+@pytest.mark.parametrize("field,value", [
+    ("input_units", -1), ("output_units", True), ("cached_units", 999),
+])
+def test_invalid_usage_values_are_rejected(tmp_path, field, value):
+    with pytest.raises(ValueError):
+        _record(tmp_path / "usage.sqlite3", **{field: value})

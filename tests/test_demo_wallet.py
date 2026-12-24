@@ -306,7 +306,7 @@ def test_production_wallet_preflight_shows_daily_token_quota_and_requires_confir
     )
     assert payload["can_start"] is True
     assert payload["remaining_after_estimate"] == (
-        payload["available_tokens"] - payload["estimate"]["estimated_total_tokens"]
+        payload["balance"] - payload["estimate"]["mintora_total_units"]
     )
     confirmed = api_client.post(
         "/api/wallet/preflight/confirm",
@@ -430,8 +430,15 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
     from wallet_ledger import tenant_wallet_balance
 
     wallet_db = tmp_path / "manual-wallet.sqlite3"
+    tenant_db = tmp_path / "customer-a" / "office.db"
+    tenant_db.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_db))
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path", lambda *_args: str(tenant_db),
+    )
+    with mintora_app.tenant_db_context(str(tenant_db)):
+        mintora_app.init_db()
     with api_client.session_transaction(base_url="http://127.0.0.1") as current:
         current["mintora_authenticated"] = True
         current["tenant_id"] = "customer-a"

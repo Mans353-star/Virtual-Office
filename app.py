@@ -68,8 +68,8 @@ app.config.update(
     SESSION_COOKIE_SECURE=_is_production or os.environ.get("MINTORA_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"),
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
-TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants"))
-TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", os.path.join(TENANT_DATA_DIR, "registry.sqlite3"))
+TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants")
+TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH") or os.path.join(TENANT_DATA_DIR, "registry.sqlite3")
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
 _EXPECTED_PIPELINE_FAILURE = ContextVar("mintora_expected_pipeline_failure", default=False)
 init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
@@ -390,7 +390,7 @@ def auth_logout():
     return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(SANDBOX_ROOT, "legacy.sqlite3") if SANDBOX_MODE else os.environ.get("MINTORA_LEGACY_DB_PATH", os.path.join(BASE_DIR, "office.db"))
+DB_PATH = os.path.join(SANDBOX_ROOT, "legacy.sqlite3") if SANDBOX_MODE else (os.environ.get("MINTORA_LEGACY_DB_PATH") or os.path.join(BASE_DIR, "office.db"))
 STATUSES = ("new", "working", "done")
 HR_STATUSES = ("pending_creation", "approved", "rejected")
 MANAGER_REVIEW_STATUSES = ("pending_manager_review", "confirmed_unclassified", "reassigned")

@@ -378,6 +378,14 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
         event_id="wallet-legacy-event",
     )
     record_usage(
+        usage_db, tenant_id="legacy", task_id=42, agent_role="reviewer",
+        provider="gemini", model="gemini-3.8-flash", input_units=250,
+        output_units=100, total_units=350, usage_source="provider_reported",
+        mintora_total_units=400, pricing_status="priced",
+        occurred_at="2026-12-24T10:05:00+00:00",
+        event_id="wallet-legacy-event-2",
+    )
+    record_usage(
         usage_db, tenant_id="other-tenant", task_id=41, agent_role="executor",
         provider="gemini", model="gemini-3.8-flash", input_units=900,
         output_units=200, total_units=1100, usage_source="provider_reported",
@@ -400,10 +408,14 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["tenant_id"] == "legacy"
-    assert len(payload["records"]) == 1
-    assert payload["records"][0]["provider"] == "openai"
-    assert payload["totals"]["provider_reported_tokens"] == 150
-    assert payload["totals"]["provider_reported_mintora_units"] == 180
+    assert len(payload["records"]) == 2
+    assert payload["records"][0]["provider"] == "gemini"
+    assert payload["records"][0]["usage_rank"] == 1
+    assert payload["records"][0]["usage_classification"] == "الأعلى استهلاكاً"
+    assert payload["records"][1]["provider"] == "openai"
+    assert payload["records"][1]["usage_rank"] == 2
+    assert payload["totals"]["provider_reported_tokens"] == 500
+    assert payload["totals"]["provider_reported_mintora_units"] == 580
     assert payload["financial_ledger"]["enabled"] is True
     assert payload["financial_ledger"]["balance"] is None
 

@@ -402,6 +402,14 @@ def test_durable_publication_journal_recovers_after_process_crash(
     proposals = list_policy_proposals(db_path=db)
     assert proposals[0]["proposal_id"] == proposal_id
     assert proposals[0]["status"] == "pending_gm"
+    with sqlite3.connect(db) as conn:
+        events = conn.execute(
+            "SELECT event_type FROM wallet_policy_audit_events WHERE proposal_id=? ORDER BY event_id",
+            (proposal_id,),
+        ).fetchall()
+        assert [row[0] for row in events] == [
+            "proposal_created", "policy_publication_recovered",
+        ]
     assert wallet_policy.recover_pending_policy_publications(
         policy_file, db_path=db,
     ) == 0

@@ -1988,6 +1988,16 @@ def customer_wallet_summary():
             })
     if model_usage:
         most_used = max(model_usage.values(), key=lambda item: item["tokens"])
+        for recommendation in recommendations:
+            if (
+                recommendation["type"] == "review_low_usage_paid_model"
+                and recommendation["model"] != most_used["model"]
+            ):
+                recommendation["alternative_candidate"] = most_used["model"]
+                recommendation["alternative_provider"] = most_used["provider"]
+                recommendation["message"] += (
+                    " يمكن مقارنة الموديل الأعلى استخداماً كبديل محتمل بعد اختبار الجودة والتكلفة."
+                )
         recommendations.append({
             "type": "most_used_model",
             **most_used,

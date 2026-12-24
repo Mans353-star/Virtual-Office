@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminReconciliationData = null, platformUsageData = null;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminReconciliationData = null, platformUsageData = null, walletPolicyData = null, openrouterCatalogData = null;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -161,6 +161,8 @@ async function loadAll(){
       api("/api/files"),
       api("/api/skills"),
       platformAdminAccess ? api("/api/admin/usage/summary?month=" + encodeURIComponent(usageMonth)) : Promise.resolve(null),
+      api("/api/wallet/policy").catch(() => null),
+      api("/api/openrouter/models").catch(() => null),
     ]);
     offices = o.offices;
     tasks = t.tasks;
@@ -175,6 +177,9 @@ async function loadAll(){
     files = fl;
     skills = sk.skills;
     platformUsageData = usage;
+    walletPolicyData = arguments.length ? walletPolicyData : walletPolicyData;
+    walletPolicyData = await api("/api/wallet/policy").catch(() => null);
+    openrouterCatalogData = await api("/api/openrouter/models").catch(() => null);
   }catch(e){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
   }
@@ -378,9 +383,90 @@ function renderPlatformUsage(){
     <p class="hint">التكلفة تقديرية حسب بطاقة الأسعار السارية وقت الطلب، وليست فاتورة المزود. ${unpriced ? "تنبيه: يوجد " + unpriced + " سجل غير مسعّر، ولا يتم اعتباره صفراً." : "كل السجلات الفعلية الظاهرة لها سعر موثق."} المقارنة النهائية مع كشف المزود الرسمي تتم في مركز الامتثال المحلي.</p>`;
 }
 
+
+function renderWalletPolicy(){
+  const current = $("walletPolicyCurrent");
+  const action = $("walletPolicyCustomerAction");
+  const adminPanel = $("walletPolicyAdmin");
+  const proposalsPanel = $("walletPolicyProposals");
+  if(!current || !action || !adminPanel) return;
+  const data = walletPolicyData || {};
+  const policy = data.policy || {};
+  current.innerHTML = policy.configured
+    ? `<div class="wallet-policy-current">
+        <div class="wallet-policy-meta"><span class="pill">الإصدار ${Number(policy.version || 0)}</span><span class="pill">${esc(policy.status || "active")}</span><span class="hint">اعتماد: ${esc(policy.approved_at || "—")}</span></div>
+        <h4>${esc(policy.title || "سياسة تجارية معتمدة")}</h4>
+        <p>${esc(policy.summary || "")}</p>
+        <p class="hint">الموديلات المتأثرة: ${(policy.affected_models || []).map(esc).join("، ") || "غير محدد"}.</p>
+        <p class="hint">هامش الخدمة: ${policy.service_margin_percent === null || policy.service_margin_percent === undefined ? "غير محدد — لم يتم اعتماد نسبة" : Number(policy.service_margin_percent).toLocaleString("en-US") + "%"} | طلب مجاني داخلي مبدئي لكل عميل يوميًا، مع احترام الحصة المشتركة الفعلية للمزود.</p>
+        <p class="hint">لا تبديل تلقائي ولا خصم أو تغيير مالي تلقائي.</p>
+      </div>`
+    : '<div class="empty">لا توجد سياسة تجارية معتمدة بعد. الأسعار المرجعية لا تتحول إلى تعريفة Mintora قبل اعتماد المدير العام.</div>';
+  if(data.acceptance_required){
+    action.classList.remove("hidden");
+    action.innerHTML = `<div class="wallet-policy-warning"><strong>مطلوب مراجعة وموافقة مسؤول الحساب</strong><p>${esc(policy.title || "تحديث تعريفة")} — ${esc(policy.summary || "")}</p><p class="hint">لن تبدأ مهام الموديلات المتأثرة قبل قبول إصدار السياسة ${Number(policy.version || 0)}. هذه الموافقة لا تخصم رصيدًا ولا توافق على مهمة بعينها.</p><button class="primary" id="walletPolicyAcceptBtn" type="button">أوافق على مراجعة التعريفة للإصدار الحالي</button></div>`;
+  }else{
+    action.classList.add("hidden");
+    action.innerHTML = "";
+  }
+  adminPanel.classList.toggle("hidden", !data.can_manage);
+  if(data.can_manage && proposalsPanel){
+    const proposals = data.proposals || [];
+    proposalsPanel.innerHTML = proposals.map(item => {
+      const payload = item.payload || {};
+      const pending = item.status === "pending_gm";
+      return `<article class="wallet-policy-proposal">
+        <div class="wallet-policy-meta"><span class="pill">${esc(item.status)}</span><span class="hint">تاريخ الإرسال: ${esc(item.created_at)}</span></div>
+        <h4>${esc(payload.title || "مقترح تعريفة")}</h4><p>${esc(payload.summary || "")}</p>
+        <p class="hint">الموديلات: ${(payload.affected_models || []).map(esc).join("، ")}</p>
+        <p class="hint">هامش الخدمة: ${payload.service_margin_percent === null || payload.service_margin_percent === undefined ? "غير محدد" : Number(payload.service_margin_percent) + "%"}</p>
+        ${pending ? `<div class="actions"><button class="primary" type="button" data-wallet-policy-decision="approve" data-proposal-id="${esc(item.proposal_id)}">اعتماد المدير العام</button><button class="danger" type="button" data-wallet-policy-decision="reject" data-proposal-id="${esc(item.proposal_id)}">رفض المقترح</button></div>` : ""}
+      </article>`;
+    }).join("") || '<div class="empty">لا توجد مقترحات تعريفة حتى الآن.</div>';
+  }
+}
+
+function renderOpenRouterCatalog(){
+  const list = $("openrouterCatalogList");
+  const count = $("openrouterCatalogCount");
+  const notice = $("openrouterCatalogNotice");
+  if(!list || !count) return;
+  const data = openrouterCatalogData;
+  if(!data || !Array.isArray(data.models)){
+    count.textContent = "غير متاح";
+    list.innerHTML = '<div class="empty">تعذر تحميل الكتالوج حاليًا. جرّب تحديث الصفحة لاحقًا.</div>';
+    return;
+  }
+  const models = data.models;
+  count.textContent = models.length.toLocaleString("en-US") + " موديل نصي";
+  if(notice) notice.textContent = data.execution_notice || data.pricing_notice || "";
+  const query = String($("openrouterCatalogSearch")?.value || "").trim().toLowerCase();
+  const filtered = models.filter(item => !query || (String(item.model || "") + " " + String(item.label || "")).toLowerCase().includes(query));
+  const shown = filtered.slice(0, 60);
+  list.innerHTML = shown.map(item => {
+    const price = item.pricing || {};
+    const fmt = value => Number(value || 0).toLocaleString("en-US", {maximumFractionDigits: 6});
+    return `<article class="openrouter-model-card">
+      <div class="wallet-policy-meta"><span class="pill">${item.free ? "مجاني لدى المزود" : "مدفوع"}</span><span class="hint">سياق ${Number(item.context_length || 0).toLocaleString("en-US")}</span></div>
+      <h4>${esc(item.label || item.model)}</h4><code dir="ltr">${esc(item.model)}</code>
+      <p class="hint">${esc(item.description || "لا يوجد وصف من المزود.")}</p>
+      <div class="openrouter-model-prices">
+        <span>إدخال / مليون<b dir="ltr">$ ${fmt(price.prompt_usd_per_million)}</b></span>
+        <span>إخراج / مليون<b dir="ltr">$ ${fmt(price.completion_usd_per_million)}</b></span>
+      </div>
+      <p class="hint">مرجع أسعار OpenRouter الحي — ليس تعريفة Mintora. التنفيذ غير مفعّل حتى اعتماد السياسة وموافقة العميل.</p>
+    </article>`;
+  }).join("") || '<div class="empty">لا توجد موديلات تطابق البحث.</div>';
+  if(filtered.length > shown.length){
+    list.insertAdjacentHTML("beforeend", `<div class="wallet-demo-label">يتم عرض أول 60 نتيجة من ${filtered.length.toLocaleString("en-US")} نتيجة مطابقة. استخدم البحث لتضييق القائمة.</div>`);
+  }
+}
+
 function renderAll(){
   renderStats();
   renderWallet();
+  renderWalletPolicy();
+  renderOpenRouterCatalog();
   renderPlatformUsage();
   renderOffices();
   renderTasks();
@@ -903,6 +989,67 @@ function switchPage(name){
 }
 
 document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
+
+
+if($("walletPolicySubmitBtn")) $("walletPolicySubmitBtn").addEventListener("click", async () => {
+  if(!isPlatformAdmin()) return;
+  const title = $("walletPolicyTitleInput").value.trim();
+  const summary = $("walletPolicySummaryInput").value.trim();
+  const affectedModels = $("walletPolicyModelsInput").value.split(/[\\n,;]+/).map(x => x.trim()).filter(Boolean);
+  const marginRaw = $("walletPolicyMarginInput").value.trim();
+  const margin = marginRaw === "" ? null : Number(marginRaw);
+  if(!title || !summary || !affectedModels.length || (margin !== null && (!Number.isFinite(margin) || margin < 0 || margin > 100))){
+    notify("أكمل عنوان التحديث وملخصه والموديلات، وتأكد من نسبة الهامش إن أدخلتها.");
+    return;
+  }
+  try{
+    await api("/api/wallet/policy/proposals", {method:"POST", body:JSON.stringify({
+      title, summary, affected_models:affectedModels, service_margin_percent:margin,
+      effective_at:$("walletPolicyEffectiveInput").value.trim()
+    })});
+    $("walletPolicyTitleInput").value = "";
+    $("walletPolicySummaryInput").value = "";
+    $("walletPolicyModelsInput").value = "";
+    $("walletPolicyMarginInput").value = "";
+    $("walletPolicyEffectiveInput").value = "";
+    walletPolicyData = await api("/api/wallet/policy");
+    renderWalletPolicy();
+    notify("تم إرسال المقترح. لم تتغير أي تعريفة بعد؛ ينتظر قرار المدير العام.");
+  }catch(error){ notify(error.message); }
+});
+
+if($("walletPolicyProposals")) $("walletPolicyProposals").addEventListener("click", async event => {
+  const button = event.target.closest("[data-wallet-policy-decision]");
+  if(!button) return;
+  const decision = button.dataset.walletPolicyDecision;
+  const proposalId = button.dataset.proposalId;
+  const message = decision === "approve"
+    ? "اعتماد هذه السياسة سيحفظ إصدارًا جديدًا في ملف السياسة الخارجي، ثم يتطلب موافقة كل عميل متأثر. هل تؤكد؟"
+    : "هل تؤكد رفض مقترح التعريفة؟";
+  if(!window.confirm(message)) return;
+  try{
+    await api("/api/wallet/policy/proposals/" + encodeURIComponent(proposalId) + "/decision", {
+      method:"POST", body:JSON.stringify({decision, confirmed:decision === "approve"})
+    });
+    walletPolicyData = await api("/api/wallet/policy");
+    renderWalletPolicy();
+    notify(decision === "approve" ? "تم اعتماد إصدار السياسة. ينتظر موافقة العملاء المتأثرين." : "تم رفض المقترح دون تغيير الأسعار.");
+  }catch(error){ notify(error.message); }
+});
+
+if($("walletPolicyCustomerAction")) $("walletPolicyCustomerAction").addEventListener("click", async event => {
+  if(!event.target.closest("#walletPolicyAcceptBtn")) return;
+  const version = Number(walletPolicyData?.policy?.version || 0);
+  if(!version || !window.confirm("أؤكد أنني راجعت ملخص التعريفة وأوافق على الإصدار المعروض. هذا لا ينفذ خصمًا الآن.")) return;
+  try{
+    await api("/api/wallet/policy/accept", {method:"POST", body:JSON.stringify({accepted:true, policy_version:version})});
+    walletPolicyData = await api("/api/wallet/policy");
+    renderWalletPolicy();
+    notify("تم تسجيل موافقة مسؤول الحساب على إصدار السياسة.");
+  }catch(error){ notify(error.message); }
+});
+
+if($("openrouterCatalogSearch")) $("openrouterCatalogSearch").addEventListener("input", renderOpenRouterCatalog);
 
 if($("walletRequestTopupBtn")) $("walletRequestTopupBtn").addEventListener("click", async () => {
   const amount = Number($("walletTopupAmount").value);

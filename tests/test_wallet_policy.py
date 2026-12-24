@@ -276,7 +276,7 @@ def test_policy_audit_log_and_customer_acceptance_are_append_only(tmp_path):
     "previous_policy",
     [
         None,
-        b'{"version":4,"policy_version_id":"wallet-policy-v4"}\\n',
+        b'{"version":4,"policy_version_id":"wallet-policy-v4"}\n',
     ],
 )
 def test_policy_file_is_restored_when_approval_database_commit_fails(
@@ -287,6 +287,7 @@ def test_policy_file_is_restored_when_approval_database_commit_fails(
     policy_file.parent.mkdir()
     if previous_policy is not None:
         policy_file.write_bytes(previous_policy)
+        policy_file.chmod(0o600)
 
     proposal_id = create_policy_proposal(
         {

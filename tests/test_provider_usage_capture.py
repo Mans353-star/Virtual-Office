@@ -62,7 +62,7 @@ def test_successful_provider_call_records_native_usage_to_platform_ledger(tmp_pa
     assert rows[0]["total_units"] == 150
     assert rows[0]["usage_source"] == "provider_reported"
     assert rows[0]["pricing_status"] == "priced"
-    assert rows[0]["provider_total_cost_usd"] == pytest.approx(0.0000345)
+    assert rows[0]["estimated_cost"] == pytest.approx(0.0000345)
     assert rows[0]["mintora_input_units"] == 17
     assert rows[0]["mintora_output_units"] == 4
     assert rows[0]["mintora_total_units"] == 21

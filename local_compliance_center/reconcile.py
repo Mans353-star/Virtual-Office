@@ -70,11 +70,13 @@ def read_provider_statement(path, expected_month):
 
 def reconcile(customer_rows, provider_rows, *, threshold_percent=2.0, threshold_units=1000):
     customer = defaultdict(lambda: defaultdict(int))
-    customer_calls = defaultdict(int)
+    customer_names = defaultdict(dict)
     for row in customer_rows:
         key = (row["provider"], row["model"], row["usage_unit"])
-        customer[key][row["tenant_id"]] += int(row["total_units"])
-        customer_calls[key] += int(row.get("call_count", 0))
+        tenant_id = row["tenant_id"]
+        customer[key][tenant_id] += int(row["total_units"])
+        if row.get("tenant_name"):
+            customer_names[key][tenant_id] = row["tenant_name"]
     provider = defaultdict(int)
     for row in provider_rows:
         key = (row["provider"], row["model"], row["usage_unit"])
@@ -97,6 +99,7 @@ def reconcile(customer_rows, provider_rows, *, threshold_percent=2.0, threshold_
             "difference_percent": round(percent, 4) if percent is not None else None,
             "status": status,
             "customer_breakdown": dict(sorted(customer[key].items())),
+            "customer_names": dict(sorted(customer_names[key].items())),
         })
     if not results:
         return {"status": "INCOMPLETE", "groups": [], "summary": "No comparable usage data"}
@@ -118,12 +121,14 @@ def write_reports(report, month, output_dir):
     html_path = output / f"reconciliation-{month}.html"
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     fields = ["provider","model","usage_unit","customer_attributed_total","provider_reported_total",
-              "unattributed_difference","difference_percent","status","customer_breakdown"]
+              "unattributed_difference","difference_percent","status","customer_breakdown","customer_names"]
     with csv_path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for row in report["groups"]:
-            writer.writerow({**row, "customer_breakdown": json.dumps(row["customer_breakdown"], ensure_ascii=False)})
+            writer.writerow({**row,
+                "customer_breakdown": json.dumps(row["customer_breakdown"], ensure_ascii=False),
+                "customer_names": json.dumps(row["customer_names"], ensure_ascii=False)})
     body_rows = []
     for row in report["groups"]:
         body_rows.append("<tr>" + "".join(

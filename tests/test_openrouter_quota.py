@@ -1,3 +1,5 @@
+import pytest
+
 from concurrent.futures import ThreadPoolExecutor
 
 from openrouter_quota import (

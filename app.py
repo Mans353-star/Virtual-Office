@@ -2318,7 +2318,7 @@ def list_tasks():
 AUTO_RUN = True              # يشغّل فريق المكتب تلقائياً بعد توجيه المهمة
 AUTO_ESCALATE_TO_HR = True   # مهمة بدون مكتب مناسب تترفع للـ HR تلقائياً
 AUTO_APPROVE_HR = False      # True = HR يعتمد المكتب الجديد لوحده بدون ضغطة منك
-MAX_AGENTS_PER_OFFICE = 7
+MAX_AGENTS_PER_OFFICE = 8
 MAX_REVISIONS = 1            # عدد مرات إعادة التنفيذ لو مراقب الجودة رفض المخرجات
 
 AGENT_ROLES = [
@@ -2329,12 +2329,13 @@ AGENT_ROLES = [
     ("research", "مساعد البحث", "Research AI"),
     ("reporter", "كاتب التقارير", "Reporting AI"),
     ("communicator", "منسق التواصل", "Communication AI"),
+    ("supervisor", "المشرف النهائي", "Supervisor AI"),
 ]
 assert len(AGENT_ROLES) <= MAX_AGENTS_PER_OFFICE
 ROLE_AR = {r: ar for r, ar, _ in AGENT_ROLES}
 ACTIVE_STAGES = (
     "planning", "analysis", "research", "execution", "revision",
-    "monitoring", "reporting", "communication", "manager_review",
+    "monitoring", "reporting", "communication", "manager_review", "supervisor_review",
 )
 
 
@@ -2343,7 +2344,7 @@ def now_iso():
 
 
 def ensure_agents(conn, office_id):
-    """يعيّن وكلاء المكتب (كل دور مرة واحدة فقط، بحد أقصى 7) فيمنع تضارب الأدوار."""
+    """يعيّن الأدوار الأساسية ووكيل Supervisor مستقل للمراجعة النهائية."""
     for role, title, _en in AGENT_ROLES[:MAX_AGENTS_PER_OFFICE]:
         conn.execute(
             "INSERT OR IGNORE INTO agents (office_id, role, name, created_at) VALUES (?, ?, ?, ?)",
@@ -2420,6 +2421,8 @@ def heuristic_profile(text):
 
 def role_tier(role, profile):
     idx = {"low": 0, "medium": 1, "high": 2}[profile["complexity"]]
+    if role == "supervisor":
+        return "strong"
     if role == "communicator":
         idx = 0
     elif role in ("reporter", "research"):
@@ -2484,9 +2487,13 @@ def agent_system(role, office, job, schema):
                 profile_office_id = binding["profile_office_id"]
         except (sqlite3.Error, KeyError, IndexError, TypeError, AttributeError):
             app.logger.warning("تعذر قراءة ربط منطق المكتب %s؛ سيتم استخدام الملف الافتراضي.", office_id)
-    agent_profile = build_agent_profile_prompt(
-        profile_office_id, role, office.get("specialty"),
-    )
+    if role == "supervisor":
+        from supervisor_agent import build_supervisor_prompt
+        agent_profile = build_supervisor_prompt(office.get("specialty"))
+    else:
+        agent_profile = build_agent_profile_prompt(
+            profile_office_id, role, office.get("specialty"),
+        )
     try:
         from office_reference_registry import build_reference_prompt
         references = build_reference_prompt(office["slug"])

@@ -255,8 +255,8 @@ def revoke_connection(
     if not row or row["owner_user_id"] != actor_user_id:
         return False
     conn.execute(
-        "UPDATE gmail_connections SET status='revoked',updated_at=? WHERE id=?",
-        (_now(), connection_id),
+        "UPDATE gmail_connections SET status='revoked',refresh_token_ciphertext=?,updated_at=? WHERE id=?",
+        (sqlite3.Binary(b""), _now(), connection_id),
     )
     conn.execute("DELETE FROM gmail_connection_access WHERE connection_id=?", (connection_id,))
     _audit(conn, connection_id, actor_user_id, "connection_revoked")

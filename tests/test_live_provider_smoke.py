@@ -11,6 +11,8 @@ _PROVIDER_KEYS = {
     "gemini": "GEMINI_API_KEY",
     "openai": "OPENAI_API_KEY",
     "claude": "ANTHROPIC_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "omniroute": "OMNIROUTE_API_KEY",
 }
 _SELECTED = tuple(
     item.strip().lower()
@@ -30,6 +32,8 @@ def test_one_live_provider_call_and_native_usage_capture(provider):
     key_name = _PROVIDER_KEYS[provider]
     if not os.environ.get(key_name, "").strip():
         pytest.fail(f"Required server-side Actions secret is missing: {key_name}")
+    if provider == "omniroute" and not os.environ.get("OMNIROUTE_BASE_URL", "").strip():
+        pytest.fail("Required server-side Actions variable is missing: OMNIROUTE_BASE_URL")
     model = os.environ.get(f"MINTORA_LIVE_MODEL_{provider.upper()}", "").strip()
     if not model:
         pytest.fail(f"Required model variable is missing: MINTORA_LIVE_MODEL_{provider.upper()}")

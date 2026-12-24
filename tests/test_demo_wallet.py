@@ -389,7 +389,7 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     )
     record_usage(
         usage_db, tenant_id="other-tenant", task_id=41, agent_role="executor",
-        provider="gemini", model="gemini-3.8-flash", input_units=900,
+        provider="claude", model="claude-3.5-sonnet", input_units=900,
         output_units=200, total_units=1100, usage_source="provider_reported",
         mintora_total_units=1100, pricing_status="priced",
         occurred_at="2026-12-24T10:00:00+00:00",
@@ -418,6 +418,14 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert payload["records"][1]["usage_rank"] == 2
     assert payload["totals"]["provider_reported_tokens"] == 500
     assert payload["totals"]["provider_reported_mintora_units"] == 580
+    csv_response = api_client.get(
+        "/api/wallet/export.csv?month=2026-12",
+        headers={"Host": "127.0.0.1"},
+    )
+    assert csv_response.status_code == 200
+    assert b"gemini" in csv_response.data and b"openai" in csv_response.data
+    assert b"claude" not in csv_response.data
+    assert "attachment" in csv_response.headers.get("Content-Disposition", "")
     assert payload["financial_ledger"]["enabled"] is True
     assert payload["financial_ledger"]["balance"] is None
     assert payload["financial_ledger"]["money_balance_enabled"] is False

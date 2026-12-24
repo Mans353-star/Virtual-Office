@@ -2142,7 +2142,7 @@ def openrouter_model_catalog():
         pricing_source="OpenRouter live model catalog",
         pricing_notice="أسعار المزود مرجعية بالدولار لكل توكن؛ ليست تعريفة Mintora ولا تسمح بالخصم دون اعتماد المدير العام.",
         execution_enabled=False,
-        execution_notice="اختيار موديلات OpenRouter للتنفيذ سيُفعّل بعد اعتماد تعريفة Mintora وموافقة العميل على الإصدار الساري.",
+        execution_notice="تنفيذ موديلات OpenRouter غير مفعّل حتى اعتماد تعريفة Mintora وربطها بمحرك التسعير والتسوية وتسجيل موافقة العميل.",
     )
 
 

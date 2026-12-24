@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, platformUsageData = null;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, platformUsageData = null;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -144,13 +144,14 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, m, lg, tl, fl, sk, usage] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, m, lg, tl, fl, sk, usage] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
       officeAdminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
       officeAdminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
       api("/api/wallet/demo").catch(() => ({enabled: false})),
+      api("/api/wallet/summary?month=" + encodeURIComponent(usageMonth)).catch(() => null),
       api("/api/models"),
       api("/api/log?limit=300"),
       api("/api/tools"),
@@ -180,29 +181,51 @@ async function loadAll(){
 
 function renderWallet(){
   const panel = $("walletPanel");
-  if(!walletData || !walletData.enabled){
+  if(!walletSummaryData && !walletData?.enabled){
     panel.classList.add("hidden");
     return;
   }
   panel.classList.remove("hidden");
-  const format = value => Number(value || 0).toLocaleString("en-US") + " وحدة Mintora";
-  $("walletBalance").textContent = format(walletData.balance);
-  $("walletTopup").textContent = format(walletData.total_topup);
-  $("walletSpent").textContent = format(walletData.total_spent);
+  const totals = walletSummaryData?.totals || {};
+  const quota = walletSummaryData?.token_quota || {};
+  const format = value => Number(value || 0).toLocaleString("en-US");
+  $("walletBalance").textContent = format(quota.available_today) + " توكنز";
+  $("walletTopup").textContent = format(totals.provider_reported_mintora_units) + " وحدة";
+  $("walletSpent").textContent = format(totals.provider_reported_tokens) + " توكنز";
+  const records = walletSummaryData?.records || [];
+  const rows = records.map(item => `<tr>
+    <td>${esc(item.usage_source === "simulated" ? "محاكاة" : "فعلي من المزود")}</td>
+    <td>${esc(item.provider)}</td>
+    <td dir="ltr">${esc(item.model)}</td>
+    <td>${format(item.input_units)}</td>
+    <td>${format(item.output_units)}</td>
+    <td>${format(item.total_units)}</td>
+    <td>${item.mintora_total_units == null ? "—" : format(item.mintora_total_units)}</td>
+    <td dir="ltr">${item.estimated_cost == null ? "—" : Number(item.estimated_cost).toFixed(6) + " USD"}</td>
+    <td>${esc(item.pricing_status || "غير متاح")}</td>
+  </tr>`).join("");
+  const quotaText = `حصة اليوم: ${format(quota.daily_limit)} | محجوز/مرسل: ${format(quota.reserved_or_submitted_today)} | متاح: ${format(quota.available_today)} توكنز`;
+  const financialText = walletSummaryData?.financial_ledger?.message || "لا توجد بيانات مالية مفعّلة.";
+  $("walletUsageSummary").innerHTML = `
+    <div class="wallet-demo-label">${esc(quotaText)}</div>
+    <div class="table-scroll"><table class="usage-table"><thead><tr>
+      <th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال</th><th>إخراج</th><th>الإجمالي</th><th>وحدات Mintora</th><th>تكلفة المزود</th><th>التسعير</th>
+    </tr></thead><tbody>${rows || '<tr><td colspan="9">لا يوجد استهلاك مسجل لهذا الشهر.</td></tr>'}</tbody></table></div>
+    <div class="wallet-demo-label">${esc(financialText)}</div>`;
   const contacts = [];
-  const email = String(walletData.support_email || "").trim();
+  const email = String(walletData?.support_email || "").trim();
   if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
     contacts.push('<a href="mailto:' + esc(email) + '">البريد: ' + esc(email) + '</a>');
   }
-  const phone = String(walletData.support_whatsapp || "").replace(/\D/g, "");
+  const phone = String(walletData?.support_whatsapp || "").replace(/\D/g, "");
   if(phone.length >= 8 && phone.length <= 15){
-    contacts.push('<a href="https://wa.me/' + phone + '" target="_blank" rel="noopener noreferrer">واتساب الشحن: ' + esc(walletData.support_whatsapp) + '</a>');
+    contacts.push('<a href="https://wa.me/' + phone + '" target="_blank" rel="noopener noreferrer">واتساب الدعم: ' + esc(walletData.support_whatsapp) + '</a>');
   }
-  const supportUrl = String(walletData.support_url || "").trim();
+  const supportUrl = String(walletData?.support_url || "").trim();
   if(/^https:\/\/[^\s<>"']+$/i.test(supportUrl)){
-    contacts.push('<a href="' + esc(supportUrl) + '" target="_blank" rel="noopener noreferrer">صفحة الدعم والشحن</a>');
+    contacts.push('<a href="' + esc(supportUrl) + '" target="_blank" rel="noopener noreferrer">صفحة الدعم</a>');
   }
-  $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات التواصل لم تُضبط بعد؛ تواصل مع مسؤول الحساب.</span>';
+  $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات الدعم لم تُضبط بعد.</span>';
 }
 
 function renderPlatformUsage(){

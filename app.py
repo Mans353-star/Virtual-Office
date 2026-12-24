@@ -1083,6 +1083,10 @@ def init_db(db_path=None):
                 passed INTEGER NOT NULL DEFAULT 0,
                 hallucination_flag INTEGER NOT NULL DEFAULT 0,
                 critical_error INTEGER NOT NULL DEFAULT 0,
+                hallucination_status TEXT NOT NULL DEFAULT 'not_evaluated',
+                critical_error_status TEXT NOT NULL DEFAULT 'not_evaluated',
+                evidence TEXT,
+                evaluator_version TEXT NOT NULL DEFAULT 'monitor_v1',
                 issues TEXT,
                 revision_count INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
@@ -1118,6 +1122,10 @@ def init_db(db_path=None):
         for table, col, typ in (
             ("institutional_lessons", "approved_by", "TEXT"),
             ("institutional_lessons", "approved_at", "TEXT"),
+            ("quality_evaluations", "hallucination_status", "TEXT NOT NULL DEFAULT 'not_evaluated'"),
+            ("quality_evaluations", "critical_error_status", "TEXT NOT NULL DEFAULT 'not_evaluated'"),
+            ("quality_evaluations", "evidence", "TEXT"),
+            ("quality_evaluations", "evaluator_version", "TEXT NOT NULL DEFAULT 'monitor_v1'"),
             ("tasks", "result_json", "TEXT"), ("tasks", "stage", "TEXT"),
             ("tasks", "published_at", "TEXT"), ("tasks", "approved", "INTEGER"),
             ("tasks", "hr_request_id", "INTEGER"), ("tasks", "review_id", "INTEGER"), ("tasks", "skill", "TEXT"),
@@ -3306,6 +3314,10 @@ def run_pipeline(task_id, initial_reservation_id=None):
         def b(role):
             return str(brief.get(role, ""))
 
+        hallucination_flag = False
+        critical_error_flag = False
+        qa_detection_status = "not_sampled"
+        qa_evidence = ""
         if simple_route:
             draft, models["executor"] = pipeline_agent_step(
                 task_id, office, "executor", "direct_execution", 50,
@@ -3338,18 +3350,32 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     agent_system(
                         "monitor", office,
                         f"نفّذ عينة مراجعة جودة للمهمة البسيطة وفق 100 نقطة، وحد النجاح {min_score}. "
-                        "اذكر السبب الجذري لأي نقص.",
-                        '{"passed": true, "score": 0, "issues": "...", "root_cause": "..."}',
+                        "افحص الادعاءات غير المدعومة والتناقضات ومخاطر التنفيذ. أخرج hallucination_flag وcritical_error "
+                        "كقيمتين منطقيتين حقيقيتين، وevidence يوضح ما فحصته حتى عند عدم رصد مشكلة.",
+                        '{"passed": true, "score": 0, "hallucination_flag": false, "critical_error": false, "evidence": "...", "issues": "...", "root_cause": "..."}',
                     ),
                     f"المهمة:\\n{text}\\n\\nالمخرج:\\n{d_txt}",
-                    profile, parse=need("passed", "score"), handoff_from="executor",
+                    profile, parse=need("passed", "score", "hallucination_flag", "critical_error", "evidence"), handoff_from="executor",
                 )
+                if not isinstance(mon.get("hallucination_flag"), bool) or not isinstance(mon.get("critical_error"), bool):
+                    raise AIError("مراجع الجودة لم يقدم أعلام كشف صريحة؛ أوقفنا اعتماد المهمة.")
+                hallucination_flag = mon["hallucination_flag"]
+                critical_error_flag = mon["critical_error"]
+                qa_detection_status = "evaluated"
+                qa_evidence = str(mon.get("evidence") or "")[:1500]
                 score = _as_score(mon.get("score"))
                 reported_root_cause = str(mon.get("root_cause", "")).strip()
                 if reported_root_cause:
                     root_cause = reported_root_cause
                 issues = str(mon.get("issues", ""))
-                passed = _as_bool(mon.get("passed")) and score >= min_score
+                passed = (
+                    _as_bool(mon.get("passed")) and score >= min_score
+                    and not hallucination_flag and not critical_error_flag
+                )
+                if hallucination_flag or critical_error_flag:
+                    issues = (issues + " | كشف المراجع: "
+                              + ("ادعاء غير مدعوم/هلوسة. " if hallucination_flag else "")
+                              + ("خطأ حرج. " if critical_error_flag else "")).strip()
             else:
                 passed = bool(d_txt.strip())
                 score = 85 if passed else 0
@@ -3403,19 +3429,34 @@ def run_pipeline(task_id, initial_reservation_id=None):
                         "monitor", office,
                         "قيّم المخرج من 100 وفقاً للدقة 25، الاكتمال 25، الالتزام بالقيود 20، الوضوح 15، "
                         "والأمان/سلامة البيانات 15. اذكر سبباً جذرياً واضحاً لأي نقص. "
-                        f"حد النجاح الأدنى {min_score}/100؛ passed=true فقط إذا بلغ الدرجة المطلوبة ولم يوجد خطأ حرج.",
-                        '{"passed": true, "score": 0, "issues": "...", "root_cause": "..."}',
+                        "افحص الادعاءات مقابل المهمة والمرفقات والسياق المتاح. أخرج hallucination_flag وcritical_error "
+                        "كقيمتين منطقيتين حقيقيتين، وevidence يوضح أساس القرار. "
+                        f"حد النجاح الأدنى {min_score}/100؛ passed=true فقط إذا بلغ الدرجة المطلوبة ولم يوجد خطأ حرج أو هلوسة.",
+                        '{"passed": true, "score": 0, "hallucination_flag": false, "critical_error": false, "evidence": "...", "issues": "...", "root_cause": "..."}',
                     ),
                     f"المهمة:\n{text}\n\nمخرج المنفذ:\n{d_txt}\n\nتعليمة المدير: {b('monitor')}",
-                    profile, avoid=(models["executor"],), parse=need("passed", "score"),
+                    profile, avoid=(models["executor"],), parse=need("passed", "score", "hallucination_flag", "critical_error", "evidence"),
                     handoff_from="executor",
                 )
+                if not isinstance(mon.get("hallucination_flag"), bool) or not isinstance(mon.get("critical_error"), bool):
+                    raise AIError("مراجع الجودة لم يقدم أعلام كشف صريحة؛ أوقفنا اعتماد المهمة.")
+                hallucination_flag = mon["hallucination_flag"]
+                critical_error_flag = mon["critical_error"]
+                qa_detection_status = "evaluated"
+                qa_evidence = str(mon.get("evidence") or "")[:1500]
                 score = _as_score(mon.get("score"))
                 reported_root_cause = str(mon.get("root_cause", "")).strip()
                 if reported_root_cause:
                     root_cause = reported_root_cause
                 issues = str(mon.get("issues", ""))
-                passed = _as_bool(mon.get("passed")) and score >= min_score
+                passed = (
+                    _as_bool(mon.get("passed")) and score >= min_score
+                    and not hallucination_flag and not critical_error_flag
+                )
+                if hallucination_flag or critical_error_flag:
+                    issues = (issues + " | كشف المراجع: "
+                              + ("ادعاء غير مدعوم/هلوسة. " if hallucination_flag else "")
+                              + ("خطأ حرج. " if critical_error_flag else "")).strip()
                 if not passed and root_cause:
                     issues = (issues + " | السبب الجذري: " + root_cause).strip(" |")
                 if passed or revisions >= MAX_REVISIONS:
@@ -3634,15 +3675,22 @@ def run_pipeline(task_id, initial_reservation_id=None):
             conn.execute(
                 """INSERT INTO quality_evaluations
                    (task_id, office_id, task_type, complexity, score, passed, hallucination_flag,
-                    critical_error, issues, revision_count, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    critical_error, hallucination_status, critical_error_status, evidence,
+                    evaluator_version, issues, revision_count, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'monitor_v2', ?, ?, ?)
                    ON CONFLICT(task_id) DO UPDATE SET office_id=excluded.office_id,
                     task_type=excluded.task_type, complexity=excluded.complexity, score=excluded.score,
                     passed=excluded.passed, hallucination_flag=excluded.hallucination_flag,
-                    critical_error=excluded.critical_error, issues=excluded.issues,
-                    revision_count=excluded.revision_count, created_at=excluded.created_at""",
+                    critical_error=excluded.critical_error,
+                    hallucination_status=excluded.hallucination_status,
+                    critical_error_status=excluded.critical_error_status,
+                    evidence=excluded.evidence, evaluator_version=excluded.evaluator_version,
+                    issues=excluded.issues, revision_count=excluded.revision_count,
+                    created_at=excluded.created_at""",
                 (task_id, office["id"], profile.get("type"), profile.get("complexity"), score,
-                 1 if passed else 0, 0, 0, str(issues)[:2000], revisions, now),
+                 1 if passed else 0, 1 if hallucination_flag else 0, 1 if critical_error_flag else 0,
+                 qa_detection_status, qa_detection_status, qa_evidence,
+                 str(issues)[:2000], revisions, now),
             )
             log_event(
                 conn, task_id, "published", "مدير النظام",

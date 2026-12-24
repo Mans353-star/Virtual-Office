@@ -16,6 +16,7 @@ def test_frontend_is_split_into_connected_html_css_and_javascript_assets():
     assert not re.search(r"<style\b", html, flags=re.IGNORECASE)
     assert not re.search(r"<script\b(?![^>]*\bsrc=)", html, flags=re.IGNORECASE)
     assert not re.search(r"\sstyle\s*=", html, flags=re.IGNORECASE)
-    assert not re.search(r"\sstyle\s*=", js, flags=re.IGNORECASE)
+    js_text = js.read_text(encoding="utf-8")
+    assert not re.search(r"\sstyle\s*=", js_text, flags=re.IGNORECASE)
     assert css.read_text(encoding="utf-8").strip()
     assert js.read_text(encoding="utf-8").strip()

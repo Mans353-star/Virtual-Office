@@ -2377,7 +2377,7 @@ def agent_system(role, office, job, schema):
                 ).fetchone()
             if binding:
                 profile_office_id = binding["profile_office_id"]
-        except sqlite3.Error:
+        except (sqlite3.Error, KeyError, IndexError, TypeError):
             app.logger.warning("تعذر قراءة ربط منطق المكتب %s؛ سيتم استخدام الملف الافتراضي.", office_id)
     agent_profile = build_agent_profile_prompt(
         profile_office_id, role, office.get("specialty"),

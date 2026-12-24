@@ -4,13 +4,14 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import datetime, timezone
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
 _MODELS_URL = "https://openrouter.ai/api/v1/models"
 _CACHE_LOCK = threading.Lock()
-_CACHE = {"expires_at": 0.0, "models": None}
+_CACHE = {"expires_at": 0.0, "models": None, "retrieved_at": None}
 
 
 def _number(value):
@@ -82,9 +83,13 @@ def fetch_openrouter_models(*, force_refresh=False, opener=None, now=None):
     if not isinstance(rows, list):
         raise RuntimeError("استجابة كتالوج OpenRouter غير متوقعة.")
     models = [item for item in (normalize_model(row) for row in rows) if item]
+    retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for item in models:
+        item["pricing_retrieved_at"] = retrieved_at
     models.sort(key=lambda item: (not item["free"], item["label"].casefold(), item["model"]))
     with _CACHE_LOCK:
         _CACHE["models"] = models
+        _CACHE["retrieved_at"] = retrieved_at
         _CACHE["expires_at"] = current + 300
     return [dict(item) for item in models]
 
@@ -92,4 +97,5 @@ def fetch_openrouter_models(*, force_refresh=False, opener=None, now=None):
 def clear_catalog_cache():
     with _CACHE_LOCK:
         _CACHE["models"] = None
+        _CACHE["retrieved_at"] = None
         _CACHE["expires_at"] = 0.0

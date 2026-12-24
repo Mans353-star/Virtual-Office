@@ -215,36 +215,32 @@ def test_reservation_lifecycle_counts_each_submitted_provider_call_once(budget_c
         ).fetchone()[0] == 1
 
 
-def test_fallback_records_one_provider_call_per_actual_attempt(budget_client, monkeypatch):
+def test_selected_model_failure_does_not_trigger_automatic_switch(budget_client, monkeypatch):
     calls = []
 
     def provider(system, user, model=None, max_output_tokens=None):
         calls.append(model)
-        if model == "first-model":
-            raise RuntimeError("temporary provider failure")
-        return '{"ok": true}'
+        raise RuntimeError("temporary provider failure")
 
     monkeypatch.setitem(mintora_app.PROVIDERS, "budget_test", provider)
     mintora_app.COOLDOWNS.clear()
-    value, used, attempts = mintora_app.call_with_fallback(
-        "budget_test", "first-model", "system", "user",
-        chain=["first-model", "second-model"], task_id=22, agent_role="analyst",
-    )
-    assert value == '{"ok": true}'
-    assert used == "second-model"
-    assert len(attempts) == 1
-    assert calls == ["first-model", "second-model"]
+    with pytest.raises(mintora_app.AIError, match="كل الموديلات فشلت"):
+        mintora_app.call_with_fallback(
+            "budget_test", "first-model", "system", "user",
+            chain=["first-model", "second-model"], task_id=22, agent_role="analyst",
+        )
+    assert calls == ["first-model"]
     with mintora_app.db() as conn:
         assert conn.execute(
             "SELECT COUNT(*) FROM ai_resource_usage WHERE task_id=? AND resource='provider_calls'",
             (22,),
-        ).fetchone()[0] == 2
+        ).fetchone()[0] == 1
         states = [
             row["state"] for row in conn.execute(
                 "SELECT state FROM ai_token_reservations WHERE task_id=? ORDER BY id", (22,)
             ).fetchall()
         ]
-    assert states == ["charged", "charged"]
+    assert states == ["charged"]
 
 
 def test_recovery_releases_pending_but_keeps_submitted_reservations(budget_client):

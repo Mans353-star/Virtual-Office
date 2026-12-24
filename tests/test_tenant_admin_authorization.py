@@ -45,6 +45,8 @@ def test_member_cannot_mutate_offices_hr_reviews_lessons_or_delete_tasks(api_cli
         ("PUT", "/api/offices/1", {"specialty": "تعديل غير مصرح"}),
         ("DELETE", "/api/offices/1", {}),
         ("GET", "/api/hr/requests", None),
+        ("GET", "/api/office-logic/profiles", None),
+        ("PUT", "/api/offices/1/logic", {"profile_office_id": "content_creation"}),
         ("POST", "/api/hr/requests/1/approve", {}),
         ("GET", "/api/manager/reviews", None),
         ("POST", "/api/manager/reviews/1/confirm", {"confirm": True}),
@@ -83,3 +85,61 @@ def test_tenant_admin_can_access_governance_endpoints(api_client, role):
         headers=headers,
     )
     assert lesson.status_code == 201
+
+
+
+def test_hr_can_bind_versioned_office_logic_and_router_uses_it(api_client):
+    from agent_profile_registry import get_agent_profile
+
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/offices",
+        json={"specialty": "مكتب محتوى تجريبي", "slug": "demo_content_office"},
+        headers=headers,
+    )
+    assert created.status_code == 201
+    office = created.get_json()
+
+    available = api_client.get("/api/office-logic/profiles", headers=headers)
+    assert available.status_code == 200
+    assert "content_creation" in {
+        item["profile_office_id"] for item in available.get_json()["profiles"]
+    }
+
+    first = api_client.put(
+        f"/api/offices/{office['id']}/logic",
+        json={"profile_office_id": "content_creation"},
+        headers=headers,
+    )
+    assert first.status_code == 200
+    assert first.get_json()["version"] == 1
+
+    current = api_client.get(f"/api/offices/{office['id']}/logic", headers=headers)
+    assert current.status_code == 200
+    assert current.get_json()["binding"]["profile_office_id"] == "content_creation"
+
+    second = api_client.put(
+        f"/api/offices/{office['id']}/logic",
+        json={"profile_office_id": "content_creation"},
+        headers=headers,
+    )
+    assert second.status_code == 200
+    assert second.get_json()["version"] == 2
+
+    expected_title = get_agent_profile("content_creation", "executor")["title"]
+    prompt = mintora_app.agent_system(
+        "executor",
+        {"id": office["id"], "slug": office["slug"], "specialty": office["specialty"]},
+        "نفّذ المهمة",
+        '{"result": "text"}',
+    )
+    assert expected_title in prompt
+    assert "المكتب المستهدف: مكتب محتوى تجريبي" in prompt
+
+    invalid = api_client.put(
+        f"/api/offices/{office['id']}/logic",
+        json={"profile_office_id": "../outside"},
+        headers=headers,
+    )
+    assert invalid.status_code == 400

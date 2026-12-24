@@ -88,6 +88,22 @@ def test_tenant_and_task_are_pinned_in_each_approval(tmp_path):
     assert one["task_id"] == other["task_id"]
 
 
+def test_concurrent_claims_can_consume_one_gm_approval_only_once(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    db = tmp_path / "policy-race.sqlite3"
+    request = _request(db)
+    decide_spend_approval(request["approval_id"], "platform-gm", approve=True, confirmed=True, db_path=db)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        claims = list(pool.map(
+            lambda _index: claim_approved_spend(request["approval_id"], db_path=db),
+            range(12),
+        ))
+    successful = [claim for claim in claims if claim]
+    assert len(successful) == 1
+    assert successful[0]["execution_token"]
+
+
 def test_audit_events_are_append_only(tmp_path):
     db = tmp_path / "policy.sqlite3"
     request = _request(db)

@@ -34,3 +34,20 @@ def test_new_office_can_be_added_without_changing_app_module(tmp_path):
     assert loaded["office_count"] == 1
     assert loaded["agent_count"] == 7
     assert get_agent_profile("demo_new_office", "executor", tmp_path)
+
+
+
+def test_office_profile_cache_refreshes_after_file_change(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "office_logic" / "hr.json"
+    office = json.loads(source.read_text(encoding="utf-8"))
+    target = tmp_path / "hr.json"
+    target.write_text(json.dumps(office, ensure_ascii=False), encoding="utf-8")
+
+    first = get_agent_profile("hr", "manager", tmp_path)
+    assert first["title"]
+
+    office["profiles"][0]["title"] = "مدير موارد بشرية - نسخة محدثة"
+    target.write_text(json.dumps(office, ensure_ascii=False), encoding="utf-8")
+
+    second = get_agent_profile("hr", "manager", tmp_path)
+    assert second["title"] == "مدير موارد بشرية - نسخة محدثة"

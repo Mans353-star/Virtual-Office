@@ -1,0 +1,139 @@
+import sqlite3
+
+import pytest
+
+from platform_token_pricing import calculate_usage_pricing, load_rate_card
+from platform_usage_ledger import record_usage
+
+
+def test_gemini_million_tokens_convert_to_mintora_units_by_side():
+    card = load_rate_card()
+    result = calculate_usage_pricing(
+        provider="gemini", model="gemini-3.8-flash",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2026-12-24", rate_card=card,
+    )
+    assert result["provider_input_cost_usd"] == "0.75000000"
+    assert result["provider_output_cost_usd"] == "3.75000000"
+    assert result["mintora_input_units"] == 750_000
+    assert result["mintora_output_units"] == 750_000
+    assert result["mintora_total_units"] == 1_500_000
+
+
+def test_effective_rate_changes_on_2027_01_01():
+    card = load_rate_card()
+    before = calculate_usage_pricing(
+        provider="gemini", model="gemini-3.8-flash",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2026-12-31", rate_card=card,
+    )
+    after = calculate_usage_pricing(
+        provider="gemini", model="gemini-3.8-flash",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2027-01-01", rate_card=card,
+    )
+    assert before["provider_total_cost_usd"] == "4.50000000"
+    assert after["provider_total_cost_usd"] == "9.00000000"
+    assert after["mintora_total_units"] == 3_000_000
+
+
+def test_cached_input_uses_cached_rate():
+    card = load_rate_card()
+    result = calculate_usage_pricing(
+        provider="gemini", model="gemini-3.8-flash",
+        input_tokens=1_000_000, output_tokens=0, cached_input_tokens=400_000,
+        occurred_on="2026-12-24", rate_card=card,
+    )
+    assert result["provider_input_cost_usd"] == "0.48000000"
+    assert result["mintora_input_units"] == 480_000
+
+
+def test_claude_haiku_context_threshold_uses_higher_rate():
+    card = load_rate_card()
+    result = calculate_usage_pricing(
+        provider="claude", model="claude-haiku-5-5",
+        input_tokens=100_001, output_tokens=1_000_000,
+        occurred_on="2026-12-24", rate_card=card,
+    )
+    assert result["provider_input_cost_usd"] == "0.05000050"
+    assert result["provider_output_cost_usd"] == "2.50000000"
+    assert result["mintora_total_units"] == 550_001
+
+
+def test_default_gemini_model_is_priced():
+    card = load_rate_card()
+    result = calculate_usage_pricing(
+        provider="gemini", model="gemini-3.5-flash-lite",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2026-12-24", rate_card=card,
+    )
+    assert result["provider_input_cost_usd"] == "0.30000000"
+    assert result["provider_output_cost_usd"] == "2.50000000"
+    assert result["mintora_total_units"] == 800_000
+
+
+def test_unknown_model_is_unpriced_not_free():
+    card = load_rate_card()
+    result = calculate_usage_pricing(
+        provider="gemini", model="gemini-not-in-rate-card",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2026-12-24", rate_card=card,
+    )
+    assert result["pricing_status"] == "unpriced_model"
+    assert result["provider_total_cost_usd"] is None
+    assert result["mintora_total_units"] is None
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"input_tokens": -1, "output_tokens": 0},
+    {"input_tokens": 1, "output_tokens": True},
+    {"input_tokens": 1, "output_tokens": 0, "cached_input_tokens": 2},
+])
+def test_invalid_usage_is_rejected(kwargs):
+    card = load_rate_card()
+    defaults = {"provider": "gemini", "model": "gemini-3.8-flash"}
+    with pytest.raises(ValueError):
+        calculate_usage_pricing(**defaults, **kwargs, rate_card=card)
+
+
+def test_existing_ledger_schema_is_migrated_without_replacing_rows(tmp_path):
+    path = tmp_path / "legacy-usage.sqlite3"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """CREATE TABLE provider_usage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                occurred_at TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                task_id INTEGER,
+                agent_role TEXT,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                usage_unit TEXT NOT NULL,
+                input_units INTEGER NOT NULL,
+                output_units INTEGER NOT NULL,
+                cached_units INTEGER NOT NULL DEFAULT 0,
+                total_units INTEGER NOT NULL,
+                provider_request_id TEXT,
+                usage_source TEXT NOT NULL,
+                estimated_cost REAL,
+                currency TEXT,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO provider_usage_events
+               (event_id,occurred_at,tenant_id,provider,model,usage_unit,input_units,
+                output_units,cached_units,total_units,usage_source,created_at)
+               VALUES ('old-event','2026-12-01T00:00:00+00:00','tenant-a',
+                       'openai','old-model','tokens',2,3,0,5,'provider_reported','2026-12-01')"""
+        )
+    record_usage(
+        path, tenant_id="tenant-a", task_id=1, agent_role="executor",
+        provider="openai", model="gpt-4o-mini", input_units=10,
+        output_units=5, usage_source="provider_reported", event_id="new-event",
+    )
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(provider_usage_events)")}
+        assert "mintora_total_units" in columns
+        assert conn.execute("SELECT COUNT(*) FROM provider_usage_events").fetchone()[0] == 2

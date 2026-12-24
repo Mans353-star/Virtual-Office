@@ -24,6 +24,7 @@ import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
 from platform_usage_ledger import record_usage as record_platform_usage
 from platform_usage_routes import create_platform_usage_blueprint
+from platform_token_pricing import calculate_usage_pricing, load_rate_card
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -1626,6 +1627,14 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     stable_event_id = hashlib.sha256(
                         f"{usage_tenant}:{task_id}:{provider}:{request_id}".encode("utf-8")
                     ).hexdigest() if request_id else str(uuid.uuid4())
+                    pricing = calculate_usage_pricing(
+                        provider=native_usage["provider"], model=native_usage["model"],
+                        input_tokens=native_usage["input_units"],
+                        output_tokens=native_usage["output_units"],
+                        cached_input_tokens=native_usage.get("cached_units", 0),
+                        occurred_on=datetime.now(timezone.utc).date().isoformat(),
+                        rate_card=load_rate_card(),
+                    )
                     record_platform_usage(
                         PLATFORM_USAGE_DB_PATH, tenant_id=usage_tenant, task_id=task_id,
                         agent_role=agent_role, provider=native_usage["provider"],
@@ -1633,6 +1642,14 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         output_units=native_usage["output_units"], total_units=native_usage.get("total_units"),
                         cached_units=native_usage.get("cached_units", 0),
                         provider_request_id=request_id, event_id=stable_event_id,
+                        estimated_cost=pricing["provider_total_cost_usd"],
+                        currency="USD" if pricing["provider_total_cost_usd"] is not None else None,
+                        provider_input_cost_usd=pricing["provider_input_cost_usd"],
+                        provider_output_cost_usd=pricing["provider_output_cost_usd"],
+                        mintora_input_units=pricing["mintora_input_units"],
+                        mintora_output_units=pricing["mintora_output_units"],
+                        mintora_total_units=pricing["mintora_total_units"],
+                        pricing_status=pricing["pricing_status"], rate_version=pricing["rate_version"],
                     )
                 except Exception as ledger_error:
                     app.logger.critical("Provider usage ledger write failed; stopping task %s: %s", task_id, type(ledger_error).__name__)

@@ -62,9 +62,29 @@ def init_usage_db(path):
                     usage_source TEXT NOT NULL CHECK(usage_source IN ('provider_reported','simulated')),
                     estimated_cost REAL,
                     currency TEXT,
+                    provider_input_cost_usd REAL,
+                    provider_output_cost_usd REAL,
+                    mintora_input_units INTEGER,
+                    mintora_output_units INTEGER,
+                    mintora_total_units INTEGER,
+                    pricing_status TEXT,
+                    rate_version TEXT,
                     created_at TEXT NOT NULL
                 )"""
             )
+            existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(provider_usage_events)")}
+            migrations = {
+                "provider_input_cost_usd": "REAL",
+                "provider_output_cost_usd": "REAL",
+                "mintora_input_units": "INTEGER",
+                "mintora_output_units": "INTEGER",
+                "mintora_total_units": "INTEGER",
+                "pricing_status": "TEXT",
+                "rate_version": "TEXT",
+            }
+            for column, column_type in migrations.items():
+                if column not in existing_columns:
+                    conn.execute(f"ALTER TABLE provider_usage_events ADD COLUMN {column} {column_type}")
             conn.execute(
                 """CREATE INDEX IF NOT EXISTS idx_provider_usage_month
                    ON provider_usage_events(occurred_at, provider, model, usage_unit)"""
@@ -91,6 +111,9 @@ def record_usage(
     input_units, output_units, total_units=None, cached_units=0,
     provider_request_id=None, usage_source="provider_reported",
     occurred_at=None, estimated_cost=None, currency=None, event_id=None,
+    provider_input_cost_usd=None, provider_output_cost_usd=None,
+    mintora_input_units=None, mintora_output_units=None, mintora_total_units=None,
+    pricing_status=None, rate_version=None,
 ):
     init_usage_db(path)
     values = [input_units, output_units, cached_units]
@@ -118,11 +141,15 @@ def record_usage(
             """INSERT OR IGNORE INTO provider_usage_events
                (event_id,occurred_at,tenant_id,task_id,agent_role,provider,model,usage_unit,
                 input_units,output_units,cached_units,total_units,provider_request_id,
-                usage_source,estimated_cost,currency,created_at)
-               VALUES(?,?,?,?,?,?,?,'tokens',?,?,?,?,?,?,?,?,?)""",
-            (event_id, stamp, tenant_id, task_id, agent_role, provider, model,
+                usage_source,estimated_cost,currency,provider_input_cost_usd,
+                provider_output_cost_usd,mintora_input_units,mintora_output_units,
+                mintora_total_units,pricing_status,rate_version,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (event_id, stamp, tenant_id, task_id, agent_role, provider, model, "tokens",
              input_units, output_units, cached_units, total, provider_request_id,
-             usage_source, estimated_cost, currency, now),
+             usage_source, estimated_cost, currency, provider_input_cost_usd,
+             provider_output_cost_usd, mintora_input_units, mintora_output_units,
+             mintora_total_units, pricing_status, rate_version, now),
         )
         return bool(cursor.rowcount)
 
@@ -140,6 +167,12 @@ def month_summary(path, month, *, include_simulated=False):
                       SUM(output_units) AS output_units,
                       SUM(cached_units) AS cached_units,
                       SUM(total_units) AS total_units,
+                      SUM(estimated_cost) AS estimated_cost,
+                      SUM(provider_input_cost_usd) AS provider_input_cost_usd,
+                      SUM(provider_output_cost_usd) AS provider_output_cost_usd,
+                      SUM(mintora_input_units) AS mintora_input_units,
+                      SUM(mintora_output_units) AS mintora_output_units,
+                      SUM(mintora_total_units) AS mintora_total_units,
                       COUNT(*) AS call_count
                FROM provider_usage_events
                WHERE occurred_at >= ? AND occurred_at < ?"""
@@ -162,7 +195,9 @@ def create_month_archive(path, month, *, tenant_names=None):
     output = io.StringIO(newline="")
     tenant_names = tenant_names or {}
     fields = ["tenant_id","tenant_name","provider","model","usage_unit","input_units","output_units",
-              "cached_units","total_units","call_count"]
+              "cached_units","total_units","estimated_cost","provider_input_cost_usd",
+              "provider_output_cost_usd","mintora_input_units","mintora_output_units",
+              "mintora_total_units","call_count"]
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
     writer.writerows({key: tenant_names.get(row["tenant_id"], "") if key == "tenant_name" else row.get(key) for key in fields} for row in rows)

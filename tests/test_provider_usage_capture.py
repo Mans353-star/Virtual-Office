@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 
 import app as mintora_app
@@ -40,7 +41,7 @@ def test_successful_provider_call_records_native_usage_to_platform_ledger(tmp_pa
 
     def fake_provider(system, user, model=None, **kwargs):
         capture_provider_usage(
-            provider="openai", model=model or "mock-model",
+            provider="openai", model=model or "gpt-4o-mini",
             input_units=120, output_units=30, total_units=150,
             cached_units=20, provider_request_id="provider-request-9",
         )
@@ -48,15 +49,20 @@ def test_successful_provider_call_records_native_usage_to_platform_ledger(tmp_pa
 
     monkeypatch.setitem(mintora_app.PROVIDERS, "openai", fake_provider)
     value, used_model, attempts = mintora_app.call_with_fallback(
-        "openai", "mock-model", "system prompt", "user prompt",
+        "openai", "gpt-4o-mini", "system prompt", "user prompt",
         task_id=501, agent_role="executor",
     )
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     rows = month_summary(mintora_app.PLATFORM_USAGE_DB_PATH, month)
     assert value == '{"output":"verified mock response"}'
-    assert used_model == "mock-model"
+    assert used_model == "gpt-4o-mini"
     assert attempts == []
     assert len(rows) == 1
     assert rows[0]["tenant_id"] == "tenant-test"
     assert rows[0]["total_units"] == 150
     assert rows[0]["usage_source"] == "provider_reported"
+    assert rows[0]["pricing_status"] == "priced"
+    assert rows[0]["provider_total_cost_usd"] == pytest.approx(0.0000345)
+    assert rows[0]["mintora_input_units"] == 17
+    assert rows[0]["mintora_output_units"] == 4
+    assert rows[0]["mintora_total_units"] == 21

@@ -152,14 +152,15 @@ def _next_month(month):
     return f"{year + (number == 12):04d}-{1 if number == 12 else number + 1:02d}"
 
 
-def create_month_archive(path, month):
+def create_month_archive(path, month, *, tenant_names=None):
     rows = month_summary(path, month, include_simulated=False)
     output = io.StringIO(newline="")
-    fields = ["tenant_id","provider","model","usage_unit","input_units","output_units",
+    tenant_names = tenant_names or {}
+    fields = ["tenant_id","tenant_name","provider","model","usage_unit","input_units","output_units",
               "cached_units","total_units","call_count"]
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
-    writer.writerows({key: row.get(key) for key in fields} for row in rows)
+    writer.writerows({**row, "tenant_name": tenant_names.get(row["tenant_id"], "")} for row in rows)
     usage_csv = output.getvalue().encode("utf-8")
     manifest = {
         "schema_version": 1,

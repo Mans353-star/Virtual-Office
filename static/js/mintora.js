@@ -256,6 +256,7 @@ function renderWallet(){
     ? `<h4>مراجعة الاستخدام والتوصيات</h4>` + recommendations.map(item =>
         `<div class="wallet-topup-row"><b>${esc(item.model)}</b> — ${format(item.calls)} استدعاء — ${format(item.tokens)} توكنز — ${Number(item.cost_usd || 0).toFixed(6)} USD
           <div class="hint">${esc(item.message)}</div>
+          ${item.alternative_candidate ? `<div class="hint">مرشح للمقارنة: ${esc(item.alternative_provider)} / ${esc(item.alternative_candidate)}</div>` : ""}
           <div class="hint">أي تغيير موديل أو خطة يحتاج موافقة المدير العام؛ لا يوجد تبديل تلقائي.</div>
         </div>`
       ).join("")

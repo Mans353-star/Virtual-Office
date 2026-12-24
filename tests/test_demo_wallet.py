@@ -644,3 +644,52 @@ def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
     assert estimated_row["status"] == "REVIEW"
     assert response.get_json()["read_only"] is True
     assert tenant_wallet_balance(wallet_db, "tenant-recon")["balance_units"] == before
+
+
+def test_wallet_summary_exposes_embedded_office_review_from_provider_data(
+    api_client, monkeypatch, tmp_path,
+):
+    tenant_id = "wallet-office-tenant"
+    monkeypatch.setenv("MINTORA_ENV", "development")
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / tenant_id / "tenant.db"),
+    )
+    _set_demo_session(api_client, tenant_id)
+    monkeypatch.setattr(
+        mintora_app, "platform_month_summary",
+        lambda *_args, **_kwargs: [
+            {"usage_source": "provider_reported", "provider": "openai", "model": "paid-low-use",
+             "call_count": 1, "total_units": 100, "estimated_cost": 0.5},
+            {"usage_source": "provider_reported", "provider": "gemini", "model": "high-use",
+             "call_count": 5, "total_units": 500, "estimated_cost": 0.2},
+            {"usage_source": "simulated", "provider": "openai", "model": "paid-low-use",
+             "call_count": 99, "total_units": 9999, "estimated_cost": 99},
+        ],
+    )
+    monkeypatch.setattr(mintora_app, "_wallet_daily_token_snapshot", lambda: (1000, 100, 900))
+    monkeypatch.setattr(mintora_app, "tenant_wallet_balance", lambda *_args: {
+        "balance_units": 250, "reserved_units": 0, "available_units": 250,
+    })
+    monkeypatch.setattr(mintora_app, "list_topup_requests", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(mintora_app, "tenant_wallet_transactions", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(mintora_app, "list_wallet_reservations", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(mintora_app, "model_catalog", lambda: [
+        {"provider": "openai", "model": "paid-low-use"},
+        {"provider": "gemini", "model": "high-use"},
+    ])
+    monkeypatch.setattr(mintora_app, "_wallet_ledger_enforced_for_tenant", lambda _tenant: False)
+
+    response = api_client.get("/api/wallet/summary", headers={"Host": "127.0.0.1"})
+
+    assert response.status_code == 200, response.get_json()
+    review = response.get_json()["wallet_office_review"]
+    assert review["status"] == "ready"
+    assert review["read_only"] is True
+    assert review["metrics"]["provider_calls"] == 6
+    assert review["metrics"]["provider_tokens"] == 600
+    assert review["metrics"]["provider_model_count"] == 2
+    assert review["automatic_model_switch"] is False
+    assert review["automatic_plan_change"] is False
+    assert response.get_json()["recommendations"] == review["recommendations"]

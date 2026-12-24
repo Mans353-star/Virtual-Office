@@ -3309,17 +3309,18 @@ def manager_route():
         return jsonify(error="المهمة فاضية"), 400
     if provider not in PROVIDERS:
         return jsonify(error="المزوّد غير معروف: " + provider), 400
-    if provider == "openrouter":
-        allowed_models = {item["model"] for item in fetch_openrouter_models()}
-    elif provider == "omniroute":
-        allowed_models = {
-            item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
-            if item.strip() and MODEL_ID_RE.fullmatch(item.strip())
-        }
-    else:
-        allowed_models = {item["model"] for item in model_catalog() if item["provider"] == provider}
-    if model not in allowed_models:
-        return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
+    if provider in VALID_PROVIDERS:
+        if provider == "openrouter":
+            allowed_models = {item["model"] for item in fetch_openrouter_models()}
+        elif provider == "omniroute":
+            allowed_models = {
+                item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
+                if item.strip() and MODEL_ID_RE.fullmatch(item.strip())
+            }
+        else:
+            allowed_models = {item["model"] for item in model_catalog() if item["provider"] == provider}
+        if model not in allowed_models:
+            return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
     wallet_denial = _consume_wallet_preflight(
         data, task, provider, model,
     )

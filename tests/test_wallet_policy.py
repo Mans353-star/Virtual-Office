@@ -47,6 +47,7 @@ def test_policy_proposal_requires_general_manager_decision_and_customer_acceptan
     assert len(saved["model_price_snapshot"]) == 2
     assert saved["model_price_snapshot"][1]["completion_usd_per_million"] == 4.5
     assert saved["automatic_financial_action"] is False
+    assert saved["pricing_application_enabled"] is False
 
     status = tenant_policy_status("tenant-a", file_path=policy_file, db_path=db)
     assert status["acceptance_required"] is True

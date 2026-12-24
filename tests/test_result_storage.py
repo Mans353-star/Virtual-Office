@@ -77,7 +77,7 @@ def test_local_result_storage_creates_tenant_output_and_download_record(storage_
     assert row is not None
     assert Path(row["path"]).is_file()
     assert "نتيجة اختبار التخزين".encode() in Path(row["path"]).read_bytes()
-    download = client.get(f"/api/files/output/{payload['file_id']}", headers={"Host": "127.0.0.1"})
+    download = client.get(f"/api/files/output/{payload['file_id']}?download=1", headers={"Host": "127.0.0.1"})
     assert download.status_code == 200
     assert "attachment" in download.headers.get("Content-Disposition", "")
 

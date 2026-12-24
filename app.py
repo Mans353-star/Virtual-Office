@@ -3505,13 +3505,16 @@ def result_storage_api(task_id):
             if item.strip()
         }
         return jsonify(
-            local=True, download=True, google_drive=drive_ready,
-            google_cloud_storage=bool(
+            local=True, download=True,
+            google_drive=False if SANDBOX_MODE else drive_ready,
+            google_cloud_storage=False if SANDBOX_MODE else bool(
                 tenant_id in subscribed and os.environ.get("MINTORA_GCS_BUCKET", "").strip()
             ),
         )
     data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").strip().lower()
+    if SANDBOX_MODE and action in ("google_drive", "gcs"):
+        return jsonify(error="التخزين السحابي معطل داخل بيئة الاختبار المؤقتة.", code="sandbox_external_integration_disabled"), 503
     fmt = str(data.get("format") or "md").strip().lower()
     formats = {
         "md": ("md", "text/markdown"),

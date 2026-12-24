@@ -178,7 +178,7 @@ def _csv_bytes(rows: list[dict]) -> bytes:
 
 def export_month(
     registry_path: str | Path, data_dir: str | Path, output_dir: str | Path,
-    month: str,
+    month: str, *, legacy_db_path: str | Path | None = None,
 ) -> dict:
     """Export all tenant operational metadata atomically to the local compliance center."""
     start, end = _month_bounds(month)
@@ -194,7 +194,7 @@ def export_month(
     with sqlite3.connect(f"file:{registry.as_posix()}?mode=ro", uri=True) as conn:
         tenants = conn.execute("SELECT id,name FROM tenants ORDER BY id").fetchall()
     legacy_value = os.environ.get("MINTORA_LEGACY_DB_PATH", "").strip()
-    legacy_path = Path(legacy_value).expanduser() if legacy_value else None
+    legacy_path = Path(legacy_db_path).expanduser() if legacy_db_path else (Path(legacy_value).expanduser() if legacy_value else None)
     entries = [(tenant_id, tenant_name, None) for tenant_id, tenant_name in tenants]
     if legacy_path and legacy_path.is_file() and not legacy_path.is_symlink():
         entries.append(("legacy", "Mintora Platform Administration", legacy_path.resolve()))

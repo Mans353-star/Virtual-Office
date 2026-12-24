@@ -80,8 +80,8 @@ def estimate_task_preflight(
                 "estimated_output_tokens": output_tokens_per_call * estimated_calls,
                 "provider_total_cost_usd": None,
                 "mintora_total_units": None,
-                "estimate_kind": "conservative_demo_estimate",
-                "estimate_disclaimer": "تقدير احتياطي تجريبي وليس فاتورة أو ضماناً للاستهلاك النهائي.",
+                "estimate_kind": "preliminary_demo_estimate",
+                "estimate_disclaimer": "تقدير أولي تجريبي مبني على وصف المهمة وافتراض عدد استدعاءات محدد؛ قد يزيد الاستهلاك الفعلي مع المرفقات أو المراجعات، وليس فاتورة نهائية.",
             }
         for field in ("provider_input_cost_usd", "provider_output_cost_usd", "provider_total_cost_usd"):
             totals[field] += Decimal(item[field])
@@ -104,6 +104,6 @@ def estimate_task_preflight(
         "mintora_input_units": totals["mintora_input_units"],
         "mintora_output_units": totals["mintora_output_units"],
         "mintora_total_units": totals["mintora_total_units"],
-        "estimate_kind": "conservative_demo_estimate",
-        "estimate_disclaimer": "تقدير احتياطي تجريبي وليس فاتورة أو ضماناً للاستهلاك النهائي.",
+        "estimate_kind": "preliminary_demo_estimate",
+        "estimate_disclaimer": "تقدير أولي تجريبي مبني على وصف المهمة وافتراض عدد استدعاءات محدد؛ قد يزيد الاستهلاك الفعلي مع المرفقات أو المراجعات، وليس فاتورة نهائية.",
     }

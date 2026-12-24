@@ -1986,6 +1986,8 @@ def office_logic_binding_history_api(office_id):
         office = check_office_exists(conn, desk_id=office_id)
         if not office:
             return jsonify(error="المكتب غير موجود."), 404
+        if office.get("slug") == "platform_compliance" and (session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin"):
+            return jsonify(error="سجل المكتب الداخلي متاح للإدارة العامة فقط."), 404
         rows = conn.execute(
             """SELECT profile_office_id, version, approved_by, created_at
                FROM office_logic_binding_history

@@ -503,7 +503,7 @@ function renderOffices(){
       ${(toolsBy[o.slug] || []).length ? `<details style="margin-top:6px"><summary class="pct" style="cursor:pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
       <div class="actions" style="margin-top:10px">
         <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
-        ${isTenantAdmin() ? '<button class="secondary" data-edit-office="' + o.id + '">تعديل</button><button class="danger" data-delete-office="' + o.id + '">حذف</button>' : ""}
+              ${isOfficeAdmin() ? '<button class="secondary" data-edit-office="' + o.id + '">تعديل</button>' : ""}${isTenantAdmin() ? '<button class="danger" data-delete-office="' + o.id + '">حذف</button>' : ""}
       </div>
     </article>`;
   }).join("") || `<div class="empty">مفيش مكاتب.</div>`;

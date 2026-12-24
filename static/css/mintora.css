@@ -122,3 +122,15 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .sidebar .brand-copy b{display:block;font-size:16px;line-height:1.2;letter-spacing:0;color:var(--brand);white-space:normal;overflow-wrap:anywhere}
 .sidebar .brand-copy small{display:block;font-size:9px;line-height:1.35;letter-spacing:0;color:var(--tag);direction:ltr;text-align:left;white-space:normal}
 @media(max-width:760px){.sidebar .brand{min-height:76px}.sidebar .brand-mark{flex-basis:68px;width:68px;height:68px}.sidebar .brand-mark img{height:68px}.sidebar .brand-copy b{font-size:15px}}
+
+/* Layout utilities extracted from inline HTML styles */
+.login-title{font-size:18px;margin:6px 0}
+.full-width{width:100%}
+.toolbar--responsive{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.heading-reset{margin:0}
+.heading-top-reset{margin-top:0}
+.section-gap{margin:10px 0}
+.theme-preview-split{background:linear-gradient(90deg,#F7EFE2 50%,#05070C 50%)}
+.brand-accent{color:#C9953F}
+.select-control{padding:8px;border:1px solid var(--line);border-radius:8px}
+.task-result{margin-top:10px}

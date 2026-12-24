@@ -413,7 +413,7 @@ function renderWalletPolicy(){
         <p class="hint">الموديلات المتأثرة: ${(policy.affected_models || []).map(esc).join("، ") || "غير محدد"}.</p>
         <p class="hint">هامش الخدمة: ${policy.service_margin_percent === null || policy.service_margin_percent === undefined ? "غير محدد — لم يتم اعتماد نسبة" : Number(policy.service_margin_percent).toLocaleString("en-US") + "%"} | طلب مجاني داخلي مبدئي لكل عميل يوميًا، مع احترام الحصة المشتركة الفعلية للمزود.</p>
         <p class="hint">لقطة الأسعار المرجعية: ${esc(policy.pricing_snapshot_at || "غير متاحة")}</p>${renderPriceSnapshot(policy.model_price_snapshot, policy.previous_model_price_snapshot)}
-        <p class="hint">لا تبديل تلقائي ولا خصم أو تغيير مالي تلقائي.</p>
+        <p class="hint">لا تبديل تلقائي ولا خصم تلقائي. تنفيذ الموديلات المتأثرة يظل محجوبًا حتى ربط التعريفة المعتمدة بمحرك التسعير والتسوية، حتى بعد موافقة العميل.</p>
       </div>`
     : '<div class="empty">لا توجد سياسة تجارية معتمدة بعد. الأسعار المرجعية لا تتحول إلى تعريفة Mintora قبل اعتماد المدير العام.</div>';
   if(data.acceptance_required){
@@ -471,7 +471,7 @@ function renderOpenRouterCatalog(){
         <span>إدخال / مليون<b dir="ltr">$ ${fmt(price.prompt_usd_per_million)}</b></span>
         <span>إخراج / مليون<b dir="ltr">$ ${fmt(price.completion_usd_per_million)}</b></span>
       </div>
-      <p class="hint">مرجع أسعار OpenRouter الحي — ليس تعريفة Mintora. التنفيذ غير مفعّل حتى اعتماد السياسة وموافقة العميل.</p>
+      <p class="hint">مرجع أسعار OpenRouter الحي — ليس تعريفة Mintora. التنفيذ غير مفعّل حتى اعتماد التعريفة وربطها بمحرك التسعير والتسوية وموافقة العميل.</p>
     </article>`;
   }).join("") || '<div class="empty">لا توجد موديلات تطابق البحث.</div>';
   if(filtered.length > shown.length){

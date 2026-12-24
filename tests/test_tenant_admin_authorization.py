@@ -252,10 +252,10 @@ def test_failed_login_is_audited_without_plaintext_username_or_password(api_clie
     assert row["status_code"] == 401
 
 
-def test_tenant_owner_cannot_access_platform_wallet_admin_operations(api_client):
+def test_non_superadmin_cannot_access_platform_wallet_admin_operations(api_client):
+    # Keep the authenticated legacy session ID; change only the role so the
+    # request reaches the platform-wallet authorization guard (not login validation).
     set_role(api_client, "owner")
-    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
-        current["tenant_id"] = "tenant-customer-a"
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
     requests = [
         ("GET", "/api/wallet/admin/summary", None),

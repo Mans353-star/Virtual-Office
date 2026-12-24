@@ -210,6 +210,8 @@ function renderPlatformUsage(){
   const month = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
   const link = $("usageArchiveLink");
   if(link) link.href = "/api/admin/usage/monthly-export?month=" + encodeURIComponent(month);
+  const complianceLink = $("complianceArchiveLink");
+  if(complianceLink) complianceLink.href = "/api/admin/compliance/monthly-export?month=" + encodeURIComponent(month);
   const rows = platformUsageData?.records || [];
   if(!platformUsageData || platformUsageData.month !== month){
     panel.innerHTML = '<div class="empty">اضغط تحديث لعرض بيانات الشهر المحدد.</div>';
@@ -646,7 +648,7 @@ function switchPage(name){
 document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
 if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/summary?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
-if($("usageMonth")) $("usageMonth").addEventListener("change", () => { if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + encodeURIComponent($("usageMonth").value); });
+if($("usageMonth")) $("usageMonth").addEventListener("change", () => { const month = encodeURIComponent($("usageMonth").value); if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + month; if($("complianceArchiveLink")) $("complianceArchiveLink").href = "/api/admin/compliance/monthly-export?month=" + month; });
 $("refreshBtn").addEventListener("click", loadAll);
 
 $("loginForm").addEventListener("submit", async e => {

@@ -149,17 +149,30 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True)
     parser.add_argument("--provider-report", required=True)
-    parser.add_argument("--output", required=True)
-    parser.add_argument("--threshold-percent", type=float, default=2.0)
-    parser.add_argument("--threshold-units", type=int, default=1000)
+    parser.add_argument("--config", default=None)
+    parser.add_argument("--output", default=None)
+    parser.add_argument("--threshold-percent", type=float, default=None)
+    parser.add_argument("--threshold-units", type=int, default=None)
     args = parser.parse_args(argv)
+    config_path = Path(args.config) if args.config else Path(__file__).with_name("config.json")
+    if not config_path.is_file():
+        config_path = Path(__file__).with_name("config.example.json")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    rules = config.get("reconciliation", {})
+    reports = config.get("reports", {})
+    base = config_path.resolve().parent
+    output = Path(args.output or reports.get("directory", "./reports"))
+    if not output.is_absolute():
+        output = base / output
+    threshold_percent = args.threshold_percent if args.threshold_percent is not None else float(rules.get("alert_percentage_difference", 2.0))
+    threshold_units = args.threshold_units if args.threshold_units is not None else int(rules.get("alert_absolute_difference", 1000))
     manifest, customer = read_usage_archive(args.archive)
     provider = read_provider_statement(args.provider_report, manifest["month"])
-    report = reconcile(customer, provider, threshold_percent=args.threshold_percent,
-                       threshold_units=args.threshold_units)
+    report = reconcile(customer, provider, threshold_percent=threshold_percent,
+                       threshold_units=threshold_units)
     report["month"] = manifest["month"]
     report["source_archive_sha256"] = hashlib.sha256(Path(args.archive).read_bytes()).hexdigest()
-    paths = write_reports(report, manifest["month"], args.output)
+    paths = write_reports(report, manifest["month"], output)
     print(json.dumps({"status": report["status"], "reports": paths}, ensure_ascii=False))
     return 0 if report["status"] == "PASS" else 2
 

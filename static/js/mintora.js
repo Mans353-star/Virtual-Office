@@ -89,7 +89,7 @@ async function loadApprovals(){
     const data = await api("/api/human-approvals?status=pending");
     const rows = data.approvals || [];
     panel.innerHTML = rows.map(item => `
-      <article class="dcard" style="margin-top:10px">
+      <article class="dcard mt-10">
         <h3>${esc(item.title || ("مهمة #" + item.task_id))}</h3>
         <div class="pct">${esc(item.scope)} | ${esc(item.created_at)}</div>
         <p>${esc(item.reason)}</p>
@@ -119,13 +119,13 @@ async function loadGmailAccounts(){
         catch(_){ allowlist = []; }
       }
       return `
-        <div class="row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div class="row row--spread-wrap">
           <div><strong dir="ltr">${esc(account.email)}</strong><div class="pct">${account.visibility === "private" ? "خاص — المالك فقط" : "مشترك — بصلاحيات صريحة"}</div></div>
           <div class="actions">
             <button class="secondary" data-gmail-activate="${esc(account.id)}">تبديل إلى هذا الحساب</button>
             ${account.is_owner ? `<button class="secondary" data-gmail-visibility="${esc(account.id)}" data-next-visibility="${account.visibility === "private" ? "shared" : "private"}">${account.visibility === "private" ? "إتاحة بموافقة منفصلة" : "إخفاء الحساب"}</button>` : ""}
           </div>
-          ${account.is_owner ? `<div style="width:100%;margin-top:8px"><label>عناوين الرد السريع المسموح بها</label><div class="actions"><input type="email" id="gmailAllowInput-${esc(account.id)}" placeholder="name@example.com"><button class="secondary" data-gmail-allow-add="${esc(account.id)}">إضافة عنوان</button></div><div class="pct">${allowlist.map(email => `<span class="pill">${esc(email)} <button type="button" data-gmail-allow-remove="${esc(account.id)}" data-email="${esc(email)}" aria-label="إزالة العنوان">×</button></span>`).join(" ") || "لا توجد عناوين مضافة بعد."}</div></div>` : ""}
+          ${account.is_owner ? `<div class="w-full mt-8"><label>عناوين الرد السريع المسموح بها</label><div class="actions"><input type="email" id="gmailAllowInput-${esc(account.id)}" placeholder="name@example.com"><button class="secondary" data-gmail-allow-add="${esc(account.id)}">إضافة عنوان</button></div><div class="pct">${allowlist.map(email => `<span class="pill">${esc(email)} <button type="button" data-gmail-allow-remove="${esc(account.id)}" data-email="${esc(email)}" aria-label="إزالة العنوان">×</button></span>`).join(" ") || "لا توجد عناوين مضافة بعد."}</div></div>` : ""}
         </div>`;
     }));
     panel.innerHTML = rows.join("");
@@ -219,10 +219,10 @@ function renderOffices(){
     return `<article class="dcard">
       <h3>${esc(o.specialty)} <span class="pill">#${o.id}</span></h3>
       <div class="hint">عدد المهام: ${count}</div>
-      <div style="margin-top:6px"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
-      <details style="margin-top:8px"><summary class="pct" style="cursor:pointer">فريق المكتب (${(o.agents || []).length}/8)</summary>${(o.agents || []).map(a => `<div class="pct">• ${esc(a.name)} <span dir="ltr">${esc(a.last_model || "تلقائي")}</span></div>`).join("")}</details>
-      ${(toolsBy[o.slug] || []).length ? `<details style="margin-top:6px"><summary class="pct" style="cursor:pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
-      <div class="actions" style="margin-top:10px">
+      <div class="mt-6"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
+      <details class="mt-8"><summary class="pct cursor-pointer">فريق المكتب (${(o.agents || []).length}/8)</summary>${(o.agents || []).map(a => `<div class="pct">• ${esc(a.name)} <span dir="ltr">${esc(a.last_model || "تلقائي")}</span></div>`).join("")}</details>
+      ${(toolsBy[o.slug] || []).length ? `<details class="mt-6"><summary class="pct cursor-pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
+      <div class="actions mt-10">
         <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
               ${isOfficeAdmin() ? '<button class="secondary" data-edit-office="' + o.id + '">تعديل</button>' : ""}${isTenantAdmin() ? '<button class="danger" data-delete-office="' + o.id + '">حذف</button>' : ""}
       </div>
@@ -236,7 +236,7 @@ function renderTasks(){
     const rows = mine.map(t => `<div class="row">
         <div class="tt">${esc(t.description)}</div>
         ${files.attachments.filter(f => f.task_id === t.id).map(f => `<div class="pct">📎 ${esc(f.name)}</div>`).join("")}
-        <div class="bar"><i style="width:${Number(t.progress) || 0}%"></i></div>
+        <div class="bar"><i class="progress-fill" data-progress="${Number(t.progress) || 0}"></i></div>
         <div class="pct">نسبة الإنجاز: ${Number(t.progress) || 0}%</div>
         <div class="meta">
           <span class="pill">${esc(ST[t.status] || t.status)}</span>
@@ -244,9 +244,9 @@ function renderTasks(){
           <select data-task-status="${t.id}">
             ${Object.keys(ST).map(k => `<option value="${k}"${k === t.status ? " selected" : ""}>${ST[k]}</option>`).join("")}
           </select>
-          <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ شغّل فريق المكتب</button>
-          <button class="secondary" data-log-task="${t.id}" style="padding:4px 8px;font-size:12px">📜 السجل</button>
-          ${isTenantAdmin() ? '<button class="danger" data-delete-task="' + t.id + '" style="padding:4px 8px;font-size:12px">حذف</button>' : ""}
+          <button class="secondary button-compact" data-run-task="${t.id}">▶ شغّل فريق المكتب</button>
+          <button class="secondary button-compact" data-log-task="${t.id}">📜 السجل</button>
+          ${isTenantAdmin() ? '<button class="danger button-compact" data-delete-task="' + t.id + '">حذف</button>' : ""}
         </div>
         ${t.stage === "published" ? `<div class="pct"><a href="#" data-goto="results">📄 النتيجة منشورة في صفحة النتائج</a></div>` : ""}
       </div>`).join("");
@@ -255,6 +255,10 @@ function renderTasks(){
       ${rows || `<div class="empty">مفيش مهام لسه.</div>`}
     </article>`;
   }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
+  $("tasksGrid").querySelectorAll(".progress-fill[data-progress]").forEach(el => {
+    const progress = Math.max(0, Math.min(100, Number(el.dataset.progress) || 0));
+    el.style.width = progress + "%";
+  });
 }
 
 function renderResults(){
@@ -266,16 +270,16 @@ function renderResults(){
       try{ r = JSON.parse(t.result_json || "{}"); }catch(_){}
       const q = r.quality || {}, mg = r.manager || {}, sup = r.supervisor || {};
       const approvedForStorage = t.stage === "published" && Number(t.approved) === 1;
-      const secs = (r.sections || []).map(x => `<h4 style="margin:12px 0 4px">${esc(x.heading)}</h4><div class="tt" style="white-space:pre-wrap">${esc(x.body)}</div>`).join("")
-        || `<div class="tt" style="white-space:pre-wrap">${esc(t.result)}</div>`;
+      const secs = (r.sections || []).map(x => `<h4 class="result-section-title">${esc(x.heading)}</h4><div class="tt pre-wrap">${esc(x.body)}</div>`).join("")
+        || `<div class="tt pre-wrap">${esc(t.result)}</div>`;
       const models = Object.entries(r.models || {}).map(([k, v]) => `<span class="pill" dir="ltr">${esc(ROLE_AR[k] || k)}: ${esc(v)}</span>`).join("");
       const u = `/api/tasks/${t.id}/export`;
       const outs = files.outputs.filter(f => f.task_id === t.id).map(f => {
         const src = `/api/files/output/${f.id}`;
-        const view = f.kind === "image" ? `<img src="${src}" style="max-width:100%;border-radius:8px">`
-          : f.kind === "video" ? `<video controls src="${src}" style="max-width:100%;border-radius:8px"></video>`
-          : f.kind === "audio" ? `<audio controls src="${src}" style="width:100%"></audio>` : "";
-        return `<div class="row" style="background:var(--surface);padding:8px;border-radius:8px">
+        const view = f.kind === "image" ? `<img class="media-fluid" src="${src}">`
+          : f.kind === "video" ? `<video class="media-fluid" controls src="${src}"></video>`
+          : f.kind === "audio" ? `<audio class="audio-fluid" controls src="${src}"></audio>` : "";
+        return `<div class="row row--surface">
           <div class="tt">📦 <strong>${esc(f.name)}</strong> <span class="pct">(من ${esc(f.source_name)})</span></div>${view}
           <div class="actions"><a class="btn secondary" href="${src}" target="_blank" rel="noopener">↗ عرض</a><a class="btn primary" href="${src}?download=1" download>⬇ تنزيل ${esc(f.ext.toUpperCase())}</a></div></div>`;
       }).join("");
@@ -283,11 +287,11 @@ function renderResults(){
         <div class="tt"><strong>${esc(r.title || t.title)}</strong>${Number(t.approved) === 0 ? ` <span class="pill">غير معتمد للتسليم</span>` : ""}</div>
         ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
         <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span><span class="pill">${sup.approved ? "اعتماد Supervisor: ناجح" : "اعتماد Supervisor: غير مكتمل"}</span></div>
-        <details><summary class="pct" style="cursor:pointer">👁 معاينة النتيجة</summary>
+        <details><summary class="pct cursor-pointer">👁 معاينة النتيجة</summary>
           ${secs}
-          ${mg.notes ? `<div class="hint" style="margin-top:8px">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
-          ${sup.notes ? `<div class="hint" style="margin-top:8px">ملاحظات Supervisor: ${esc(sup.notes)}</div>` : ""}
-          <div class="meta" style="margin-top:8px">${models}</div>
+          ${mg.notes ? `<div class="hint mt-8">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
+          ${sup.notes ? `<div class="hint mt-8">ملاحظات Supervisor: ${esc(sup.notes)}</div>` : ""}
+          <div class="meta mt-8">${models}</div>
         </details>
         ${outs}
         <div class="actions">
@@ -326,15 +330,15 @@ $("logTask").addEventListener("change", renderLog);
 
 function renderReviews(){
   const officeOptions = offices.map(o => `<option value="${o.id}">${esc(o.specialty)}</option>`).join("");
-  $("reviewsList").innerHTML = reviews.map(r => `<article class="dcard" style="margin-bottom:12px">
+  $("reviewsList").innerHTML = reviews.map(r => `<article class="dcard mb-12">
       <h3>${esc(r.task_title)}</h3>
       <div class="hint">التخصص المقترح: ${esc(r.suggested_specialty)}</div>
-      <div class="tt" style="margin:8px 0;font-size:13px">${esc(r.task_description)}</div>
+      <div class="tt tt--small-spaced">${esc(r.task_description)}</div>
       <div class="hint">سبب المدير/النظام: ${esc(r.reason)}</div>
-      <div class="actions" style="margin-top:10px;flex-direction:column;align-items:stretch">
+      <div class="actions mt-10 actions--stack">
         <button class="primary" data-confirm-hr="${r.id}">تأكيد عدم التصنيف وإرسالها للـ HR</button>
-        <div style="display:flex;gap:6px">
-          <select id="reassign-${r.id}" style="flex:1;padding:6px;border-radius:6px;border:1px solid var(--line)">${officeOptions}</select>
+        <div class="flex-gap-6">
+          <select id="reassign-${r.id}" class="select-flex">${officeOptions}</select>
           <button class="secondary" data-reassign="${r.id}">إعادة توجيه</button>
         </div>
       </div>
@@ -345,13 +349,13 @@ function renderHr(){
   const logicOptions = '<option value="">منطق عام آمن (ملف افتراضي)</option>' + officeLogicProfiles.map(profile =>
     '<option value="' + esc(profile.profile_office_id) + '">' + esc(profile.office_title) + '</option>'
   ).join("");
-  $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard" style="margin-bottom:12px">
+  $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard mb-12">
       <h3>${esc(h.requested_specialty)}</h3>
-      <div class="tt" style="font-size:13px">${esc(h.task_title)}</div>
+      <div class="tt text-small">${esc(h.task_title)}</div>
       <div class="hint">${esc(h.reason)}</div>
       <div class="field"><label for="hrLogic-${h.id}">ملف منطق الوكلاء</label><select id="hrLogic-${h.id}">${logicOptions}</select></div>
       <div class="hint">اختار منطق المكتب الأقرب للتخصص؛ الاختيار يُسجل بإصدار مستقل داخل مساحة الحساب.</div>
-      <div class="actions" style="margin-top:10px">
+      <div class="actions mt-10">
         <button class="primary" data-approve-hr="${h.id}">اعتماد وربط منطق المكتب</button>
       </div>
     </article>`).join("") || `<div class="empty">مفيش طلبات مستنية الموارد البشرية.</div>`;
@@ -700,7 +704,7 @@ async function loadGmailInbox(){
     }
     const data = await api("/api/gmail/messages?limit=20");
     list.innerHTML = (data.messages || []).map(message => `
-      <button class="dcard" style="text-align:right;width:100%" data-gmail-message="${esc(message.id)}">
+      <button class="dcard button-block-right" data-gmail-message="${esc(message.id)}">
         <strong>${esc(message.subject || "(بدون عنوان)")}</strong>
         <div class="pct" dir="ltr">${esc(message.from || "")}</div>
         <div class="hint">${esc(message.snippet || message.body_text || "")}</div>

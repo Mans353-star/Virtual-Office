@@ -31,6 +31,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install Flask pytest pytest-cov ruff bandit pip-audit Pillow pandas python-dotenv cryptography python-docx
+      - name: Install AI SDKs for opt-in live provider tests
+        if: github.event_name == 'workflow_dispatch' && vars.MINTORA_LIVE_PROVIDER_TESTS == 'true'
+        run: python -m pip install openai anthropic google-genai
       - name: Set up Node for frontend syntax checks
         uses: actions/setup-node@v4
         with:
@@ -102,3 +105,15 @@ jobs:
           # The application does not use PIL.ImageMath; a source guard enforces that precondition.
           python -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940
           python -m pip_audit -r requirements-dev.txt
+      - name: Optional live AI provider smoke tests
+        if: github.event_name == 'workflow_dispatch' && vars.MINTORA_LIVE_PROVIDER_TESTS == 'true'
+        env:
+          MINTORA_LIVE_PROVIDER_TESTS: "true"
+          MINTORA_LIVE_PROVIDERS: ${{ vars.MINTORA_LIVE_PROVIDERS }}
+          MINTORA_LIVE_MODEL_GEMINI: ${{ vars.MINTORA_LIVE_MODEL_GEMINI }}
+          MINTORA_LIVE_MODEL_OPENAI: ${{ vars.MINTORA_LIVE_MODEL_OPENAI }}
+          MINTORA_LIVE_MODEL_CLAUDE: ${{ vars.MINTORA_LIVE_MODEL_CLAUDE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -m pytest -q tests/test_live_provider_smoke.py

@@ -2202,6 +2202,8 @@ def wallet_policy_create_proposal():
         proposal_id = create_policy_proposal(
             proposal_payload, str(session.get("tenant_user_id") or "platform-general-manager"),
         )
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 503
     except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(ok=True, proposal_id=proposal_id, status="pending_gm"), 201

@@ -65,6 +65,8 @@ def append_request_event(
     status_code: int, request_id: str, body: bytes = b"", client_ip: str = "",
     occurred_at: str | None = None,
 ) -> str:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     timestamp = occurred_at or datetime.now(timezone.utc).isoformat(timespec="milliseconds")
     body_hash = hashlib.sha256(body).hexdigest() if body else None
     ip_hash = hashlib.sha256(client_ip.encode("utf-8", "replace")).hexdigest() if client_ip else None

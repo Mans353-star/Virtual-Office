@@ -4368,6 +4368,11 @@ def create_task_for_office():
             return jsonify(error="المكتب الداخلي متاح لحساب الإدارة العامة فقط."), 403
         wallet_provider = str(data.get("provider") or office.get("provider") or DEFAULT_PROVIDER).lower()
         wallet_model = str(data.get("model") or office.get("model") or _wallet_default_model(wallet_provider) or "")
+        if wallet_provider not in VALID_PROVIDERS:
+            return jsonify(error="المزوّد المختار غير معتمد."), 400
+        allowed_models = {item["model"] for item in model_catalog() if item["provider"] == wallet_provider}
+        if wallet_model not in allowed_models:
+            return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
         wallet_denial = _consume_demo_wallet_preflight(
             data, description, wallet_provider, wallet_model,
         )
@@ -4424,11 +4429,12 @@ def run_task(task_id):
         return jsonify(error="المهمة دي لسه مش متوجّهة لمكتب"), 400
     with db() as conn:
         office = check_office_exists(conn, desk_id=row["desk_id"])
+        if office:
+            wallet_provider, wallet_model = get_task_ai_target(
+                conn, task_id, office,
+            )
     if not office:
         return jsonify(error="المكتب المرتبط بالمهمة غير موجود."), 404
-    wallet_provider, wallet_model = get_task_ai_target(
-        conn, task_id, office,
-    )
     wallet_denial = _consume_demo_wallet_preflight(
         data, row["description"], wallet_provider, wallet_model,
     )

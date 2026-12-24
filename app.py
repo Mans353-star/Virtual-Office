@@ -21,6 +21,8 @@ import hmac
 import hashlib
 from secrets import token_hex, token_urlsafe
 import mintora_env
+from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
+from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_usage_month_summary, create_month_archive as create_platform_usage_archive
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -256,6 +258,34 @@ def auth_login():
     return jsonify(ok=True, authenticated=True, csrf_token=session["mintora_csrf"])
 
 
+@app.route("/api/admin/usage/summary", methods=["GET"])
+def admin_usage_summary():
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="تقارير استهلاك المنصة متاحة لحساب الإدارة العامة فقط."), 403
+    month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+    try:
+        rows = platform_usage_month_summary(PLATFORM_USAGE_DB_PATH, month, include_simulated=True)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(month=month, records=rows, simulated_included=True)
+
+
+@app.route("/api/admin/usage/monthly-export", methods=["GET"])
+def admin_usage_monthly_export():
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="تصدير استهلاك المنصة متاح لحساب الإدارة العامة فقط."), 403
+    month = (request.args.get("month") or "").strip()
+    try:
+        archive, manifest = create_platform_usage_archive(PLATFORM_USAGE_DB_PATH, month)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    filename = f"mintora-usage-{month}.zip"
+    response = send_file(io.BytesIO(archive), mimetype="application/zip", as_attachment=True, download_name=filename)
+    response.headers["X-Mintora-Archive-Records"] = str(manifest["record_count"])
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/api/admin/tenants", methods=["POST"])
 def admin_create_tenant():
     if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
@@ -415,6 +445,7 @@ INITIAL_OFFICES = [
 OFFICES_CONFIG = os.path.join(SANDBOX_ROOT, "offices_config.json") if SANDBOX_MODE else os.path.join(BASE_DIR, "offices_config.json")
 UPLOAD_DIR = os.path.join(SANDBOX_ROOT, "uploads") if SANDBOX_MODE else os.path.join(BASE_DIR, "uploads")
 OUTPUT_DIR = os.path.join(SANDBOX_ROOT, "outputs") if SANDBOX_MODE else os.path.join(BASE_DIR, "outputs")
+PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_usage.sqlite3")
 app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
 
 
@@ -956,6 +987,19 @@ def init_db(db_path=None):
                     (slug, specialty, provider, model, now),
                 )
 
+        # The platform compliance office is provisioned only in the legacy platform-admin DB.
+        target_db = db_path or DB_PATH
+        if os.path.realpath(target_db) == os.path.realpath(DB_PATH):
+            if not check_office_exists(conn, specialty="platform_compliance"):
+                provider, model = suggest_model("platform_compliance", "مركز الامتثال ومطابقة الاستهلاك")
+                conn.execute(
+                    "INSERT INTO offices (slug, specialty, provider, model, created_at) VALUES (?, ?, ?, ?, ?)",
+                    ("platform_compliance", "مركز الامتثال ومطابقة الاستهلاك", provider, model, now),
+                )
+            internal = check_office_exists(conn, specialty="platform_compliance")
+            if internal:
+                ensure_agents(conn, internal["id"])
+
         # مكاتب قديمة من غير موديل: نديها الموديل المناسب لتخصصها (مرة واحدة)
         for row in conn.execute(
             "SELECT id, slug, specialty FROM offices WHERE model IS NULL OR model = ''"
@@ -1426,6 +1470,15 @@ def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
         temperature=0,
         max_completion_tokens=max_output_tokens,
     )
+    usage = getattr(resp, "usage", None)
+    if usage is not None:
+        details = getattr(usage, "prompt_tokens_details", None)
+        capture_provider_usage(provider="openai", model=model or OPENAI_MODEL,
+            input_units=int(getattr(usage, "prompt_tokens", 0) or 0),
+            output_units=int(getattr(usage, "completion_tokens", 0) or 0),
+            total_units=int(getattr(usage, "total_tokens", 0) or 0),
+            cached_units=int(getattr(details, "cached_tokens", 0) or 0),
+            provider_request_id=getattr(resp, "id", None))
     return resp.choices[0].message.content
 
 
@@ -1446,6 +1499,14 @@ def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
         system=system,
         messages=[{"role": "user", "content": user}],
     )
+    usage = getattr(resp, "usage", None)
+    if usage is not None:
+        capture_provider_usage(provider="claude", model=model or CLAUDE_MODEL,
+            input_units=int(getattr(usage, "input_tokens", 0) or 0),
+            output_units=int(getattr(usage, "output_tokens", 0) or 0),
+            total_units=int(getattr(usage, "input_tokens", 0) or 0) + int(getattr(usage, "output_tokens", 0) or 0),
+            cached_units=int(getattr(usage, "cache_read_input_tokens", 0) or 0),
+            provider_request_id=getattr(resp, "id", None))
     return resp.content[0].text
 
 
@@ -1468,6 +1529,15 @@ def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
             max_output_tokens=max_output_tokens,
         ),
     )
+    usage = getattr(resp, "usage_metadata", None)
+    if usage is not None:
+        prompt_units = int(getattr(usage, "prompt_token_count", 0) or 0)
+        output_units = int(getattr(usage, "candidates_token_count", 0) or 0)
+        total_units = int(getattr(usage, "total_token_count", 0) or (prompt_units + output_units))
+        capture_provider_usage(provider="gemini", model=model or GEMINI_MODEL,
+            input_units=prompt_units, output_units=output_units, total_units=total_units,
+            cached_units=int(getattr(usage, "cached_content_token_count", 0) or 0),
+            provider_request_id=getattr(resp, "response_id", None))
     return resp.text
 
 
@@ -1524,6 +1594,19 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             raw = {"output": "مخرج تجريبي آمن داخل بيئة Mintora المعزولة."}
         encoded = json.dumps(raw, ensure_ascii=False)
         value = parse(encoded) if parse else encoded
+        if task_id is not None:
+            simulated_input = max(1, (len(system) + len(user)) // 4)
+            simulated_output = max(1, len(encoded) // 4)
+            try:
+                record_platform_usage(
+                    PLATFORM_USAGE_DB_PATH, tenant_id=current_search_tenant_id(),
+                    task_id=task_id, agent_role=agent_role, provider="sandbox",
+                    model="sandbox-mock-v1", input_units=simulated_input,
+                    output_units=simulated_output, total_units=simulated_input + simulated_output,
+                    usage_source="simulated", event_id=str(uuid.uuid4()),
+                )
+            except Exception:
+                app.logger.exception("Unable to record simulated sandbox usage for task %s", task_id)
         return value, "sandbox-mock-v1", []
     chain = chain or build_chain(provider, model)
     now = time.monotonic()
@@ -1547,7 +1630,27 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             if not transition_ai_reservation(reservation_id, "submitted", expected_state="pending"):
                 raise AIError("تعذر تثبيت حجز محاولة المزود؛ أُوقف الطلب لمنع التكرار.")
             submitted = True
+            clear_provider_usage()
             response_text = provider_fn(system, user, **kw)
+            native_usage = consume_provider_usage()
+            if native_usage:
+                try:
+                    usage_tenant = current_search_tenant_id()
+                    request_id = native_usage.get("provider_request_id")
+                    stable_event_id = hashlib.sha256(
+                        f"{usage_tenant}:{task_id}:{provider}:{request_id}".encode("utf-8")
+                    ).hexdigest() if request_id else str(uuid.uuid4())
+                    record_platform_usage(
+                        PLATFORM_USAGE_DB_PATH, tenant_id=usage_tenant, task_id=task_id,
+                        agent_role=agent_role, provider=native_usage["provider"],
+                        model=native_usage["model"], input_units=native_usage["input_units"],
+                        output_units=native_usage["output_units"], total_units=native_usage.get("total_units"),
+                        cached_units=native_usage.get("cached_units", 0),
+                        provider_request_id=request_id, event_id=stable_event_id,
+                    )
+                except Exception as ledger_error:
+                    app.logger.critical("Provider usage ledger write failed; stopping task %s: %s", task_id, type(ledger_error).__name__)
+                    raise AIError("تم استلام استهلاك المزود لكن تعذر تسجيله في سجل المنصة؛ أُوقف المسار لمنع استمرار استهلاك غير موثق.") from ledger_error
             transition_ai_reservation(reservation_id, "charged", expected_state="submitted")
             value = parse(response_text) if parse else response_text
             if not str(value).strip():
@@ -1710,7 +1813,10 @@ def index():
 @app.route("/api/offices", methods=["GET"])
 def list_offices():
     with db() as conn:
-        rows = conn.execute("SELECT * FROM offices ORDER BY id ASC").fetchall()
+        if session.get("tenant_id") == "legacy" and session.get("tenant_role") == "superadmin":
+            rows = conn.execute("SELECT * FROM offices ORDER BY id ASC").fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM offices WHERE slug != ? ORDER BY id ASC", ("platform_compliance",)).fetchall()
         agents = conn.execute("SELECT * FROM agents ORDER BY office_id, id").fetchall()
     out = []
     for r in rows:

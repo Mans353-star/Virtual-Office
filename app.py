@@ -39,7 +39,7 @@ from quality_evaluation import validate_detection_result, QualityDetectionError
 from wallet_office import build_wallet_office_review
 from wallet_policy import (
     create_policy_proposal, list_policy_proposals, decide_policy_proposal,
-    tenant_policy_status, accept_tenant_policy,
+    tenant_policy_status, accept_tenant_policy, load_active_policy,
 )
 from openrouter_catalog import fetch_openrouter_models
 
@@ -2133,10 +2133,12 @@ def openrouter_model_catalog():
         models = fetch_openrouter_models()
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 503
+    retrieved_at = models[0].get("pricing_retrieved_at") if models else None
     return jsonify(
         provider="openrouter",
         models=models,
         count=len(models),
+        pricing_retrieved_at=retrieved_at,
         pricing_source="OpenRouter live model catalog",
         pricing_notice="أسعار المزود مرجعية بالدولار لكل توكن؛ ليست تعريفة Mintora ولا تسمح بالخصم دون اعتماد المدير العام.",
         execution_enabled=False,
@@ -2174,8 +2176,31 @@ def wallet_policy_create_proposal():
         return denied
     data = request.get_json(silent=True) or {}
     try:
+        proposal_payload = dict(data)
+        affected_models = proposal_payload.get("affected_models") or []
+        openrouter_ids = [str(model).strip() for model in affected_models if "/" in str(model)]
+        if openrouter_ids:
+            live_models = fetch_openrouter_models()
+            live_by_id = {item["model"]: item for item in live_models}
+            missing = [model for model in openrouter_ids if model not in live_by_id]
+            if missing:
+                return jsonify(error="تعذر التحقق من أسعار موديلات OpenRouter التالية من الكتالوج الحي: " + ", ".join(missing[:10])), 400
+            proposal_payload["model_price_snapshot"] = [
+                {
+                    "model": model,
+                    "prompt_usd_per_million": live_by_id[model]["pricing"]["prompt_usd_per_million"],
+                    "completion_usd_per_million": live_by_id[model]["pricing"]["completion_usd_per_million"],
+                }
+                for model in openrouter_ids
+            ]
+            proposal_payload["pricing_snapshot_at"] = live_by_id[openrouter_ids[0]].get("pricing_retrieved_at") or ""
+            active_policy = load_active_policy()
+            previous = active_policy.get("model_price_snapshot") or []
+            proposal_payload["previous_model_price_snapshot"] = [
+                item for item in previous if isinstance(item, dict) and item.get("model") in openrouter_ids
+            ]
         proposal_id = create_policy_proposal(
-            data, str(session.get("tenant_user_id") or "platform-general-manager"),
+            proposal_payload, str(session.get("tenant_user_id") or "platform-general-manager"),
         )
     except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 400

@@ -206,3 +206,32 @@ def test_wallet_reconciliation_separates_provider_reported_estimated_and_pending
     assert row["wallet_provider_reported_calls"] == 1
     assert row["pending_reserved_units"] == 50
     assert row["pending_reservations"] == 1
+
+
+
+def test_zero_unit_settlement_releases_hold_without_zero_value_transaction(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 100)
+    create_topup_request(
+        path, request_id="zero-request", tenant_id="zero-tenant",
+        amount_minor=100, currency="EGP", receipt_ref="zero-receipt",
+        requested_by="zero-owner",
+    )
+    approve_topup_request(
+        path, request_id="zero-request", amount_units=80,
+        idempotency_key="zero-credit", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(path, "zero-tenant", "zero-hold", 10)
+    transition_wallet_reservation(path, "zero-hold", "submitted")
+    assert transition_wallet_reservation(
+        path, "zero-hold", "settled", actual_units=0,
+        usage_source="provider_reported",
+    )
+    balance = tenant_wallet_balance(path, "zero-tenant")
+    assert balance["balance_units"] == 80
+    assert balance["reserved_units"] == 0
+    with sqlite3.connect(path) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM wallet_transactions WHERE transaction_id='usage:zero-hold'",
+        ).fetchone()[0]
+    assert count == 0

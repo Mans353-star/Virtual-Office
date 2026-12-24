@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -82,3 +83,10 @@ def test_sandbox_seeding_is_disabled_without_explicit_runtime_flag(tmp_path):
     )
     assert accounts == []
     assert not (tmp_path / "registry.sqlite3").exists()
+
+
+def test_sandbox_status_never_returns_demo_passwords():
+    from sandbox_runtime import sandbox_status
+
+    status = sandbox_status()
+    assert "password" not in json.dumps(status).lower()

@@ -115,8 +115,21 @@ def test_low_rating_with_root_cause_creates_reusable_lesson(secured_client):
         headers=headers,
     )
     assert response.status_code == 201
-    lessons = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()["lessons"]
-    assert any(item["source_task_id"] == task_id for item in lessons)
+    pending = client.get(
+        f"/api/learning/lessons?office_id={office['id']}&status=pending"
+    ).get_json()["lessons"]
+    proposed = next(item for item in pending if item["source_task_id"] == task_id)
+    assert proposed["active"] == 0 and proposed["approved_at"] is None
+    assert not any(
+        item["source_task_id"] == task_id
+        for item in client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()["lessons"]
+    )
+    approved = client.post(
+        f"/api/learning/lessons/{proposed['id']}/approve", json={}, headers=headers,
+    )
+    assert approved.status_code == 200
+    active = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()["lessons"]
+    assert any(item["source_task_id"] == task_id and item["approved_at"] for item in active)
 
 
 def test_institutional_lesson_validates_office_and_confidence(secured_client):
@@ -135,9 +148,20 @@ def test_institutional_lesson_validates_office_and_confidence(secured_client):
         headers=headers,
     )
     assert response.status_code == 201
-    listed = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()
+    assert response.get_json()["status"] == "pending_review"
+    listed = client.get(
+        f"/api/learning/lessons?office_id={office['id']}&status=pending"
+    ).get_json()
     assert len(listed["lessons"]) == 1
     assert listed["lessons"][0]["confidence"] == 0.9
+    assert listed["lessons"][0]["active"] == 0
+    approved = client.post(
+        f"/api/learning/lessons/{response.get_json()['lesson_id']}/approve",
+        json={}, headers=headers,
+    )
+    assert approved.status_code == 200
+    active = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()
+    assert len(active["lessons"]) == 1 and active["lessons"][0]["active"] == 1
 
 
 def test_learning_endpoints_are_protected(secured_client):
@@ -145,3 +169,24 @@ def test_learning_endpoints_are_protected(secured_client):
     client.post("/api/auth/logout", json={},
                 headers={"X-CSRF-Token": client.get("/api/auth/session").get_json()["csrf_token"]})
     assert client.get("/api/learning/summary").status_code == 401
+
+
+
+def test_member_cannot_approve_pending_institutional_lesson(secured_client):
+    client, headers = secured_client
+    with mintora_app.db() as conn:
+        task_id = mintora_app.create_task_row(conn, "درس ينتظر الاعتماد")
+        office = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()
+        conn.execute(
+            """INSERT INTO institutional_lessons
+               (office_id, lesson, active, created_at)
+               VALUES (?, ?, 0, ?)""",
+            (office["id"], "لا تعتمد تلقائياً", mintora_app.now_iso()),
+        )
+        lesson_id = conn.execute("SELECT MAX(id) FROM institutional_lessons").fetchone()[0]
+    with client.session_transaction(base_url="http://localhost") as current:
+        current["tenant_role"] = "member"
+    denied = client.post(
+        f"/api/learning/lessons/{lesson_id}/approve", json={}, headers=headers,
+    )
+    assert denied.status_code == 403

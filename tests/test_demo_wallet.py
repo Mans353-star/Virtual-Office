@@ -385,3 +385,18 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert payload["totals"]["provider_reported_tokens"] == 150
     assert payload["totals"]["provider_reported_mintora_units"] == 180
     assert payload["financial_ledger"]["enabled"] is False
+
+
+
+def test_wallet_is_a_dedicated_page_not_an_operational_office(api_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    _set_demo_session(api_client, "legacy")
+    page = api_client.get("/", headers={"Host": "127.0.0.1"})
+    offices = api_client.get("/api/offices", headers={"Host": "127.0.0.1"})
+    assert page.status_code == 200
+    assert b'data-page="wallet"' in page.data
+    assert b'<section id="wallet" class="page">' in page.data
+    assert offices.status_code == 200
+    slugs = {item.get("slug") for item in offices.get_json()["offices"]}
+    assert "wallet" not in slugs
+    assert "wallet_office" not in slugs

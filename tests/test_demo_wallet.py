@@ -1,5 +1,32 @@
 """Read-only demo wallet isolation and visibility tests."""
 import app as mintora_app
+import mintora_security
+import pytest
+
+
+@pytest.fixture
+def api_client(tmp_path, monkeypatch):
+    previous = {
+        "DB_PATH": mintora_app.DB_PATH,
+        "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
+        "UPLOAD_DIR": mintora_app.UPLOAD_DIR,
+        "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
+        "TESTING": mintora_app.app.config.get("TESTING", False),
+    }
+    monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate-limits.sqlite3"))
+    mintora_app.DB_PATH = str(tmp_path / "legacy.db")
+    mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
+    mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
+    mintora_app.OUTPUT_DIR = str(tmp_path / "outputs")
+    mintora_app.app.config["TESTING"] = False
+    mintora_app.init_db()
+    with mintora_app.app.test_client() as client:
+        yield client
+    mintora_app.DB_PATH = previous["DB_PATH"]
+    mintora_app.OFFICES_CONFIG = previous["OFFICES_CONFIG"]
+    mintora_app.UPLOAD_DIR = previous["UPLOAD_DIR"]
+    mintora_app.OUTPUT_DIR = previous["OUTPUT_DIR"]
+    mintora_app.app.config["TESTING"] = previous["TESTING"]
 
 
 def _set_demo_session(client, tenant_id):
@@ -30,7 +57,8 @@ def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
     )
     _set_demo_session(api_client, "demo-tenant-123")
 
-    response = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
+    with caplog.at_level("INFO", logger="app"):
+        response = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
 
     assert response.status_code == 200
     payload = response.get_json()

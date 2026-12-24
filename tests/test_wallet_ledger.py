@@ -23,7 +23,7 @@ def _fund_platform(path, units=1000):
     )
 
 
-def test_double_entry_manual_funding_and_tenant_transfer(path=None, tmp_path=None):
+def test_double_entry_manual_funding_and_tenant_transfer(tmp_path):
     path = tmp_path / "wallet.sqlite3"
     _fund_platform(path, 1000)
     request_id = create_topup_request(
@@ -73,7 +73,7 @@ def test_wallet_reservation_blocks_overcommit_and_settles_actual_usage(tmp_path)
     assert balance["available_units"] == 200
     with sqlite3.connect(path) as conn:
         entry = conn.execute(
-            "SELECT direction,amount_units FROM wallet_entries WHERE transaction_id='usage:reservation-1'",
+            "SELECT direction,amount_units FROM wallet_entries WHERE transaction_id='usage:reservation-1' AND account_id='tenant:tenant-b'",
         ).fetchone()
     assert entry == ("debit", 200)
 

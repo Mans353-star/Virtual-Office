@@ -127,6 +127,51 @@ def test_live_provider_usage_settles_wallet_debit_from_provider_report(monkeypat
     assert usage_history["usage_source"] == "provider_reported"
 
 
+def test_wallet_settlement_uses_pinned_gm_conversion_and_margin(monkeypatch, tmp_path):
+    wallet_path, usage_path = _configure_live_wallet(monkeypatch, tmp_path)
+    _fund_tenant(wallet_path, "tenant-wallet", 500_000)
+    policy = {
+        "configured": True, "status": "active", "version": 7,
+        "policy_version_id": "wallet-policy-v7-test",
+        "pricing_application_enabled": True,
+        "affected_models": ["gemini-3.8-flash"],
+        "usd_to_mintora_units_rate": 100,
+        "service_margin_percent": 20,
+        "model_price_snapshot": [],
+    }
+    monkeypatch.setattr(mintora_app, "load_active_policy", lambda: policy)
+
+    def provider(_system, _user, model=None, max_output_tokens=None):
+        mintora_app.capture_provider_usage(
+            provider="gemini", model=model, input_units=10, output_units=5,
+            total_units=15, provider_request_id="approved-tariff-usage-001",
+        )
+        return '{"ok": true}'
+
+    monkeypatch.setitem(mintora_app.PROVIDERS, "gemini", provider)
+    mintora_app.COOLDOWNS.clear()
+    _request_and_approve_spend(810001)
+    mintora_app.call_with_fallback(
+        "gemini", "gemini-3.8-flash", "system", "user",
+        chain=["gemini-3.8-flash"], task_id=810001, agent_role="executor",
+    )
+    balance = tenant_wallet_balance(wallet_path, "tenant-wallet")
+    assert balance["reserved_units"] == 0
+    with sqlite3.connect(wallet_path) as conn:
+        charged = conn.execute(
+            """SELECT amount_units FROM wallet_transactions
+               WHERE transaction_type='provider_usage' AND tenant_id='tenant-wallet'""",
+        ).fetchone()
+    assert charged == (2,)
+    with sqlite3.connect(usage_path) as conn:
+        usage = conn.execute(
+            """SELECT mintora_total_units,policy_version_id,pricing_status
+               FROM provider_usage_events WHERE provider_request_id=?""",
+            ("approved-tariff-usage-001",),
+        ).fetchone()
+    assert usage == (2, "wallet-policy-v7-test", "priced")
+
+
 def test_provider_error_keeps_submitted_wallet_hold_for_manual_reconciliation(monkeypatch, tmp_path):
     wallet_path, _usage_path = _configure_live_wallet(monkeypatch, tmp_path)
     _fund_tenant(wallet_path, "tenant-wallet", 500_000)

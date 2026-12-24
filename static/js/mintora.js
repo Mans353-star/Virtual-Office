@@ -1,0 +1,792 @@
+(function(){
+  var KEY = 'mintora-theme';
+  var root = document.documentElement;
+  var pref = localStorage.getItem(KEY) || 'auto';
+  var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  root.setAttribute('data-theme', pref === 'dark' || (pref === 'auto' && prefersDark) ? 'dark' : 'light');
+  var btn = document.getElementById('themeToggle');
+  function sync(){
+    var dark = root.getAttribute('data-theme') === 'dark';
+    btn.querySelector('.theme-toggle-label').textContent = dark ? 'الوضع الفاتح' : 'الوضع الداكن';
+    btn.querySelector('.theme-toggle-icon').textContent = dark ? '☀' : '☾';
+    btn.setAttribute('aria-pressed', String(dark));
+  }
+  sync();
+  btn.addEventListener('click', function(){
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem(KEY, next);
+    sync();
+  });
+})();
+
+"use strict";
+
+const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
+let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false};
+const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
+const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
+const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
+const EVENT = {received:"وصول أمر", routed:"توجيه تلقائي", escalated_to_hr:"تصعيد للموارد البشرية", hr_approved:"اعتماد HR", reassigned:"إعادة توجيه", review_created:"مراجعة المدير", pipeline_started:"بدء التنفيذ", plan:"خطة وتقسيم العمل", agent_started:"بدأ وكيل", agent_finished:"انتهى وكيل", agent_failed:"فشل وكيل", supervisor_approved:"اعتماد Supervisor", supervisor_rejected:"رفض Supervisor", model_switched:"تبديل موديل", revision_requested:"طلب تعديل", published:"نشر", pipeline_failed:"فشل التنفيذ", routing_failed:"فشل التوجيه", status_changed:"تغيير حالة", skill:"مهارة", tool_run:"تشغيل أداة", tool_missing:"أداة ناقصة", media_plan:"خطة تعديل ميديا", file_converted:"تحويل ملف", file_skipped:"ملف اتخطى", deliverable_failed:"فشل تسليم ملف"};
+let pollTimer = null;
+function schedulePoll(){
+  if(tasks.some(t => ACTIVE.includes(t.stage)) && !pollTimer){
+    pollTimer = setTimeout(() => { pollTimer = null; loadAll(); }, 3000);
+  }
+}
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function notify(msg){
+  $("toast").textContent = msg;
+  $("toast").classList.add("show");
+  setTimeout(() => $("toast").classList.remove("show"), 2600);
+}
+
+let csrfToken = "";
+const isTenantAdmin = () => ["owner", "admin", "superadmin"].includes(currentRole);
+const isHR = () => currentRole === "hr";
+const isOfficeAdmin = () => isTenantAdmin() || isHR();
+const canApproveSensitive = () => ["owner", "superadmin"].includes(currentRole);
+function applyRoleUi(){
+  const admin = isTenantAdmin();
+  const officeAdmin = isOfficeAdmin();
+  const owner = canApproveSensitive();
+  const reviewsButton = document.querySelector("[data-page='reviews']");
+  if(reviewsButton) reviewsButton.classList.toggle("hidden", !admin);
+  const hrButton = document.querySelector("[data-page='hr']");
+  if(hrButton) hrButton.classList.toggle("hidden", !officeAdmin);
+  const approvalsButton = document.querySelector("[data-page='approvals']");
+  if(approvalsButton) approvalsButton.classList.toggle("hidden", !owner);
+  $("addOfficeBtn").hidden = !officeAdmin;
+  $("saveVoiceBtn").hidden = !admin;
+  $("voiceText").readOnly = !admin;
+}
+
+async function api(path, options = {}){
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = {...(options.headers || {})};
+  if(!(options.body instanceof FormData)) headers["Content-Type"] = headers["Content-Type"] || "application/json";
+  if(!["GET","HEAD","OPTIONS"].includes(method) && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const r = await fetch(path, {...options, method, headers, credentials:"same-origin"});
+  let data = {};
+  try { data = await r.json(); } catch(_) {}
+  if(r.status === 401 && path !== "/api/auth/login"){
+    csrfToken = "";
+    $("app").classList.add("hidden");
+    $("login").classList.remove("hidden");
+  }
+  if(!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+async function loadApprovals(){
+  const panel = $("approvalsList");
+  if(!panel) return;
+  try{
+    const data = await api("/api/human-approvals?status=pending");
+    const rows = data.approvals || [];
+    panel.innerHTML = rows.map(item => `
+      <article class="dcard" style="margin-top:10px">
+        <h3>${esc(item.title || ("مهمة #" + item.task_id))}</h3>
+        <div class="pct">${esc(item.scope)} | ${esc(item.created_at)}</div>
+        <p>${esc(item.reason)}</p>
+        <p class="hint">${esc(item.description || "")}</p>
+        <div class="actions">
+          <button class="primary" data-approval-decision="approve" data-task-id="${Number(item.task_id)}">موافقة</button>
+          <button class="danger" data-approval-decision="reject" data-task-id="${Number(item.task_id)}">رفض</button>
+        </div>
+      </article>`).join("") || '<div class="empty">لا توجد موافقات معلّقة.</div>';
+  }catch(error){ panel.textContent = error.message; }
+}
+
+async function loadGmailAccounts(){
+  const panel = $("gmailAccountsPanel");
+  if(!panel) return;
+  try{
+    const data = await api("/api/gmail/accounts");
+    gmailAccounts = data.accounts || [];
+    if(!gmailAccounts.length){
+      panel.innerHTML = '<div class="empty">لا توجد حسابات Gmail متصلة ومتاحة لهذا المستخدم. الحسابات المخفية لا تُرسل من الخادم أصلًا.</div>';
+      return;
+    }
+    const rows = await Promise.all(gmailAccounts.map(async account => {
+      let allowlist = [];
+      if(account.is_owner){
+        try{ allowlist = (await api(`/api/gmail/accounts/${encodeURIComponent(account.id)}/quick-reply-allowlist`)).addresses || []; }
+        catch(_){ allowlist = []; }
+      }
+      return `
+        <div class="row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><strong dir="ltr">${esc(account.email)}</strong><div class="pct">${account.visibility === "private" ? "خاص — المالك فقط" : "مشترك — بصلاحيات صريحة"}</div></div>
+          <div class="actions">
+            <button class="secondary" data-gmail-activate="${esc(account.id)}">تبديل إلى هذا الحساب</button>
+            ${account.is_owner ? `<button class="secondary" data-gmail-visibility="${esc(account.id)}" data-next-visibility="${account.visibility === "private" ? "shared" : "private"}">${account.visibility === "private" ? "إتاحة بموافقة منفصلة" : "إخفاء الحساب"}</button>` : ""}
+          </div>
+          ${account.is_owner ? `<div style="width:100%;margin-top:8px"><label>عناوين الرد السريع المسموح بها</label><div class="actions"><input type="email" id="gmailAllowInput-${esc(account.id)}" placeholder="name@example.com"><button class="secondary" data-gmail-allow-add="${esc(account.id)}">إضافة عنوان</button></div><div class="pct">${allowlist.map(email => `<span class="pill">${esc(email)} <button type="button" data-gmail-allow-remove="${esc(account.id)}" data-email="${esc(email)}" aria-label="إزالة العنوان">×</button></span>`).join(" ") || "لا توجد عناوين مضافة بعد."}</div></div>` : ""}
+        </div>`;
+    }));
+    panel.innerHTML = rows.join("");
+  }catch(error){
+    panel.textContent = error.message || "تعذر تحميل حسابات Gmail.";
+  }
+}
+
+async function loadAll(){
+  try{
+    const adminAccess = isTenantAdmin();
+    const officeAdminAccess = isOfficeAdmin();
+    const [o, t, rv, hr, lp, wallet, m, lg, tl, fl, sk] = await Promise.all([
+      api("/api/offices"),
+      api("/api/tasks"),
+      adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
+      officeAdminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
+      officeAdminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
+      api("/api/wallet/demo").catch(() => ({enabled: false})),
+      api("/api/models"),
+      api("/api/log?limit=300"),
+      api("/api/tools"),
+      api("/api/files"),
+      api("/api/skills"),
+    ]);
+    offices = o.offices;
+    tasks = t.tasks;
+    reviews = rv.reviews;
+    hrRequests = hr.requests;
+    officeLogicProfiles = lp.profiles || [];
+    walletData = wallet;
+    catalog = m.models;
+    logs = lg.events;
+    toolsBy = tl.tools;
+    files = fl;
+    skills = sk.skills;
+  }catch(e){
+    notify("تعذر تحميل البيانات من السيرفر: " + e.message);
+  }
+  renderAll();
+  await loadGmailAccounts();
+}
+
+function renderWallet(){
+  const panel = $("walletPanel");
+  if(!walletData || !walletData.enabled){
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const format = value => Number(value || 0).toLocaleString("en-US") + " توكن";
+  $("walletBalance").textContent = format(walletData.balance);
+  $("walletTopup").textContent = format(walletData.total_topup);
+  $("walletSpent").textContent = format(walletData.total_spent);
+  const contacts = [];
+  const email = String(walletData.support_email || "").trim();
+  if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
+    contacts.push('<a href="mailto:' + esc(email) + '">البريد: ' + esc(email) + '</a>');
+  }
+  const phone = String(walletData.support_whatsapp || "").replace(/\D/g, "");
+  if(phone.length >= 8 && phone.length <= 15){
+    contacts.push('<a href="https://wa.me/' + phone + '" target="_blank" rel="noopener noreferrer">واتساب الشحن: ' + esc(walletData.support_whatsapp) + '</a>');
+  }
+  const supportUrl = String(walletData.support_url || "").trim();
+  if(/^https:\/\/[^\s<>"']+$/i.test(supportUrl)){
+    contacts.push('<a href="' + esc(supportUrl) + '" target="_blank" rel="noopener noreferrer">صفحة الدعم والشحن</a>');
+  }
+  $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات التواصل لم تُضبط بعد؛ تواصل مع مسؤول الحساب.</span>';
+}
+
+function renderAll(){
+  renderStats();
+  renderWallet();
+  renderOffices();
+  renderTasks();
+  renderResults();
+  renderLog();
+  renderReviews();
+  schedulePoll();
+  renderHr();
+}
+
+function renderStats(){
+  $("stats").textContent =
+    `مكاتب: ${offices.length} | مهام: ${tasks.length} | مراجعات معلقة: ${reviews.length} | طلبات HR: ${hrRequests.length}`;
+}
+
+function renderOffices(){
+  $("officeGrid").innerHTML = offices.map(o => {
+    const count = tasks.filter(t => t.desk_id === o.id).length;
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)} <span class="pill">#${o.id}</span></h3>
+      <div class="hint">عدد المهام: ${count}</div>
+      <div style="margin-top:6px"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
+      <details style="margin-top:8px"><summary class="pct" style="cursor:pointer">فريق المكتب (${(o.agents || []).length}/8)</summary>${(o.agents || []).map(a => `<div class="pct">• ${esc(a.name)} <span dir="ltr">${esc(a.last_model || "تلقائي")}</span></div>`).join("")}</details>
+      ${(toolsBy[o.slug] || []).length ? `<details style="margin-top:6px"><summary class="pct" style="cursor:pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
+      <div class="actions" style="margin-top:10px">
+        <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
+              ${isOfficeAdmin() ? '<button class="secondary" data-edit-office="' + o.id + '">تعديل</button>' : ""}${isTenantAdmin() ? '<button class="danger" data-delete-office="' + o.id + '">حذف</button>' : ""}
+      </div>
+    </article>`;
+  }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
+}
+
+function renderTasks(){
+  $("tasksGrid").innerHTML = offices.map(o => {
+    const mine = tasks.filter(t => t.desk_id === o.id);
+    const rows = mine.map(t => `<div class="row">
+        <div class="tt">${esc(t.description)}</div>
+        ${files.attachments.filter(f => f.task_id === t.id).map(f => `<div class="pct">📎 ${esc(f.name)}</div>`).join("")}
+        <div class="bar"><i style="width:${Number(t.progress) || 0}%"></i></div>
+        <div class="pct">نسبة الإنجاز: ${Number(t.progress) || 0}%</div>
+        <div class="meta">
+          <span class="pill">${esc(ST[t.status] || t.status)}</span>
+          ${t.stage ? `<span class="pill on">${esc(STAGE[t.stage] || t.stage)}</span>` : ""}
+          <select data-task-status="${t.id}">
+            ${Object.keys(ST).map(k => `<option value="${k}"${k === t.status ? " selected" : ""}>${ST[k]}</option>`).join("")}
+          </select>
+          <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ شغّل فريق المكتب</button>
+          <button class="secondary" data-log-task="${t.id}" style="padding:4px 8px;font-size:12px">📜 السجل</button>
+          ${isTenantAdmin() ? '<button class="danger" data-delete-task="' + t.id + '" style="padding:4px 8px;font-size:12px">حذف</button>' : ""}
+        </div>
+        ${t.stage === "published" ? `<div class="pct"><a href="#" data-goto="results">📄 النتيجة منشورة في صفحة النتائج</a></div>` : ""}
+      </div>`).join("");
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)}</h3>
+      ${rows || `<div class="empty">مفيش مهام لسه.</div>`}
+    </article>`;
+  }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
+}
+
+function renderResults(){
+  const html = offices.map(o => {
+    const mine = tasks.filter(t => t.desk_id === o.id && t.result);
+    if(!mine.length) return "";
+    const rows = mine.map(t => {
+      let r = {};
+      try{ r = JSON.parse(t.result_json || "{}"); }catch(_){}
+      const q = r.quality || {}, mg = r.manager || {}, sup = r.supervisor || {};
+      const approvedForStorage = t.stage === "published" && Number(t.approved) === 1;
+      const secs = (r.sections || []).map(x => `<h4 style="margin:12px 0 4px">${esc(x.heading)}</h4><div class="tt" style="white-space:pre-wrap">${esc(x.body)}</div>`).join("")
+        || `<div class="tt" style="white-space:pre-wrap">${esc(t.result)}</div>`;
+      const models = Object.entries(r.models || {}).map(([k, v]) => `<span class="pill" dir="ltr">${esc(ROLE_AR[k] || k)}: ${esc(v)}</span>`).join("");
+      const u = `/api/tasks/${t.id}/export`;
+      const outs = files.outputs.filter(f => f.task_id === t.id).map(f => {
+        const src = `/api/files/output/${f.id}`;
+        const view = f.kind === "image" ? `<img src="${src}" style="max-width:100%;border-radius:8px">`
+          : f.kind === "video" ? `<video controls src="${src}" style="max-width:100%;border-radius:8px"></video>`
+          : f.kind === "audio" ? `<audio controls src="${src}" style="width:100%"></audio>` : "";
+        return `<div class="row" style="background:var(--surface);padding:8px;border-radius:8px">
+          <div class="tt">📦 <strong>${esc(f.name)}</strong> <span class="pct">(من ${esc(f.source_name)})</span></div>${view}
+          <div class="actions"><a class="btn secondary" href="${src}" target="_blank" rel="noopener">↗ عرض</a><a class="btn primary" href="${src}?download=1" download>⬇ تنزيل ${esc(f.ext.toUpperCase())}</a></div></div>`;
+      }).join("");
+      return `<div class="row">
+        <div class="tt"><strong>${esc(r.title || t.title)}</strong>${Number(t.approved) === 0 ? ` <span class="pill">غير معتمد للتسليم</span>` : ""}</div>
+        ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
+        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span><span class="pill">${sup.approved ? "اعتماد Supervisor: ناجح" : "اعتماد Supervisor: غير مكتمل"}</span></div>
+        <details><summary class="pct" style="cursor:pointer">👁 معاينة النتيجة</summary>
+          ${secs}
+          ${mg.notes ? `<div class="hint" style="margin-top:8px">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
+          ${sup.notes ? `<div class="hint" style="margin-top:8px">ملاحظات Supervisor: ${esc(sup.notes)}</div>` : ""}
+          <div class="meta" style="margin-top:8px">${models}</div>
+        </details>
+        ${outs}
+        <div class="actions">
+          <a class="btn secondary" href="${u}?format=html" target="_blank" rel="noopener">↗ فتح في تبويب</a>
+          <a class="btn secondary" href="${u}?format=md&download=1" download>⬇ Markdown</a>
+          <a class="btn secondary" href="${u}?format=html&download=1" download>⬇ HTML</a>
+          <a class="btn secondary" href="${u}?format=json&download=1" download>⬇ JSON</a>
+          <a class="btn secondary" href="${u}?format=docx&download=1" download>⬇ Word</a>
+          <a class="btn secondary" href="${u}?format=pdf&download=1" download>⬇ PDF</a>
+          ${approvedForStorage ? `<button class="primary" data-result-store="local" data-task-id="${t.id}">حفظ محلياً</button><button class="secondary" data-result-store="google_drive" data-task-id="${t.id}" title="يتطلب ربط Google ومنح صلاحية Drive">مزامنة Google Drive</button><button class="secondary" data-result-store="gcs" data-task-id="${t.id}" title="للمشتركين المفعّلين فقط">أرشفة Google Cloud</button>` : `<span class="hint">خيارات التخزين تتاح بعد اعتماد Supervisor.</span>`}
+          <a class="btn primary" href="${u}?format=md&download=1" download>تنزيل على الهاتف</a>
+        </div>
+      </div>`;
+    }).join("");
+    return `<article class="dcard">
+      <h3>${esc(o.specialty)} <span class="pill">${mine.length}</span></h3>
+      <div class="actions"><a class="btn primary" href="/api/export/office/${o.id}" download>⬇ تنزيل نتائج المكتب</a></div>
+      ${rows}
+    </article>`;
+  }).join("");
+  $("resultsGrid").innerHTML = html || `<div class="empty">مفيش نتائج لسه. أول ما فريق أي مكتب يخلص مهمة هتظهر هنا.</div>`;
+}
+
+function renderLog(){
+  const sel = $("logTask"), cur = sel.value;
+  sel.innerHTML = `<option value="">كل المهام</option>` + tasks.map(t => `<option value="${t.id}">#${t.id} ${esc((t.title || "").slice(0, 40))}</option>`).join("");
+  sel.value = cur;
+  let list = logs.filter(l => !sel.value || String(l.task_id) === sel.value);
+  if(sel.value) list = list.slice().reverse();
+  $("logList").innerHTML = list.map(l => `<div class="row">
+      <div class="meta"><span class="pill on">${esc(EVENT[l.event] || l.event)}</span><span class="pill">${esc(l.actor || "")}</span><span class="pct" dir="ltr">${esc(l.created_at)}</span><span class="pct">مهمة #${esc(l.task_id ?? "-")}</span></div>
+      <div class="tt">${esc(l.detail)}</div>
+    </div>`).join("") || `<div class="empty">مفيش أحداث لسه.</div>`;
+}
+$("logTask").addEventListener("change", renderLog);
+
+function renderReviews(){
+  const officeOptions = offices.map(o => `<option value="${o.id}">${esc(o.specialty)}</option>`).join("");
+  $("reviewsList").innerHTML = reviews.map(r => `<article class="dcard" style="margin-bottom:12px">
+      <h3>${esc(r.task_title)}</h3>
+      <div class="hint">التخصص المقترح: ${esc(r.suggested_specialty)}</div>
+      <div class="tt" style="margin:8px 0;font-size:13px">${esc(r.task_description)}</div>
+      <div class="hint">سبب المدير/النظام: ${esc(r.reason)}</div>
+      <div class="actions" style="margin-top:10px;flex-direction:column;align-items:stretch">
+        <button class="primary" data-confirm-hr="${r.id}">تأكيد عدم التصنيف وإرسالها للـ HR</button>
+        <div style="display:flex;gap:6px">
+          <select id="reassign-${r.id}" style="flex:1;padding:6px;border-radius:6px;border:1px solid var(--line)">${officeOptions}</select>
+          <button class="secondary" data-reassign="${r.id}">إعادة توجيه</button>
+        </div>
+      </div>
+    </article>`).join("") || `<div class="empty">مفيش مهام مستنية مراجعة المدير.</div>`;
+}
+
+function renderHr(){
+  const logicOptions = '<option value="">منطق عام آمن (ملف افتراضي)</option>' + officeLogicProfiles.map(profile =>
+    '<option value="' + esc(profile.profile_office_id) + '">' + esc(profile.office_title) + '</option>'
+  ).join("");
+  $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard" style="margin-bottom:12px">
+      <h3>${esc(h.requested_specialty)}</h3>
+      <div class="tt" style="font-size:13px">${esc(h.task_title)}</div>
+      <div class="hint">${esc(h.reason)}</div>
+      <div class="field"><label for="hrLogic-${h.id}">ملف منطق الوكلاء</label><select id="hrLogic-${h.id}">${logicOptions}</select></div>
+      <div class="hint">اختار منطق المكتب الأقرب للتخصص؛ الاختيار يُسجل بإصدار مستقل داخل مساحة الحساب.</div>
+      <div class="actions" style="margin-top:10px">
+        <button class="primary" data-approve-hr="${h.id}">اعتماد وربط منطق المكتب</button>
+      </div>
+    </article>`).join("") || `<div class="empty">مفيش طلبات مستنية الموارد البشرية.</div>`;
+}
+
+// ---------- المكاتب ----------
+function modelOptions(current){
+  const cur = current ? current.provider + "|" + current.model : "";
+  const list = catalog.slice();
+  if(current && current.model && !list.some(m => m.provider + "|" + m.model === cur)){
+    list.push({provider: current.provider, model: current.model, label: current.model, free: false});
+  }
+  return `<option value="">تلقائي حسب التخصص</option>` + list.map(m => {
+    const v = m.provider + "|" + m.model;
+    return `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(m.label)}${m.free ? " (مجاني)" : ""}</option>`;
+  }).join("");
+}
+
+function openOfficeModal(office){
+  $("officeModalTitle").textContent = office ? "تعديل المكتب" : "إضافة مكتب";
+  $("officeId").value = office ? office.id : "";
+  $("officeName").value = office ? office.specialty : "";
+  $("officeModel").innerHTML = modelOptions(office);
+  $("officeModal").classList.add("show");
+  $("officeName").focus();
+}
+
+$("addOfficeBtn").addEventListener("click", () => openOfficeModal(null));
+
+$("saveOfficeBtn").addEventListener("click", async () => {
+  const name = $("officeName").value.trim();
+  const id = $("officeId").value;
+  if(!name){ notify("اكتب اسم التخصص أولاً."); return; }
+  try{
+    const payload = {specialty: name};
+    const picked = $("officeModel").value;
+    if(picked){
+      const [provider, ...rest] = picked.split("|");
+      payload.provider = provider;
+      payload.model = rest.join("|");
+    }
+    if(id){
+      await api(`/api/offices/${id}`, {method:"PUT", body: JSON.stringify(payload)});
+    }else{
+      await api("/api/offices", {method:"POST", body: JSON.stringify(payload)});
+    }
+    $("officeModal").classList.remove("show");
+    notify("تم حفظ المكتب.");
+    loadAll();
+  }catch(e){ notify(e.message); }
+});
+
+$("officeGrid").addEventListener("click", async e => {
+  const edit = e.target.closest("[data-edit-office]");
+  const del = e.target.closest("[data-delete-office]");
+  if(edit){
+    const o = offices.find(x => x.id === Number(edit.dataset.editOffice));
+    if(o) openOfficeModal(o);
+  }
+  if(del){
+    if(!confirm("تمسح المكتب ده؟")) return;
+    try{
+      await api(`/api/offices/${del.dataset.deleteOffice}`, {method:"DELETE"});
+      notify("تم حذف المكتب.");
+      loadAll();
+    }catch(err){ notify(err.message); }
+  }
+});
+
+// ---------- المهام ----------
+function openTaskModal(deskId = ""){
+  $("taskText").value = "";
+  $("taskFiles").value = "";
+  $("taskSkill").innerHTML = `<option value="">بدون</option>` + skills.map(k => `<option value="${esc(k.id)}">${esc(k.title)}</option>`).join("");
+  $("taskResult").textContent = "";
+  $("taskDesk").innerHTML =
+    `<option value="">يوجّه المدير تلقائياً</option>` +
+    offices.map(o => `<option value="${o.id}">${esc(o.specialty)} (#${o.id})</option>`).join("");
+  $("taskDesk").value = deskId;
+  $("taskModal").classList.add("show");
+  $("taskText").focus();
+}
+
+$("newTaskBtn").addEventListener("click", () => openTaskModal(""));
+
+$("officeGrid").addEventListener("click", e => {
+  const btn = e.target.closest("[data-task-for]");
+  if(btn) openTaskModal(btn.dataset.taskFor);
+});
+
+$("sendTaskBtn").addEventListener("click", async () => {
+  const text = $("taskText").value.trim();
+  const picked = $("taskFiles").files;
+  const skill = $("taskSkill").value;
+  if(!text && !picked.length){ notify("اكتب المهمة أو ارفع ملف."); return; }
+  const btn = $("sendTaskBtn");
+  btn.disabled = true;
+  $("taskResult").textContent = "المدير بيحلل المهمة...";
+  const deskId = $("taskDesk").value;
+  try{
+    let attachment_ids = [];
+    if(picked.length){
+      $("taskResult").textContent = "برفع الملفات...";
+      const fd = new FormData();
+      Array.from(picked).forEach(f => fd.append("files", f));
+      const r = await fetch("/api/upload", {method: "POST", body: fd, credentials:"same-origin", headers: csrfToken ? {"X-CSRF-Token": csrfToken} : {}});
+      const u = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(u.error || ("فشل الرفع HTTP " + r.status));
+      attachment_ids = u.files.map(f => f.id);
+      if(u.errors && u.errors.length) notify(u.errors.join(" | "));
+      $("taskResult").textContent = "المدير بيحلل المهمة...";
+    }
+    if(deskId || skill){
+      await api("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify({description: text, desk_id: deskId ? Number(deskId) : null, attachment_ids, skill: skill || null}),
+      });
+      $("taskModal").classList.remove("show");
+      notify("اتبعتت المهمة للمكتب مباشرة.");
+    }else{
+      const data = await api("/api/manager/route", {
+        method: "POST",
+        body: JSON.stringify({task: text, provider: $("providerSelect").value, attachment_ids}),
+      });
+      $("taskModal").classList.remove("show");
+      if(data.desk_id){
+        notify("المهمة اتوجّهت للمكتب المناسب وفريقه بدأ الشغل.");
+      }else if(data.routed_to_hr){
+        notify("مفيش مكتب مناسب، فاترفع طلب تلقائي للموارد البشرية.");
+        switchPage("hr");
+      }else{
+        notify("المهمة مش مطابقة لأي مكتب، وطلعت لمراجعة المدير.");
+        switchPage("reviews");
+      }
+    }
+    loadAll();
+  }catch(e){
+    $("taskResult").textContent = "حصل خطأ: " + e.message;
+  }finally{
+    btn.disabled = false;
+  }
+});
+
+$("tasksGrid").addEventListener("change", async e => {
+  const sel = e.target.closest("select[data-task-status]");
+  if(!sel) return;
+  try{
+    await api(`/api/tasks/${sel.dataset.taskStatus}/status`, {method:"POST", body: JSON.stringify({status: sel.value})});
+    notify("اتحدّثت حالة المهمة.");
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+$("tasksGrid").addEventListener("click", async e => {
+  const run = e.target.closest("[data-run-task]");
+  const lg = e.target.closest("[data-log-task]");
+  const go = e.target.closest("[data-goto]");
+  if(go){ e.preventDefault(); switchPage(go.dataset.goto); return; }
+  if(lg){ switchPage("log"); $("logTask").value = lg.dataset.logTask; renderLog(); return; }
+  if(run){
+    run.disabled = true;
+    try{
+      await api(`/api/tasks/${run.dataset.runTask}/run`, {method:"POST", body: JSON.stringify({})});
+      notify("فريق المكتب بدأ الشغل، تابع التقدم من هنا أو من سجل التشغيل.");
+    }catch(err){ notify(err.message); }
+    loadAll();
+    return;
+  }
+  const del = e.target.closest("[data-delete-task]");
+  if(!del) return;
+  if(!confirm("تمسح المهمة؟")) return;
+  try{
+    await api(`/api/tasks/${del.dataset.deleteTask}`, {method:"DELETE"});
+    notify("اتمسحت المهمة.");
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+$("resultsGrid").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-result-store]");
+  if(!btn) return;
+  const taskId = btn.dataset.taskId;
+  const action = btn.dataset.resultStore;
+  btn.disabled = true;
+  try{
+    const result = await api(`/api/tasks/${taskId}/storage`, {
+      method:"POST", body: JSON.stringify({action, format:"md"}),
+    });
+    if(action === "local"){
+      notify("تم حفظ النتيجة محلياً داخل مساحة العميل.");
+      await loadAll();
+    }else{
+      notify(action === "google_drive" ? "تمت مزامنة النتيجة مع Google Drive." : "تمت أرشفة النتيجة في Google Cloud Storage.");
+    }
+    if(result.uri) console.info("MINTORA_RESULT_STORAGE", {provider:result.provider, uri:result.uri});
+  }catch(err){ notify(err.message); }
+  finally{ btn.disabled = false; }
+});
+
+// ---------- مراجعة المدير ----------
+$("reviewsList").addEventListener("click", async e => {
+  const hrBtn = e.target.closest("[data-confirm-hr]");
+  const reBtn = e.target.closest("[data-reassign]");
+  try{
+    if(hrBtn){
+      await api(`/api/manager/reviews/${hrBtn.dataset.confirmHr}/confirm`, {
+        method:"POST", body: JSON.stringify({confirm: true}),
+      });
+      notify("اتبعتت للموارد البشرية.");
+    }
+    if(reBtn){
+      const id = reBtn.dataset.reassign;
+      const deskId = $("reassign-" + id).value;
+      await api(`/api/manager/reviews/${id}/confirm`, {
+        method:"POST", body: JSON.stringify({confirm: false, desk_id: Number(deskId)}),
+      });
+      notify("المهمة اتحولت للمكتب.");
+    }
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+// ---------- الموارد البشرية ----------
+$("hrList").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-approve-hr]");
+  if(!btn) return;
+  try{
+    const selectedLogic = $("hrLogic-" + btn.dataset.approveHr);
+    const profile_office_id = selectedLogic ? selectedLogic.value : "";
+    await api(`/api/hr/requests/${btn.dataset.approveHr}/approve`, {
+      method:"POST", body: JSON.stringify({profile_office_id}),
+    });
+    notify(profile_office_id ? "اتعتمد المكتب واتربط بملف المنطق المختار." : "اتعتمد المكتب بالمنطق العام الآمن.");
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+// ---------- التنقل والدخول ----------
+async function loadVoice(){ try{ $("voiceText").value = (await api("/api/voice")).text || ""; }catch(_){} }
+$("saveVoiceBtn").addEventListener("click", async () => {
+  try{ const r = await api("/api/voice", {method:"POST", body: JSON.stringify({text: $("voiceText").value})}); notify("اتحفظ أسلوبك (" + r.chars + " حرف)."); }
+  catch(e){ notify(e.message); }
+});
+
+function switchPage(name){
+  if(name === "voice") loadVoice();
+  if(name === "mail") loadGmailInbox();
+  if(name === "approvals") loadApprovals();
+  document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === name));
+  const btn = document.querySelector(`[data-page="${name}"]`);
+  $("pageTitle").textContent = btn ? btn.textContent.replace(/^\S+\s/, "").trim() : name;
+}
+
+document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
+$("refreshBtn").addEventListener("click", loadAll);
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const button = $("loginForm").querySelector("button[type='submit'], button:not([type])");
+  if(button) button.disabled = true;
+  try{
+    const result = await fetch("/api/auth/login", {
+      method:"POST", credentials:"same-origin",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({username:$("username").value.trim(), password:$("password").value})
+    });
+    const data = await result.json().catch(() => ({}));
+    if(!result.ok) throw new Error(data.error || ("HTTP " + result.status));
+    csrfToken = data.csrf_token || "";
+    const sessionInfo = await api("/api/auth/session");
+    currentRole = sessionInfo.role || "";
+    applyRoleUi();
+    $("password").value = "";
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    await loadAll();
+  }catch(err){ notify(err.message); }
+  finally{ if(button) button.disabled = false; }
+});
+
+$("refreshApprovalsBtn").addEventListener("click", loadApprovals);
+$("approvalsList").addEventListener("click", async event => {
+  const button = event.target.closest("[data-approval-decision]");
+  if(!button) return;
+  const decision = button.dataset.approvalDecision;
+  const taskId = Number(button.dataset.taskId);
+  if(!confirm(decision === "approve" ? "تأكيد الموافقة على هذا القرار؟" : "تأكيد رفض هذا القرار؟")) return;
+  try{
+    await api(`/api/tasks/${taskId}/human-approval`, {
+      method:"POST", body:JSON.stringify({decision})
+    });
+    notify(decision === "approve" ? "تم تسجيل الموافقة البشرية." : "تم تسجيل الرفض.");
+    await loadApprovals();
+  }catch(error){ notify(error.message); }
+});
+
+$("gmailConnectBtn").addEventListener("click", async () => {
+  try{
+    const data = await api("/api/gmail/oauth/start", {method:"POST", body:"{}"});
+    if(!data.authorization_url) throw new Error("لم يتم استلام رابط موافقة Google.");
+    window.location.assign(data.authorization_url);
+  }catch(error){ notify(error.message); }
+});
+
+$("gmailAccountsPanel").addEventListener("click", async event => {
+  const addAddress = event.target.closest("[data-gmail-allow-add]");
+  const removeAddress = event.target.closest("[data-gmail-allow-remove]");
+  if(addAddress || removeAddress){
+    const connectionId = addAddress ? addAddress.dataset.gmailAllowAdd : removeAddress.dataset.gmailAllowRemove;
+    const email = addAddress ? $(`gmailAllowInput-${connectionId}`).value.trim() : removeAddress.dataset.email;
+    try{
+      await api(`/api/gmail/accounts/${encodeURIComponent(connectionId)}/quick-reply-allowlist`, {
+        method:addAddress ? "POST" : "DELETE", body:JSON.stringify({email})
+      });
+      notify(addAddress ? "تمت إضافة العنوان لقائمة الرد السريع." : "تمت إزالة العنوان من قائمة الرد السريع.");
+      await loadGmailAccounts();
+    }catch(error){ notify(error.message); }
+    return;
+  }
+  const activate = event.target.closest("[data-gmail-activate]");
+  const visibility = event.target.closest("[data-gmail-visibility]");
+  try{
+    if(activate){
+      await api(`/api/gmail/accounts/${encodeURIComponent(activate.dataset.gmailActivate)}/activate`, {method:"POST", body:"{}"});
+      notify("تم تبديل حساب Gmail النشط لهذه الجلسة.");
+    }else if(visibility){
+      const next = visibility.dataset.nextVisibility;
+      await api(`/api/gmail/accounts/${encodeURIComponent(visibility.dataset.gmailVisibility)}/visibility`, {method:"PATCH", body:JSON.stringify({visibility:next})});
+      notify(next === "private" ? "تم إخفاء الحساب عن بقية المستخدمين." : "تم تفعيل وضع المشاركة؛ يلزم منح كل مستخدم صلاحية منفصلة.");
+    }
+    await loadGmailAccounts();
+    await loadGmailInbox();
+  }catch(error){ notify(error.message); }
+});
+
+async function loadGmailInbox(){
+  const list = $("gmailInboxList");
+  if(!list) return;
+  try{
+    const active = await api("/api/gmail/active");
+    if(!active.active_account){
+      list.innerHTML = '<div class="empty">لا يوجد حساب Gmail نشط. افتح الإعدادات واختر حسابًا متاحًا.</div>';
+      return;
+    }
+    const data = await api("/api/gmail/messages?limit=20");
+    list.innerHTML = (data.messages || []).map(message => `
+      <button class="dcard" style="text-align:right;width:100%" data-gmail-message="${esc(message.id)}">
+        <strong>${esc(message.subject || "(بدون عنوان)")}</strong>
+        <div class="pct" dir="ltr">${esc(message.from || "")}</div>
+        <div class="hint">${esc(message.snippet || message.body_text || "")}</div>
+      </button>`).join("") || '<div class="empty">صندوق الوارد فارغ.</div>';
+  }catch(error){ list.textContent = error.message; }
+}
+
+$("gmailInboxList").addEventListener("click", async event => {
+  const button = event.target.closest("[data-gmail-message]");
+  if(!button) return;
+  try{
+    const data = await api(`/api/gmail/messages/${encodeURIComponent(button.dataset.gmailMessage)}`);
+    gmailCurrentMessage = data.message;
+    $("gmailMessagePreview").innerHTML = `<strong>${esc(data.message.subject || "(بدون عنوان)")}</strong><div class="pct" dir="ltr">${esc(data.message.from || "")}</div><p>${esc(data.message.body_text || data.message.snippet || "")}</p>`;
+    $("gmailReplyTo").value = data.message.from || "";
+    $("gmailReplyBody").value = "";
+  }catch(error){ notify(error.message); }
+});
+
+$("gmailRefreshBtn").addEventListener("click", loadGmailInbox);
+async function sendGmailReply(quickReply){
+  if(!gmailCurrentMessage){ notify("اختر رسالة أولاً."); return; }
+  const body = $("gmailReplyBody").value.trim();
+  if(!body){ notify("اكتب نص الرد أولاً."); return; }
+  if(!confirm(quickReply ? "تأكيد إرسال الرد السريع إلى هذا العنوان؟" : "تأكيد إرسال الرد اليدوي؟")) return;
+  try{
+    await api(`/api/gmail/messages/${encodeURIComponent(gmailCurrentMessage.id)}/reply`, {
+      method:"POST", body:JSON.stringify({to:$("gmailReplyTo").value.trim(), body, quick_reply:quickReply, confirmed:true})
+    });
+    notify("تم إرسال الرد.");
+    $("gmailReplyBody").value = "";
+    await loadGmailInbox();
+  }catch(error){ notify(error.message); }
+}
+$("gmailManualSendBtn").addEventListener("click", () => sendGmailReply(false));
+$("gmailQuickSendBtn").addEventListener("click", () => sendGmailReply(true));
+
+$("logoutBtn").addEventListener("click", async () => {
+  try{ await api("/api/auth/logout", {method:"POST", body:"{}"}); }
+  catch(err){ notify(err.message); }
+  csrfToken = "";
+  currentRole = "";
+  applyRoleUi();
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  $("password").value = "";
+});
+
+async function restoreOwnerSession(){
+  try{
+    const response = await fetch("/api/auth/session", {credentials:"same-origin"});
+    const data = await response.json();
+    if(data.authenticated){
+      csrfToken = data.csrf_token || "";
+      currentRole = data.role || "";
+      applyRoleUi();
+      $("login").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      await loadAll();
+    }else{
+      $("app").classList.add("hidden");
+      $("login").classList.remove("hidden");
+    }
+  }catch(_){
+    $("app").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    notify("تعذر الاتصال بخدمة تسجيل الدخول.");
+  }
+}
+
+
+const savedTheme = localStorage.getItem("mintora-theme") || "auto";
+document.querySelectorAll("[data-theme-pick]").forEach(item => item.classList.toggle("sel", item.dataset.themePick === savedTheme));
+document.querySelectorAll("[data-theme-pick]").forEach(card => {
+  const applyTheme = () => {
+    const choice = card.dataset.themePick;
+    const dark = choice === "dark" || (choice === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    localStorage.setItem("mintora-theme", choice);
+    document.querySelectorAll("[data-theme-pick]").forEach(item => item.classList.toggle("sel", item === card));
+    const btn = document.getElementById("themeToggle");
+    btn.querySelector(".theme-toggle-label").textContent = dark ? "الوضع الفاتح" : "الوضع الداكن";
+    btn.querySelector(".theme-toggle-icon").textContent = dark ? "☀" : "☾";
+    btn.setAttribute("aria-pressed", String(dark));
+  };
+  card.addEventListener("click", applyTheme);
+  card.addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); applyTheme(); } });
+});
+restoreOwnerSession();

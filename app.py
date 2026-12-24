@@ -2256,6 +2256,9 @@ def wallet_policy_customer_accept():
         )
     except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 409
+    except (OSError, sqlite3.Error):
+        app.logger.exception("Customer wallet policy acceptance persistence failed")
+        return jsonify(error="تعذر تسجيل موافقة الحساب؛ لم يتم تغيير حالة السياسة."), 503
     return jsonify(ok=True, **result), 200
 
 

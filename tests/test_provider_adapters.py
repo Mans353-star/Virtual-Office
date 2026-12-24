@@ -95,3 +95,22 @@ def test_invalid_provider_responses_fail_closed(monkeypatch, payload):
             "s", "u", "vendor/model",
             opener=lambda *_a, **_k: FakeResponse(payload),
         )
+
+
+
+def test_app_registers_three_provider_routes_but_keeps_new_providers_gated(monkeypatch):
+    import app as mintora_app
+
+    assert {"gemini", "openrouter", "omniroute"}.issubset(mintora_app.PROVIDERS)
+    assert {"gemini", "openrouter", "omniroute"}.issubset(set(mintora_app.VALID_PROVIDERS))
+    monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: "tenant-mock")
+    monkeypatch.setattr(mintora_app, "load_active_policy", lambda: {"configured": False, "version": 0})
+    monkeypatch.setattr(
+        mintora_app, "tenant_policy_status",
+        lambda _tenant: {"policy": {"version": 0}, "accepted": True, "acceptance_required": False},
+    )
+    with pytest.raises(mintora_app.AIError, match="محجوب"):
+        mintora_app.call_with_fallback(
+            "openrouter", "vendor/model", "system", "user",
+            task_id=None, agent_role="executor",
+        )

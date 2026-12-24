@@ -25,7 +25,7 @@ GOOGLE_REDIRECT_HOSTS = {
 DEFAULT_MIME_TYPES = {
     "video/mp4", "video/quicktime", "audio/mpeg", "audio/mp4",
     "audio/wav", "image/jpeg", "image/png", "image/webp",
-    "application/pdf", "application/zip", "application/octet-stream",
+    "application/pdf", "application/zip", "application/json", "text/markdown", "text/html", "application/octet-stream",
 }
 
 
@@ -151,8 +151,8 @@ class GoogleDriveAdapter:
         safe_name = Path(str(filename)).name[:180]
         if not safe_name or safe_name in {".", ".."}:
             raise ValueError("Invalid Drive filename")
-        if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,80}/[A-Za-z0-9.+_-]{1,80}", str(mime_type)):
-            raise ValueError("Invalid MIME type")
+        if str(mime_type).lower() not in self.allowed_mime_types:
+            raise ValueError("MIME type is not allowlisted for Drive upload")
         metadata = {"name": safe_name}
         if folder_id:
             metadata["parents"] = [self._validate_file_id(folder_id)]

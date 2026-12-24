@@ -167,7 +167,11 @@ def list_spend_approvals(*, statuses=("pending_gm",), db_path=None, limit=100):
             f"SELECT * FROM wallet_spend_approvals WHERE status IN ({marks}) ORDER BY created_at ASC LIMIT ?",
             (*selected, max(1, min(int(limit), 200))),
         ).fetchall()
-        return [_row(row) for row in rows]
+        result = [_row(row) for row in rows]
+        for item in result:
+            item.pop("execution_token", None)
+            item.pop("approval_key", None)
+        return result
     finally:
         conn.close()
 

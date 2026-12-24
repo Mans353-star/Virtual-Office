@@ -470,7 +470,7 @@ def test_gmail_oauth_routes_bind_state_and_persist_private_connection(
 
     admin = mintora_app.app.test_client()
     admin_headers = _login(admin, "admin", "legacy-admin-password")
-    tenant = _create_tenant(admin, admin_headers, "OAuth Privacy", "oauth-owner@example.test", "OAuth-Owner-password-1")
+    _create_tenant(admin, admin_headers, "OAuth Privacy", "oauth-owner@example.test", "OAuth-Owner-password-1")
     owner = mintora_app.app.test_client()
     headers = _login(owner, "oauth-owner@example.test", "OAuth-Owner-password-1")
 

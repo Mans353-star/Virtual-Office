@@ -359,7 +359,7 @@ def auth_logout():
     return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(SANDBOX_ROOT, "legacy.sqlite3") if SANDBOX_MODE else os.path.join(BASE_DIR, "office.db")
+DB_PATH = os.path.join(SANDBOX_ROOT, "legacy.sqlite3") if SANDBOX_MODE else os.environ.get("MINTORA_LEGACY_DB_PATH", os.path.join(BASE_DIR, "office.db"))
 STATUSES = ("new", "working", "done")
 HR_STATUSES = ("pending_creation", "approved", "rejected")
 MANAGER_REVIEW_STATUSES = ("pending_manager_review", "confirmed_unclassified", "reassigned")

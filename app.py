@@ -8,7 +8,6 @@ import uuid
 import subprocess
 import shutil
 import tempfile
-import zipfile
 import sys
 import inspect
 from contextlib import contextmanager
@@ -23,7 +22,7 @@ import hashlib
 from secrets import token_hex, token_urlsafe
 import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
-from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_usage_month_summary, create_month_archive as create_platform_usage_archive
+from platform_usage_ledger import record_usage as record_platform_usage
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash

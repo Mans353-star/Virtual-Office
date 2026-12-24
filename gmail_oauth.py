@@ -17,6 +17,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 USERINFO_ENDPOINT = "https://openidconnect.googleapis.com/v1/userinfo"
 GMAIL_SCOPES = (
     "openid",
@@ -134,3 +135,11 @@ def decrypt_refresh_token(ciphertext: bytes, key: str | None = None) -> str:
         return Fernet(raw_key.encode("ascii")).decrypt(bytes(ciphertext)).decode("utf-8")
     except (InvalidToken, ValueError, TypeError, UnicodeDecodeError) as exc:
         raise PermissionError("Gmail refresh token could not be decrypted") from exc
+
+
+
+def revoke_google_token(token: str, *, opener=None) -> bool:
+    if not isinstance(token, str) or not token:
+        raise ValueError("A Google token is required for revocation")
+    _json_request(REVOKE_ENDPOINT, data={"token": token}, opener=opener)
+    return True

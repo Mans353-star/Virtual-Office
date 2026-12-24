@@ -55,7 +55,9 @@ def storage_client(tmp_path, monkeypatch):
     mintora_app.UPLOAD_DIR = old["uploads"]
     mintora_app.OUTPUT_DIR = old["outputs"]
     mintora_app.app.config["TESTING"] = old["testing"]
-    if old["admin_hash"] is not None:
+    if old["admin_hash"] is None:
+        mintora_app.app.config.pop("ADMIN_PASSWORD_HASH", None)
+    else:
         mintora_app.app.config["ADMIN_PASSWORD_HASH"] = old["admin_hash"]
 
 

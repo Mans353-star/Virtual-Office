@@ -2645,6 +2645,11 @@ def _wallet_policy_snapshot_for_task(task_id):
     }
 
 
+def _rate_card_digest(rate_card):
+    payload = json.dumps(rate_card, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _estimate_wallet_units(provider, model, system, user, output_tokens, *, rate_card=None):
     input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
     pricing = calculate_usage_pricing(
@@ -2747,9 +2752,11 @@ def wallet_preflight():
         estimated_calls = _token_limit("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", 12)
         if estimated_calls < 1 or estimated_calls > 30:
             raise ValueError("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS يجب أن يكون بين 1 و30.")
+        rate_card_snapshot = load_rate_card()
         estimate = estimate_task_preflight(
             provider=provider, model=model, description=description,
             output_tokens_per_call=output_tokens, estimated_calls=estimated_calls,
+            rate_card=rate_card_snapshot,
         )
         daily_limit, used_tokens, available_tokens = _wallet_daily_token_snapshot()
         if demo_mode:
@@ -2789,6 +2796,7 @@ def wallet_preflight():
         "commercial_policy_version": int(active_policy.get("version") or 0),
         "commercial_policy_version_id": str(active_policy.get("policy_version_id") or f"wallet-policy-v{int(active_policy.get('version') or 0)}"),
         "rate_version": str(estimate.get("rate_version") or "unknown"),
+        "rate_card_sha256": _rate_card_digest(rate_card_snapshot),
         "estimated_total_tokens": estimated_tokens,
         "mintora_total_units": units,
         "balance_mode": "demo" if demo_mode else "ledger" if ledger_mode else "token_quota",
@@ -2844,7 +2852,11 @@ def confirm_wallet_preflight():
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="تم تحديث السياسة التجارية بعد عرض التقدير؛ أعد مراجعة السعر قبل الموافقة.", code="wallet_policy_changed"), 409
     try:
-        if str(load_rate_card().get("version") or "unknown") != str(quote.get("rate_version") or "unknown"):
+        current_rate_card = load_rate_card()
+        if (
+            str(current_rate_card.get("version") or "unknown") != str(quote.get("rate_version") or "unknown")
+            or _rate_card_digest(current_rate_card) != str(quote.get("rate_card_sha256") or "")
+        ):
             session.pop("wallet_preflight_quote", None)
             return jsonify(error="تم تحديث بطاقة التسعير بعد عرض التقدير؛ أعد مراجعة التكلفة.", code="wallet_rate_card_changed"), 409
     except Exception:
@@ -2921,7 +2933,10 @@ def _consume_wallet_preflight(data, description, provider, model, task_id=None):
         return jsonify(error="تغيرت السياسة التجارية بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_policy_changed"), 409
     try:
         current_rate_card = load_rate_card()
-        if str(current_rate_card.get("version") or "unknown") != str(quote.get("rate_version") or "unknown"):
+        if (
+            str(current_rate_card.get("version") or "unknown") != str(quote.get("rate_version") or "unknown")
+            or _rate_card_digest(current_rate_card) != str(quote.get("rate_card_sha256") or "")
+        ):
             session.pop("wallet_preflight_quote", None)
             return jsonify(error="تغيرت بطاقة التسعير بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_rate_card_changed"), 409
     except Exception:

@@ -1110,12 +1110,14 @@ def init_db(db_path=None):
                 root_cause TEXT,
                 source_task_id INTEGER,
                 confidence REAL NOT NULL DEFAULT 0.5,
-                active INTEGER NOT NULL DEFAULT 1,
+                active INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(source_task_id) REFERENCES tasks(id)
             )"""
         )
         for table, col, typ in (
+            ("institutional_lessons", "approved_by", "TEXT"),
+            ("institutional_lessons", "approved_at", "TEXT"),
             ("tasks", "result_json", "TEXT"), ("tasks", "stage", "TEXT"),
             ("tasks", "published_at", "TEXT"), ("tasks", "approved", "INTEGER"),
             ("tasks", "hr_request_id", "INTEGER"), ("tasks", "review_id", "INTEGER"), ("tasks", "skill", "TEXT"),
@@ -1123,6 +1125,8 @@ def init_db(db_path=None):
             have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
             if col not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        # Existing unapproved lessons must not become active guidance after migration.
+        conn.execute("UPDATE institutional_lessons SET active=0 WHERE approved_at IS NULL")
         for row in conn.execute("SELECT id FROM offices").fetchall():
             ensure_agents(conn, row["id"])
         init_files_tables(conn)
@@ -3223,7 +3227,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
         # Reuse only explicit, active institutional lessons; never inject client-specific history.
         lesson_rows = conn.execute(
             """SELECT id, lesson, root_cause FROM institutional_lessons
-               WHERE active=1 AND (office_id IS NULL OR office_id=?)
+               WHERE active=1 AND approved_at IS NOT NULL AND (office_id IS NULL OR office_id=?)
                  AND (task_type IS NULL OR task_type='' OR task_type=?)
                ORDER BY confidence DESC, id DESC LIMIT 5""",
             (office["id"], profile.get("type", "")),
@@ -4202,15 +4206,15 @@ def submit_task_feedback(task_id):
             ).fetchone()
             conn.execute(
                 """INSERT INTO institutional_lessons
-                   (office_id, task_type, lesson, root_cause, source_task_id, confidence, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 0, ?)""",
                 (task_row["desk_id"] if task_row else None,
                  task_row["task_type"] if task_row else "",
                  (notes or "تحسين مطلوب بناءً على تقييم المالك")[:2000],
                  root_cause, task_id, 0.6, now_iso()),
             )
             log_event(conn, task_id, "lesson_created_from_feedback", "نظام التعلم",
-                      "تم تسجيل درس مؤسسي من تقييم منخفض وسبب جذري صريح.")
+                      "تم إنشاء درس مقترح غير نشط؛ يحتاج اعتماد مالك الحساب قبل استخدامه.")
     return jsonify(ok=True, feedback_id=feedback_id), 201
 
 
@@ -4218,22 +4222,33 @@ def submit_task_feedback(task_id):
 def list_institutional_lessons():
     office_id = request.args.get("office_id", type=int)
     limit = min(max(request.args.get("limit", 50, type=int), 1), 200)
+    status = request.args.get("status", "active")
+    if status not in ("active", "pending"):
+        return jsonify(error="status must be active or pending"), 400
+    if status == "pending" and session.get("tenant_role") not in ("owner", "superadmin"):
+        return jsonify(error="عرض الدروس قيد الاعتماد متاح لمالك الحساب فقط."), 403
+    active_filter = 1 if status == "active" else 0
+    approval_filter = "AND approved_at IS NOT NULL" if status == "active" else "AND approved_at IS NULL"
     with db() as conn:
         if office_id:
             rows = conn.execute(
-                """SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
-                          confidence, created_at FROM institutional_lessons
-                   WHERE active=1 AND office_id=? ORDER BY confidence DESC, id DESC LIMIT ?""",
-                (office_id, limit),
+                f"""SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
+                           confidence, active, approved_by, approved_at, created_at
+                    FROM institutional_lessons
+                    WHERE active=? {approval_filter} AND office_id=?
+                    ORDER BY confidence DESC, id DESC LIMIT ?""",
+                (active_filter, office_id, limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                """SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
-                          confidence, created_at FROM institutional_lessons
-                   WHERE active=1 ORDER BY confidence DESC, id DESC LIMIT ?""", (limit,)
+                f"""SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
+                           confidence, active, approved_by, approved_at, created_at
+                    FROM institutional_lessons
+                    WHERE active=? {approval_filter}
+                    ORDER BY confidence DESC, id DESC LIMIT ?""",
+                (active_filter, limit),
             ).fetchall()
     return jsonify(lessons=[dict(r) for r in rows])
-
 
 @app.route("/api/learning/lessons", methods=["POST"])
 def create_institutional_lesson():
@@ -4267,12 +4282,33 @@ def create_institutional_lesson():
             return jsonify(error="المهمة المصدر غير موجودة"), 404
         cur = conn.execute(
             """INSERT INTO institutional_lessons
-               (office_id, task_type, lesson, root_cause, source_task_id, confidence, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, 0, ?)""",
             (office_id, task_type, lesson, root_cause, source_task_id, confidence, now_iso()),
         )
         lesson_id = cur.lastrowid
-    return jsonify(ok=True, lesson_id=lesson_id), 201
+    return jsonify(ok=True, lesson_id=lesson_id, status="pending_review"), 201
+
+
+@app.route("/api/learning/lessons/<int:lesson_id>/approve", methods=["POST"])
+def approve_institutional_lesson(lesson_id):
+    if session.get("tenant_role") not in ("owner", "superadmin"):
+        return jsonify(error="اعتماد الدروس المؤسسية متاح لمالك الحساب أو مدير المنصة فقط."), 403
+    approver = str(session.get("tenant_user_id") or "superadmin")[:120]
+    now = now_iso()
+    with db() as conn:
+        row = conn.execute(
+            "SELECT id FROM institutional_lessons WHERE id=?",
+            (lesson_id,),
+        ).fetchone()
+        if not row:
+            return jsonify(error="الدرس غير موجود داخل مساحة العميل الحالية."), 404
+        conn.execute(
+            """UPDATE institutional_lessons
+               SET active=1, approved_by=?, approved_at=? WHERE id=?""",
+            (approver, now, lesson_id),
+        )
+    return jsonify(ok=True, lesson_id=lesson_id, active=True, approved_by=approver, approved_at=now)
 
 
 @app.route("/api/human-approvals", methods=["GET"])

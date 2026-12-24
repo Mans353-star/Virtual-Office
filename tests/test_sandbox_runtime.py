@@ -143,3 +143,19 @@ def test_sandbox_hr_login_receives_scoped_hr_session_role(tmp_path, monkeypatch)
             headers={"Host": "127.0.0.1"},
         )
         assert cloud.status_code == 503
+
+
+def test_sandbox_ai_provider_is_deterministic_and_never_calls_real_provider(monkeypatch):
+    import app as mintora_app
+
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    value, model, failures = mintora_app.call_with_fallback(
+        "gemini", "remote-model",
+        'رد بـ JSON فقط بالشكل: {"approved": true, "notes": "..."}',
+        "راجع النتيجة",
+        parse=json.loads,
+        agent_role="supervisor",
+    )
+    assert value["approved"] is True
+    assert model == "sandbox-mock-v1"
+    assert failures == []

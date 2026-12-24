@@ -10,6 +10,7 @@ import io
 import json
 import tempfile
 import zipfile
+from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
@@ -39,11 +40,11 @@ def create_platform_usage_blueprint(
 
     @bp.route("/api/admin/usage/summary", methods=["GET"])
     def admin_usage_summary():
-        if denied():
-            return denied()
+        denial = denied()
+        if denial:
+            return denial
         month = (request.args.get("month") or "").strip()
         if not month:
-            from datetime import datetime, timezone
             month = datetime.now(timezone.utc).strftime("%Y-%m")
         try:
             rows = month_summary(usage_db_path, month, include_simulated=True)

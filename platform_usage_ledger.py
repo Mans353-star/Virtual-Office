@@ -38,46 +38,47 @@ def init_usage_db(path):
         if key in _INITIALIZED_PATHS and Path(key).is_file():
             return
         with _connect(key) as conn:
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS provider_usage_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                event_id TEXT NOT NULL UNIQUE,
-                occurred_at TEXT NOT NULL,
-                tenant_id TEXT NOT NULL,
-                task_id INTEGER,
-                agent_role TEXT,
-                provider TEXT NOT NULL,
-                model TEXT NOT NULL,
-                usage_unit TEXT NOT NULL,
-                input_units INTEGER NOT NULL CHECK(input_units >= 0),
-                output_units INTEGER NOT NULL CHECK(output_units >= 0),
-                cached_units INTEGER NOT NULL DEFAULT 0 CHECK(cached_units >= 0),
-                total_units INTEGER NOT NULL CHECK(total_units >= 0),
-                provider_request_id TEXT,
-                usage_source TEXT NOT NULL CHECK(usage_source IN ('provider_reported','simulated')),
-                estimated_cost REAL,
-                currency TEXT,
-                created_at TEXT NOT NULL
-            )"""
-        )
-        conn.execute(
-            """CREATE INDEX IF NOT EXISTS idx_provider_usage_month
-               ON provider_usage_events(occurred_at, provider, model, usage_unit)"""
-        )
-        conn.execute(
-            """CREATE INDEX IF NOT EXISTS idx_provider_usage_tenant
-               ON provider_usage_events(tenant_id, occurred_at)"""
-        )
-        conn.executescript(
-            """
-            CREATE TRIGGER IF NOT EXISTS provider_usage_no_update
-            BEFORE UPDATE ON provider_usage_events
-            BEGIN SELECT RAISE(ABORT, 'provider usage ledger is append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS provider_usage_no_delete
-            BEFORE DELETE ON provider_usage_events
-            BEGIN SELECT RAISE(ABORT, 'provider usage ledger is append-only'); END;
-            """
-        )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS provider_usage_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT NOT NULL UNIQUE,
+                    occurred_at TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    task_id INTEGER,
+                    agent_role TEXT,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    usage_unit TEXT NOT NULL,
+                    input_units INTEGER NOT NULL CHECK(input_units >= 0),
+                    output_units INTEGER NOT NULL CHECK(output_units >= 0),
+                    cached_units INTEGER NOT NULL DEFAULT 0 CHECK(cached_units >= 0),
+                    total_units INTEGER NOT NULL CHECK(total_units >= 0),
+                    provider_request_id TEXT,
+                    usage_source TEXT NOT NULL CHECK(usage_source IN ('provider_reported','simulated')),
+                    estimated_cost REAL,
+                    currency TEXT,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            conn.execute(
+                """CREATE INDEX IF NOT EXISTS idx_provider_usage_month
+                   ON provider_usage_events(occurred_at, provider, model, usage_unit)"""
+            )
+            conn.execute(
+                """CREATE INDEX IF NOT EXISTS idx_provider_usage_tenant
+                   ON provider_usage_events(tenant_id, occurred_at)"""
+            )
+            conn.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS provider_usage_no_update
+                BEFORE UPDATE ON provider_usage_events
+                BEGIN SELECT RAISE(ABORT, 'provider usage ledger is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_usage_no_delete
+                BEFORE DELETE ON provider_usage_events
+                BEGIN SELECT RAISE(ABORT, 'provider usage ledger is append-only'); END;
+                """
+            )
+        _INITIALIZED_PATHS.add(key)
 
 
 def record_usage(

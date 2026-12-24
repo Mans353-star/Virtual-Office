@@ -2193,7 +2193,7 @@ def need(*keys):
 
 def agent_system(role, office, job, schema):
     from agent_profile_registry import build_agent_profile_prompt
-    agent_profile = build_agent_profile_prompt(office["slug"], role)
+    agent_profile = build_agent_profile_prompt(office["slug"], role, office.get("specialty"))
     try:
         from office_reference_registry import build_reference_prompt
         references = build_reference_prompt(office["slug"])

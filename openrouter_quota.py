@@ -39,7 +39,7 @@ def _connect(path=None):
             quota_day TEXT NOT NULL,
             tenant_id TEXT NOT NULL,
             request_id TEXT NOT NULL,
-            state TEXT NOT NULL CHECK(state IN ('pending','reserved','consumed','released')),
+            state TEXT NOT NULL CHECK(state IN ('pending','reserved','submitted','consumed','released')),
             requested_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             UNIQUE(quota_day, tenant_id),
@@ -65,7 +65,7 @@ def _allocate(conn, quota_day, capacity):
         (quota_day,),
     ).fetchone()[0])
     reserved = int(conn.execute(
-        "SELECT COUNT(*) FROM openrouter_free_quota_requests WHERE quota_day=? AND state='reserved'",
+        "SELECT COUNT(*) FROM openrouter_free_quota_requests WHERE quota_day=? AND state IN ('reserved','submitted')",
         (quota_day,),
     ).fetchone()[0])
     slots = max(0, capacity - consumed - reserved)
@@ -145,8 +145,8 @@ def transition_daily_free_request(tenant_id, request_id, state, *, quota_day=Non
     request = str(request_id or "").strip()
     day = str(quota_day or date.today().isoformat())
     date.fromisoformat(day)
-    if state not in ("consumed", "released"):
-        raise ValueError("state must be consumed or released")
+    if state not in ("submitted", "consumed", "released"):
+        raise ValueError("state must be submitted, consumed or released")
     if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 0:
         raise ValueError("capacity must be a non-negative integer")
     conn = _connect(path)
@@ -159,10 +159,16 @@ def transition_daily_free_request(tenant_id, request_id, state, *, quota_day=Non
         if not row:
             conn.rollback()
             return False
-        if row["state"] in ("consumed", "released"):
+        if row["state"] in ("consumed", "released", "submitted"):
             conn.commit()
             return row["state"] == state
-        if row["state"] != "reserved":
+        if state == "submitted" and row["state"] != "reserved":
+            conn.rollback()
+            return False
+        if state == "consumed" and row["state"] != "submitted":
+            conn.rollback()
+            return False
+        if state == "released" and row["state"] != "reserved":
             conn.rollback()
             return False
         conn.execute(
@@ -178,7 +184,7 @@ def transition_daily_free_request(tenant_id, request_id, state, *, quota_day=Non
                      served_count=openrouter_free_quota_tenant_stats.served_count+1""",
                 (tenant, day),
             )
-        else:
+        elif state == "released":
             _allocate(conn, day, capacity)
         conn.commit()
         return True

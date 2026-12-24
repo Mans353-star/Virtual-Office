@@ -43,7 +43,7 @@ def test_sandbox_customer_task_runs_without_live_provider_and_records_ephemeral_
             headers={"Host":"127.0.0.1","X-CSRF-Token":csrf},
         )
         assert created.status_code == 201, created.get_json()
-        task_id = created.get_json()["task"]["id"]
+        task_id = created.get_json()["task_id"]
         result = client.post(
             f"/api/tasks/{task_id}/run", json={"wait":True},
             headers={"Host":"127.0.0.1","X-CSRF-Token":csrf},

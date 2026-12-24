@@ -197,6 +197,8 @@ function renderWallet(){
   $("walletSpent").textContent = format(totals.provider_reported_tokens) + " توكنز";
   const records = walletSummaryData?.records || [];
   const rows = records.map(item => `<tr>
+    <td>${format(item.usage_rank)}</td>
+    <td>${esc(item.usage_classification || "")}</td>
     <td>${esc(item.usage_source === "simulated" ? "محاكاة" : "فعلي من المزود")}</td>
     <td>${esc(item.provider)}</td>
     <td dir="ltr">${esc(item.model)}</td>
@@ -213,8 +215,8 @@ function renderWallet(){
     <div class="wallet-demo-label">${esc(quotaText)}</div>
     <div class="wallet-demo-label">رصيد وحدات Mintora: ${format(walletSummaryData?.wallet_units_ledger?.balance_units)} | محجوز: ${format(walletSummaryData?.wallet_units_ledger?.reserved_units)} | متاح: ${format(walletSummaryData?.wallet_units_ledger?.available_units)}</div>
     <div class="table-scroll"><table class="usage-table"><thead><tr>
-      <th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال</th><th>إخراج</th><th>الإجمالي</th><th>وحدات Mintora</th><th>تكلفة المزود</th><th>التسعير</th>
-    </tr></thead><tbody>${rows || '<tr><td colspan="9">لا يوجد استهلاك مسجل لهذا الشهر.</td></tr>'}</tbody></table></div>
+      <th>الترتيب</th><th>التصنيف</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال</th><th>إخراج</th><th>الإجمالي</th><th>وحدات Mintora</th><th>تكلفة المزود</th><th>التسعير</th>
+    </tr></thead><tbody>${rows || '<tr><td colspan="11">لا يوجد استهلاك مسجل لهذا الشهر.</td></tr>'}</tbody></table></div>
     <div class="wallet-demo-label">${esc(financialText)}</div>`;
   const customerTopups = walletSummaryData?.topup_requests || [];
   $("walletTopupRequests").innerHTML = customerTopups.length ? customerTopups.map(item =>

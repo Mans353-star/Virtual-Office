@@ -21,7 +21,7 @@ import uuid
 import mintora_env
 from cryptography.fernet import Fernet, InvalidToken
 
-TENANT_ID_RE = re.compile(r"^(?:legacy|registry|[a-f0-9]{32})$")
+TENANT_ID_RE = re.compile(r"^(?:legacy|registry|platform-wallet|[a-f0-9]{32})$")
 META_TABLE = "_mintora_backup_meta"
 
 

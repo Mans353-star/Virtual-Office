@@ -228,7 +228,7 @@ function renderWallet(){
   ).join("") : "";
   const transactions = walletSummaryData?.wallet_transactions || [];
   $("walletLedgerHistory").innerHTML = `<h4>سجل معاملات المحفظة</h4>` + (transactions.length ? transactions.map(item =>
-    `<div class="wallet-topup-row"><b>${esc(item.transaction_type)}</b> — ${format(item.amount_units)} وحدة Mintora — ${item.amount_minor == null ? "لا يوجد مبلغ نقدي" : format(item.amount_minor) + " " + esc(item.currency || "")} — ${esc(item.receipt_ref || "استهلاك مزود")} — ${esc(item.created_at)}</div>`
+    `<div class="wallet-topup-row"><b>${esc(item.transaction_type)}</b> — ${format(item.amount_units)} وحدة Mintora — ${item.usage_source === "estimated" ? "تقديري" : item.usage_source === "provider_reported" ? "مبلغ حسب بيانات المزود" : ""} — ${item.amount_minor == null ? "لا يوجد مبلغ نقدي" : format(item.amount_minor) + " " + esc(item.currency || "")} — ${esc(item.receipt_ref || "استهلاك مزود")} — ${esc(item.created_at)}</div>`
   ).join("") : '<div class="wallet-demo-label">لا توجد معاملات مسجلة بعد.</div>');
   const requestPanel = $("walletTopupRequestPanel");
   requestPanel.classList.toggle("hidden", !isTenantAdmin() || isPlatformAdmin());

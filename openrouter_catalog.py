@@ -54,6 +54,8 @@ def normalize_model(item):
             "completion_usd_per_million": round(completion * 1_000_000, 8),
         },
         "free": prompt == 0 and completion == 0,
+        "request_mode": "text_only",
+        "supports_file_upload": False,
         "pricing_source": "openrouter_live_catalog",
         "pricing_is_mintora_tariff": False,
     }

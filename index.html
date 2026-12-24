@@ -455,8 +455,7 @@ function renderOffices(){
       ${(toolsBy[o.slug] || []).length ? `<details style="margin-top:6px"><summary class="pct" style="cursor:pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
       <div class="actions" style="margin-top:10px">
         <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
-        <button class="secondary" data-edit-office="${o.id}">تعديل</button>
-        <button class="danger" data-delete-office="${o.id}">حذف</button>
+        ${isTenantAdmin() ? '<button class="secondary" data-edit-office="' + o.id + '">تعديل</button><button class="danger" data-delete-office="' + o.id + '">حذف</button>' : ""}
       </div>
     </article>`;
   }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
@@ -478,7 +477,7 @@ function renderTasks(){
           </select>
           <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ شغّل فريق المكتب</button>
           <button class="secondary" data-log-task="${t.id}" style="padding:4px 8px;font-size:12px">📜 السجل</button>
-          <button class="danger" data-delete-task="${t.id}" style="padding:4px 8px;font-size:12px">حذف</button>
+          ${isTenantAdmin() ? '<button class="danger" data-delete-task="' + t.id + '" style="padding:4px 8px;font-size:12px">حذف</button>' : ""}
         </div>
         ${t.stage === "published" ? `<div class="pct"><a href="#" data-goto="results">📄 النتيجة منشورة في صفحة النتائج</a></div>` : ""}
       </div>`).join("");
@@ -821,6 +820,9 @@ $("loginForm").addEventListener("submit", async e => {
     const data = await result.json().catch(() => ({}));
     if(!result.ok) throw new Error(data.error || ("HTTP " + result.status));
     csrfToken = data.csrf_token || "";
+    const sessionInfo = await api("/api/auth/session");
+    currentRole = sessionInfo.role || "";
+    applyRoleUi();
     $("password").value = "";
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
@@ -937,6 +939,8 @@ $("logoutBtn").addEventListener("click", async () => {
   try{ await api("/api/auth/logout", {method:"POST", body:"{}"}); }
   catch(err){ notify(err.message); }
   csrfToken = "";
+  currentRole = "";
+  applyRoleUi();
   $("app").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("password").value = "";
@@ -948,6 +952,8 @@ async function restoreOwnerSession(){
     const data = await response.json();
     if(data.authenticated){
       csrfToken = data.csrf_token || "";
+      currentRole = data.role || "";
+      applyRoleUi();
       $("login").classList.add("hidden");
       $("app").classList.remove("hidden");
       await loadAll();

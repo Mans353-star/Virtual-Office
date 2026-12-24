@@ -2015,12 +2015,31 @@ def customer_wallet_summary():
         if source == "provider_reported" and item.get("pricing_status") != "priced":
             totals["unpriced_groups"] += 1
 
+    quota_recommendation = None
+    if daily_limit > 0 and used_tokens > 0:
+        quota_ratio = used_tokens / daily_limit
+        if quota_ratio >= 0.80:
+            quota_recommendation = {
+                "type": "review_quota_increase",
+                "usage_percent": round(quota_ratio * 100, 1),
+                "message": "الاستهلاك اقترب من الحصة اليومية؛ راجع زيادة الحصة أو تعديل الخطة قبل أن تتوقف المهام.",
+                "requires_general_manager_approval": True,
+            }
+        elif quota_ratio <= 0.20:
+            quota_recommendation = {
+                "type": "review_quota_decrease",
+                "usage_percent": round(quota_ratio * 100, 1),
+                "message": "الاستهلاك أقل من الحصة اليومية بكثير؛ راجع إمكانية خفض الحصة أو الخطة لتقليل التكلفة.",
+                "requires_general_manager_approval": True,
+            }
+
     return jsonify(
         tenant_id=tenant_id,
         month=month,
         records=records,
         totals=totals,
         recommendations=recommendations,
+        quota_recommendation=quota_recommendation,
         model_changes_require_general_manager_approval=True,
         token_quota={
             "daily_limit": daily_limit,

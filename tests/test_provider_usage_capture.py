@@ -27,3 +27,35 @@ def test_sandbox_task_records_simulated_usage_but_excludes_it_from_official_arch
     assert attempts == []
     assert rows and rows[0]["provider"] == "sandbox"
     assert manifest["record_count"] == 0
+
+def test_successful_provider_call_records_native_usage_to_platform_ledger(tmp_path, monkeypatch):
+    from platform_usage_ledger import month_summary
+
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", False)
+    monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(tmp_path / "platform-usage.sqlite3"))
+    monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: "tenant-test")
+    monkeypatch.setattr(mintora_app, "reserve_ai_tokens", lambda *args, **kwargs: 9)
+    monkeypatch.setattr(mintora_app, "transition_ai_reservation", lambda *args, **kwargs: True)
+
+    def fake_provider(system, user, model=None, **kwargs):
+        capture_provider_usage(
+            provider="openai", model=model or "mock-model",
+            input_units=120, output_units=30, total_units=150,
+            cached_units=20, provider_request_id="provider-request-9",
+        )
+        return '{"output":"verified mock response"}'
+
+    monkeypatch.setitem(mintora_app.PROVIDERS, "openai", fake_provider)
+    value, used_model, attempts = mintora_app.call_with_fallback(
+        "openai", "mock-model", "system prompt", "user prompt",
+        task_id=501, agent_role="executor",
+    )
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    rows = month_summary(mintora_app.PLATFORM_USAGE_DB_PATH, month)
+    assert value == '{"output":"verified mock response"}'
+    assert used_model == "mock-model"
+    assert attempts == []
+    assert len(rows) == 1
+    assert rows[0]["tenant_id"] == "tenant-test"
+    assert rows[0]["total_units"] == 150
+    assert rows[0]["usage_source"] == "provider_reported"

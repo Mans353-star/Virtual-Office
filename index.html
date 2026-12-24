@@ -320,10 +320,10 @@ function applyRoleUi(){
   const owner = canApproveSensitive();
   ["reviews", "hr"].forEach(name => {
     const button = document.querySelector("[data-page='" + name + "']");
-    if(button) button.hidden = !admin;
+    if(button) button.classList.toggle("hidden", !admin);
   });
   const approvalsButton = document.querySelector("[data-page='approvals']");
-  if(approvalsButton) approvalsButton.hidden = !owner;
+  if(approvalsButton) approvalsButton.classList.toggle("hidden", !owner);
   $("addOfficeBtn").hidden = !admin;
   $("saveVoiceBtn").hidden = !admin;
   $("voiceText").readOnly = !admin;

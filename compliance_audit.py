@@ -152,13 +152,22 @@ def export_month(
         raise ValueError("Compliance export destination must be separate from tenant runtime storage")
     with sqlite3.connect(f"file:{registry.as_posix()}?mode=ro", uri=True) as conn:
         tenants = conn.execute("SELECT id,name FROM tenants ORDER BY id").fetchall()
+    legacy_value = os.environ.get("MINTORA_LEGACY_DB_PATH", "").strip()
+    legacy_path = Path(legacy_value).expanduser() if legacy_value else None
+    entries = [(tenant_id, tenant_name, None) for tenant_id, tenant_name in tenants]
+    if legacy_path and legacy_path.is_file() and not legacy_path.is_symlink():
+        entries.append(("legacy", "Mintora Platform Administration", legacy_path.resolve()))
     payloads = {}
     event_count = 0
     tenant_manifest = []
-    for tenant_id, tenant_name in tenants:
-        db_path = _safe_tenant_db(registry, tenants_root, tenant_id)
+    seen_databases = set()
+    for tenant_id, tenant_name, explicit_db_path in entries:
+        db_path = explicit_db_path or _safe_tenant_db(registry, tenants_root, tenant_id)
         if not db_path:
             continue
+        if str(db_path.resolve()) in seen_databases:
+            continue
+        seen_databases.add(str(db_path.resolve()))
         try:
             events = _read_rows(
                 db_path,

@@ -4990,7 +4990,8 @@ def run_tests():
         PROVIDERS["gemini"] = spy
         try:
             tk3 = client.post("/api/tasks", json={"description": "رد على الكومنتات", "skill": "comment_replies"}).get_json()["task_id"]
-            assert client.post(f"/api/tasks/{tk3}/run", json={"wait": True}).status_code == 200
+            tk3_response = client.post(f"/api/tasks/{tk3}/run", json={"wait": True})
+            assert tk3_response.status_code == 200, tk3_response.get_json()
         finally:
             PROVIDERS["gemini"] = orig_gemini
         assert get_task(tk3)["skill"] == "comment_replies" and get_task(tk3)["desk_id"] is not None

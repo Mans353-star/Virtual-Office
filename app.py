@@ -3585,7 +3585,7 @@ def result_storage_api(task_id):
                     """INSERT OR IGNORE INTO result_storage_exports
                        (task_id,provider,object_uri,actor_user_id,created_at)
                        VALUES(?,?,?,?,?)""",
-                    (task_id, "local", local_path, session.get("tenant_user_id"), now_iso()),
+                    (task_id, "local", "tenant-output:" + local_name, session.get("tenant_user_id"), now_iso()),
                 )
                 file_id = cur.lastrowid
             return jsonify(ok=True, provider="local", file_id=file_id, filename=filename), 201

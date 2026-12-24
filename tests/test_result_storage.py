@@ -127,3 +127,81 @@ def test_storage_capabilities_report_local_and_download_options(storage_client):
     payload = response.get_json()
     assert payload["local"] is True
     assert payload["download"] is True
+
+
+def _use_demo_tenant_session(client, tenant_id):
+    with client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["mintora_authenticated"] = True
+        current["tenant_id"] = tenant_id
+        current["tenant_user_id"] = "demo-user"
+        current["tenant_token_version"] = 0
+        current["tenant_role"] = "member"
+
+
+def test_subscribed_tenant_can_archive_result_to_gcs(storage_client, monkeypatch):
+    client, task_id, _root = storage_client
+    tenant_id = "b" * 32
+    _use_demo_tenant_session(client, tenant_id)
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path",
+        lambda *_args: mintora_app.DB_PATH,
+    )
+    monkeypatch.setenv("MINTORA_GCS_SUBSCRIBED_TENANTS", tenant_id)
+    monkeypatch.setenv("MINTORA_GCS_BUCKET", "mintora-test-bucket")
+    calls = {}
+    class FakeGCS:
+        def __init__(self, bucket_name):
+            calls["bucket"] = bucket_name
+        def upload(self, supplied_tenant, object_key, source_path):
+            calls.update(tenant=supplied_tenant, key=object_key, exists=Path(source_path).is_file())
+            return "gs://mintora-test-bucket/" + object_key
+    import storage_backend
+    monkeypatch.setattr(storage_backend, "GoogleCloudStorageBackend", FakeGCS)
+
+    response = client.post(
+        f"/api/tasks/{task_id}/storage",
+        json={"action": "gcs", "format": "md"},
+        headers={"Host": "127.0.0.1"},
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["provider"] == "gcs"
+    assert calls["tenant"] == tenant_id
+    assert calls["exists"] is True
+
+
+def test_connected_drive_scope_can_sync_result(storage_client, monkeypatch):
+    client, task_id, _root = storage_client
+    tenant_id = "c" * 32
+    _use_demo_tenant_session(client, tenant_id)
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path",
+        lambda *_args: mintora_app.DB_PATH,
+    )
+    monkeypatch.setattr(
+        mintora_app, "_active_google_drive_access_token",
+        lambda: ("short-lived-oauth-access-token", None),
+    )
+    calls = {}
+    class FakeDrive:
+        def __init__(self, **kwargs):
+            calls["max_bytes"] = kwargs["max_bytes"]
+        def upload_file(self, source_path, **kwargs):
+            calls["exists"] = Path(source_path).is_file()
+            calls["filename"] = kwargs["filename"]
+            return {"id": "drive-file-1", "webViewLink": "https://drive.google.com/file/d/drive-file-1/view"}
+    import google_drive_adapter
+    monkeypatch.setattr(google_drive_adapter, "GoogleDriveAdapter", FakeDrive)
+
+    response = client.post(
+        f"/api/tasks/{task_id}/storage",
+        json={"action": "google_drive", "format": "md"},
+        headers={"Host": "127.0.0.1"},
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["provider"] == "google_drive"
+    assert calls["exists"] is True
+    assert calls["filename"].endswith(".md")

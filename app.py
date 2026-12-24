@@ -2327,16 +2327,18 @@ def need(*keys):
 def agent_system(role, office, job, schema):
     from agent_profile_registry import build_agent_profile_prompt
     profile_office_id = office["slug"]
-    try:
-        with db() as binding_conn:
-            binding = binding_conn.execute(
-                "SELECT profile_office_id FROM office_logic_bindings WHERE office_id=?",
-                (office["id"],),
-            ).fetchone()
-        if binding:
-            profile_office_id = binding["profile_office_id"]
-    except sqlite3.Error:
-        app.logger.warning("تعذر قراءة ربط منطق المكتب %s؛ سيتم استخدام الملف الافتراضي.", office["id"])
+    office_id = office.get("id")
+    if office_id is not None:
+        try:
+            with db() as binding_conn:
+                binding = binding_conn.execute(
+                    "SELECT profile_office_id FROM office_logic_bindings WHERE office_id=?",
+                    (office_id,),
+                ).fetchone()
+            if binding:
+                profile_office_id = binding["profile_office_id"]
+        except sqlite3.Error:
+            app.logger.warning("تعذر قراءة ربط منطق المكتب %s؛ سيتم استخدام الملف الافتراضي.", office_id)
     agent_profile = build_agent_profile_prompt(
         profile_office_id, role, office.get("specialty"),
     )

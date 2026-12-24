@@ -137,3 +137,20 @@ def test_existing_ledger_schema_is_migrated_without_replacing_rows(tmp_path):
         columns = {row[1] for row in conn.execute("PRAGMA table_info(provider_usage_events)")}
         assert "mintora_total_units" in columns
         assert conn.execute("SELECT COUNT(*) FROM provider_usage_events").fetchone()[0] == 2
+
+
+
+def test_gemini_lite_fallback_models_have_verified_rates():
+    card = load_rate_card()
+    cases = [
+        ("gemini-3.1-flash-lite", "0.25000000", "1.50000000"),
+        ("gemini-2.5-flash-lite", "0.10000000", "0.40000000"),
+    ]
+    for model, expected_input, expected_output in cases:
+        result = calculate_usage_pricing(
+            provider="gemini", model=model,
+            input_tokens=1_000_000, output_tokens=1_000_000,
+            occurred_on="2026-12-24", rate_card=card,
+        )
+        assert result["provider_input_cost_usd"] == expected_input
+        assert result["provider_output_cost_usd"] == expected_output

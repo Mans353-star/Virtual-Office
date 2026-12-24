@@ -25,7 +25,7 @@ All provider rates are USD per 1,000,000 tokens and are date-effective. The rate
 - OpenAI gpt-4o-mini (officially marked deprecated; rate retained for existing calls).
 - Claude Haiku 5.5, including its 100K prompt-size pricing threshold.
 - Gemini 3.5 Flash-Lite (the current application default).
-- Gemini 3.6 and 3.8 Flash, with the announced rate increase on January 1, 2027.
+- Gemini 3.1 Flash-Lite and 2.5 Flash-Lite, plus Gemini 3.6 and 3.8 Flash (including the announced rate increase on January 1, 2027).
 
 The current capture path records native input/output usage and cached input where the SDK exposes it. It does not yet represent every non-token charge (for example search grounding/tool calls, audio-specific modality pricing, cache writes, or negotiated account discounts). Reconcile estimated cost against provider invoices before treating it as an invoice.
 

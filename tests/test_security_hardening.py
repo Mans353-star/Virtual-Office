@@ -218,3 +218,23 @@ def test_write_rate_limit_is_shared_between_worker_processes(tmp_path):
         worker.join(timeout=15)
         assert worker.exitcode == 0
     assert sorted(outcomes) == [False, True]
+
+
+def test_upload_rejects_and_removes_file_when_malware_scanner_flags_it(secured_client, tmp_path, monkeypatch):
+    client, headers = secured_client
+    monkeypatch.setattr(
+        mintora_app, "scan_uploaded_file",
+        lambda _path: {"clean": False, "status": "infected", "error": "malware detected"},
+    )
+    response = client.post(
+        "/api/upload",
+        data={"files": (io.BytesIO(b"%PDF-1.7 safe-looking header"), "suspicious.pdf")},
+        headers=headers,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "malware detected" in response.get_json()["error"]
+    upload_dir = tmp_path / "uploads"
+    assert not list(upload_dir.glob("*")) if upload_dir.exists() else True
+    with mintora_app.db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0] == 0

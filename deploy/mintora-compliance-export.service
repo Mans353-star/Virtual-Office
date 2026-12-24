@@ -1,0 +1,17 @@
+[Unit]
+Description=Export Mintora monthly compliance audit to the mounted local center
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mintora
+Group=mintora
+WorkingDirectory=/opt/mintora
+EnvironmentFile=/etc/mintora/mintora.env
+ExecStart=/opt/mintora/venv/bin/python /opt/mintora/compliance_audit.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/mintora/tenants /mnt/local-compliance-center

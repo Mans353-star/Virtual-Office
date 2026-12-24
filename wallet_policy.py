@@ -1,0 +1,241 @@
+"""External commercial-policy approval state for Mintora wallet/OpenRouter.
+
+The active policy JSON and workflow state live outside the application source tree.
+This module never changes wallet balances or executes financial transactions.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def policy_path():
+    return Path(os.environ.get("MINTORA_OPENROUTER_POLICY_PATH", "/etc/mintora/openrouter_policy.json"))
+
+
+def state_path():
+    return Path(os.environ.get("MINTORA_WALLET_POLICY_DB_PATH", "/var/lib/mintora/wallet_policy.sqlite3"))
+
+
+def _connect(path=None):
+    target = Path(path) if path else state_path()
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    conn = sqlite3.connect(str(target), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS wallet_policy_proposals (
+            proposal_id TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('pending_gm','approved','rejected')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            decided_by TEXT,
+            decided_at TEXT,
+            policy_version INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS wallet_policy_acceptances (
+            tenant_id TEXT NOT NULL,
+            policy_version INTEGER NOT NULL,
+            accepted_by TEXT NOT NULL,
+            accepted_at TEXT NOT NULL,
+            PRIMARY KEY(tenant_id, policy_version)
+        );
+    """)
+    return conn
+
+
+def load_active_policy(path=None):
+    target = Path(path) if path else policy_path()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"configured": False, "version": 0, "status": "not_configured"}
+    except (OSError, ValueError) as exc:
+        raise ValueError("ملف السياسة التجارية الخارجي غير صالح أو غير قابل للقراءة.") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("version"), int):
+        raise ValueError("بنية ملف السياسة التجارية غير صالحة.")
+    return {"configured": True, **data, "status": "active"}
+
+
+def _validate_payload(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("بيانات السياسة مطلوبة.")
+    title = str(payload.get("title") or "").strip()
+    summary = str(payload.get("summary") or "").strip()
+    models = payload.get("affected_models")
+    margin = payload.get("service_margin_percent")
+    if not title or len(title) > 160 or not summary or len(summary) > 2000:
+        raise ValueError("عنوان التحديث وملخصه مطلوبان وبحدود الطول المسموح.")
+    if not isinstance(models, list) or not models or len(models) > 500:
+        raise ValueError("حدد موديلًا واحدًا على الأقل ضمن الموديلات المتأثرة.")
+    clean_models = []
+    for item in models:
+        model = str(item or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,160}", model):
+            raise ValueError("يوجد اسم موديل غير صالح.")
+        if model not in clean_models:
+            clean_models.append(model)
+    if margin is not None:
+        if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin <= 100:
+            raise ValueError("نسبة هامش الخدمة يجب أن تكون بين صفر و100 أو تترك دون تحديد.")
+        margin = float(margin)
+    effective_at = str(payload.get("effective_at") or "").strip()
+    if len(effective_at) > 40:
+        raise ValueError("تاريخ السريان غير صالح.")
+    return {
+        "title": title,
+        "summary": summary,
+        "affected_models": clean_models,
+        "service_margin_percent": margin,
+        "effective_at": effective_at,
+        "daily_free_requests_per_tenant": 1,
+        "shared_free_pool": True,
+        "automatic_fallback": False,
+        "automatic_model_switch": False,
+        "automatic_financial_action": False,
+        "requires_customer_acceptance": True,
+    }
+
+
+def create_policy_proposal(payload, actor_user_id, *, db_path=None):
+    clean = _validate_payload(payload)
+    actor = str(actor_user_id or "").strip()
+    if not actor:
+        raise ValueError("هوية المدير العام مطلوبة.")
+    proposal_id = uuid4().hex
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO wallet_policy_proposals(proposal_id,payload_json,status,created_by,created_at) VALUES(?,?,?,?,?)",
+            (proposal_id, json.dumps(clean, ensure_ascii=False, sort_keys=True), "pending_gm", actor, _now()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return proposal_id
+
+
+def list_policy_proposals(*, db_path=None, limit=50):
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT * FROM wallet_policy_proposals ORDER BY created_at DESC LIMIT ?",
+            (max(1, min(int(limit), 100)),),
+        ).fetchall()
+        return [{
+            "proposal_id": row["proposal_id"],
+            "payload": json.loads(row["payload_json"]),
+            "status": row["status"],
+            "created_by": row["created_by"],
+            "created_at": row["created_at"],
+            "decided_by": row["decided_by"],
+            "decided_at": row["decided_at"],
+            "policy_version": row["policy_version"],
+        } for row in rows]
+    finally:
+        conn.close()
+
+
+def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=None, db_path=None):
+    actor = str(actor_user_id or "").strip()
+    if not actor:
+        raise ValueError("هوية المدير العام مطلوبة.")
+    conn = _connect(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM wallet_policy_proposals WHERE proposal_id=?",
+            (str(proposal_id),),
+        ).fetchone()
+        if not row or row["status"] != "pending_gm":
+            raise ValueError("طلب السياسة غير موجود أو سبق اتخاذ قرار بشأنه.")
+        version = None
+        if approve:
+            active = load_active_policy(file_path)
+            version = int(active.get("version") or 0) + 1
+            payload = json.loads(row["payload_json"])
+            policy = {
+                **payload,
+                "version": version,
+                "approved_by": actor,
+                "approved_at": _now(),
+                "source": "general_manager_approval",
+            }
+            target = Path(file_path) if file_path else policy_path()
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, temp_name = tempfile.mkstemp(prefix=".mintora-policy-", dir=str(target.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(policy, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(temp_name, 0o600)
+                os.replace(temp_name, target)
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+        status = "approved" if approve else "rejected"
+        conn.execute(
+            "UPDATE wallet_policy_proposals SET status=?,decided_by=?,decided_at=?,policy_version=? WHERE proposal_id=?",
+            (status, actor, _now(), version, str(proposal_id)),
+        )
+        conn.commit()
+        return {"proposal_id": str(proposal_id), "status": status, "policy_version": version}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def tenant_policy_status(tenant_id, *, file_path=None, db_path=None):
+    tenant = str(tenant_id or "").strip()
+    policy = load_active_policy(file_path)
+    if not tenant or not policy.get("configured"):
+        return {"policy": policy, "accepted": not policy.get("configured"), "acceptance_required": False}
+    if not policy.get("requires_customer_acceptance"):
+        return {"policy": policy, "accepted": True, "acceptance_required": False}
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM wallet_policy_acceptances WHERE tenant_id=? AND policy_version=?",
+            (tenant, int(policy["version"])),
+        ).fetchone()
+    finally:
+        conn.close()
+    accepted = row is not None
+    return {"policy": policy, "accepted": accepted, "acceptance_required": not accepted}
+
+
+def accept_tenant_policy(tenant_id, policy_version, actor_user_id, *, file_path=None, db_path=None):
+    tenant = str(tenant_id or "").strip()
+    actor = str(actor_user_id or "").strip()
+    policy = load_active_policy(file_path)
+    if not tenant or not actor or not policy.get("configured"):
+        raise ValueError("لا توجد سياسة معتمدة متاحة لقبولها.")
+    if isinstance(policy_version, bool) or int(policy_version) != int(policy["version"]):
+        raise ValueError("إصدار السياسة تغيّر؛ حدّث الصفحة وراجع السياسة الحالية.")
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO wallet_policy_acceptances(tenant_id,policy_version,accepted_by,accepted_at) VALUES(?,?,?,?)",
+            (tenant, int(policy["version"]), actor, _now()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"accepted": True, "policy_version": int(policy["version"])}

@@ -36,6 +36,7 @@ from wallet_ledger import (
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 from quality_evaluation import validate_detection_result, QualityDetectionError
+from wallet_office import build_wallet_office_review
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -1962,49 +1963,8 @@ def customer_wallet_summary():
             else "بقية الاستخدام"
         )
 
-    catalog_by_key = {
-        (item.get("provider"), item.get("model")): item
-        for item in model_catalog()
-    }
-    model_usage = {}
-    for item in records:
-        if item.get("usage_source") != "provider_reported":
-            continue
-        key = (item.get("provider"), item.get("model"))
-        aggregate = model_usage.setdefault(
-            key, {"provider": key[0], "model": key[1], "calls": 0, "tokens": 0, "cost_usd": 0.0},
-        )
-        aggregate["calls"] += int(item.get("call_count") or 0)
-        aggregate["tokens"] += int(item.get("total_units") or 0)
-        aggregate["cost_usd"] += float(item.get("estimated_cost") or 0)
-    recommendations = []
-    for key, usage in model_usage.items():
-        catalog_item = catalog_by_key.get(key)
-        if catalog_item and usage["calls"] <= 2 and usage["cost_usd"] > 0:
-            recommendations.append({
-                "type": "review_low_usage_paid_model",
-                **usage,
-                "message": "استخدام هذا الموديل المدفوع محدود؛ راجع الحاجة إليه وتكلفته قبل التجديد أو تغيير الخطة.",
-                "requires_general_manager_approval": True,
-            })
-    if model_usage:
-        most_used = max(model_usage.values(), key=lambda item: item["tokens"])
-        for recommendation in recommendations:
-            if (
-                recommendation["type"] == "review_low_usage_paid_model"
-                and recommendation["model"] != most_used["model"]
-            ):
-                recommendation["alternative_candidate"] = most_used["model"]
-                recommendation["alternative_provider"] = most_used["provider"]
-                recommendation["message"] += (
-                    " يمكن مقارنة الموديل الأعلى استخداماً كبديل محتمل بعد اختبار الجودة والتكلفة."
-                )
-        recommendations.append({
-            "type": "most_used_model",
-            **most_used,
-            "message": "هذا الموديل الأعلى استهلاكاً في الفترة؛ قارن الجودة والتكلفة قبل أي تعديل.",
-            "requires_general_manager_approval": True,
-        })
+    wallet_office_review = build_wallet_office_review(records, model_catalog())
+    recommendations = wallet_office_review["recommendations"]
 
     totals = {
         "provider_reported_tokens": 0,
@@ -2052,6 +2012,7 @@ def customer_wallet_summary():
         records=records,
         totals=totals,
         recommendations=recommendations,
+        wallet_office_review=wallet_office_review,
         quota_recommendation=quota_recommendation,
         model_changes_require_general_manager_approval=True,
         token_quota={

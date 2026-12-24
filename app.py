@@ -3063,11 +3063,13 @@ def run_pipeline(task_id, initial_reservation_id=None):
             manager_approved and supervisor_approved
             and not critical_required and passed
         )
-        human_gate_pending = critical_required and manager_approved and passed
+        human_gate_pending = critical_required and manager_approved and passed and supervisor_approved
         if critical_required and not passed:
             critical_gate_status = "blocked_by_qa"
         elif critical_required and not manager_approved:
             critical_gate_status = "blocked_by_manager"
+        elif critical_required and not supervisor_approved:
+            critical_gate_status = "blocked_by_supervisor"
         elif human_gate_pending:
             critical_gate_status = "pending_human"
         else:

@@ -181,3 +181,24 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .wallet-office-metrics>div{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid var(--border,#ddd);border-radius:10px}
 .wallet-office-metrics small{color:var(--muted,#777)}
 .wallet-office-metrics strong{font-size:1.25rem}
+
+
+/* Wallet commercial policy and OpenRouter catalog review */
+.wallet-policy-panel,.openrouter-catalog-panel{margin-top:14px;min-width:0}
+.wallet-policy-current,.wallet-policy-action{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--sub)}
+.wallet-policy-admin{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.wallet-policy-admin h4,.openrouter-catalog-panel h4{margin:0 0 8px}
+.wallet-policy-action{display:grid;gap:8px}
+.wallet-policy-proposal{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--surface)}
+.wallet-policy-proposal h4{margin:0 0 6px}
+.wallet-policy-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.openrouter-catalog-panel input[type="search"]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--ink);margin:10px 0}
+.openrouter-catalog-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin-top:12px}
+.openrouter-model-card{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface);min-width:0}
+.openrouter-model-card h4{font-size:13px;overflow-wrap:anywhere;margin:0 0 6px}
+.openrouter-model-card code{font-size:11px;overflow-wrap:anywhere;white-space:normal}
+.openrouter-model-prices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
+.openrouter-model-prices span{background:var(--sub);padding:8px;border-radius:7px;font-size:11px;overflow-wrap:anywhere}
+.openrouter-model-prices b{display:block;font-size:12px}
+.wallet-policy-warning{border-inline-start:3px solid var(--accent);padding:8px 10px;background:var(--sub);border-radius:6px}
+@media(max-width:760px){.openrouter-catalog-list{grid-template-columns:1fr}.wallet-policy-meta{align-items:flex-start}}

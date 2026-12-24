@@ -48,10 +48,24 @@ def get_agent_profile(office_id: str, agent_role: str, path: str | Path = DEFAUL
     )
 
 
-def build_agent_profile_prompt(office_id: str, agent_role: str, path: str | Path = DEFAULT_PROFILES) -> str:
+def build_agent_profile_prompt(
+    office_id: str, agent_role: str, office_title: str | None = None,
+    path: str | Path = DEFAULT_PROFILES,
+) -> str:
     profile = get_agent_profile(office_id, agent_role, path)
     if not profile:
-        raise ValueError("No approved agent profile exists for this office and role")
+        if agent_role not in EXPECTED_ROLES or not office_id or not office_title:
+            raise ValueError("No approved agent profile exists for this office and role")
+        # HR-approved dynamic offices inherit the same strict role boundaries,
+        # while the domain focus is bound to that new office's own title.
+        profile = {
+            "title": f"{agent_role} — {office_title}",
+            "responsibility": "نفّذ مسؤولية الدور المحددة فقط داخل المكتب المعتمد.",
+            "domain_focus": f"نطاق التخصص: {office_title}. لا تنفذ خارج نطاق المكتب.",
+            "boundary": "لا تنفذ مسؤوليات أي دور آخر، ولا تتجاوز الموافقات البشرية.",
+            "handoff_contract": "سلّم المدخلات والافتراضات والقيود إلى الدور التالي دون تنفيذ مهمته.",
+            "output_contract": "التزم بمخطط JSON الذي يحدده AI Router.",
+        }
     return "\n".join((
         f"ملف الوكيل: {profile['title']}",
         f"المسؤولية الحصرية: {profile['responsibility']}",

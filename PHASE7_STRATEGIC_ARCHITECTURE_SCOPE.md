@@ -412,3 +412,12 @@ The Gmail account privacy implementation is separate from Google Cloud storage c
 - Simple tasks bypass this mandatory reference gate, consistent with the lightweight QA rule.
 - Offices with no approved references configured are not falsely reported as having passed a source review; the gate is marked not required until approved sources are reviewed and added.
 - `app.py` now incorporates the reference gate into final task approval and deliverable eligibility, and records a task-log event on failure.
+
+
+## 23. Explicit 98-agent profile registry (2026-12-24)
+
+- `agent_profiles.json` defines exactly 14 office IDs × 7 roles = 98 profiles.
+- `agent_profile_registry.py` validates the exact count, unique office/role pairs, required responsibility/boundary/handoff/output fields, and complete role coverage for every office.
+- `app.py:agent_system` now injects the profile for the exact office and role into each agent system prompt. Missing or invalid profile data fails the task setup rather than silently falling back to a generic agent.
+- Each profile explicitly states exclusive responsibility, scope, boundaries, handoff contract, and output contract. This is the first enforceable separation layer; it does not imply 98 concurrently running processes or independent model instances.
+- The registry is included in CI compilation, coverage, lint, and security checks.

@@ -42,7 +42,7 @@ from wallet_policy import (
     tenant_policy_status, accept_tenant_policy, load_active_policy,
 )
 from openrouter_catalog import fetch_openrouter_models
-from provider_adapters import ask_openrouter, ask_omniroute, ProviderAdapterError
+from provider_adapters import ask_openrouter, ask_omniroute
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect

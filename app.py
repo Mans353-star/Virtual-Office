@@ -328,7 +328,7 @@ def admin_compliance_monthly_export():
             return response
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
-    except Exception as exc:
+    except Exception:
         app.logger.exception("Monthly compliance bundle export failed for %s", month)
         return jsonify(error="تعذر تجهيز أرشيف الامتثال الشهري. راجع سجل الإدارة."), 500
 

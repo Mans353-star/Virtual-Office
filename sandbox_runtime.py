@@ -89,9 +89,9 @@ def seed_sandbox_workspace(registry_path, data_dir, initialize_tenant_db, enviro
     manager_email = "manager@mintora.invalid"
     hr_email = "hr@mintora.invalid"
     client_email = "client@mintora.invalid"
-    manager_password = env.get("MINTORA_SANDBOX_MANAGER_PASSWORD", "MintoraSandbox-Admin-2026!")
-    hr_password = env.get("MINTORA_SANDBOX_HR_PASSWORD", "MintoraSandbox-HR-2026!")
-    client_password = env.get("MINTORA_SANDBOX_CLIENT_PASSWORD", "MintoraSandbox-Client-2026!")
+    manager_password = env.get("MINTORA_SANDBOX_MANAGER_PASSWORD") or "MintoraSandbox-Admin-2026!"
+    hr_password = env.get("MINTORA_SANDBOX_HR_PASSWORD") or "MintoraSandbox-HR-2026!"
+    client_password = env.get("MINTORA_SANDBOX_CLIENT_PASSWORD") or "MintoraSandbox-Client-2026!"
     init_registry(registry_path, data_dir)
     tenant = provision_tenant(
         registry_path, data_dir, "Mintora Ephemeral Sandbox",

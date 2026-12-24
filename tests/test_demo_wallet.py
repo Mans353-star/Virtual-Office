@@ -254,6 +254,8 @@ def test_manager_route_cannot_start_demo_task_without_wallet_preflight(
 
 def _prepare_production_wallet_tenant(tmp_path, monkeypatch, client, *, daily_limit="100000"):
     tenant_db = tmp_path / "tenant-wallet" / "tenant.sqlite3"
+    wallet_db = tmp_path / "wallet-ledger.sqlite3"
+    monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_db))
     monkeypatch.setenv("MINTORA_ENV", "production")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "false")
     monkeypatch.setenv("MINTORA_TOKEN_DAILY_LIMIT", daily_limit)

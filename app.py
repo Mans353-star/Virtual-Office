@@ -2041,6 +2041,8 @@ def create_office():
         except ValueError as e:
             return jsonify(error=str(e)), 400
         base_slug = make_slug(data.get("slug") or specialty)
+        if base_slug == "platform_compliance":
+            return jsonify(error="هذا المعرف محجوز لمكتب الإدارة العامة الداخلي."), 403
         final_slug, counter = base_slug, 2
         while check_office_exists(conn, specialty=final_slug):
             final_slug = f"{base_slug}_{counter}"
@@ -2068,8 +2070,11 @@ def update_office(office_id):
     if not specialty:
         return jsonify(error="اسم التخصص فاضي"), 400
     with db() as conn:
-        if not check_office_exists(conn, desk_id=office_id):
+        office = check_office_exists(conn, desk_id=office_id)
+        if not office:
             return jsonify(error="المكتب مش موجود"), 404
+        if office.get("slug") == "platform_compliance":
+            return jsonify(error="المكتب الداخلي محجوز ولا يمكن إعادة تسميته."), 409
         sets, args = ["specialty = ?"], [specialty]
         if (data.get("model") or "").strip():
             try:
@@ -2091,8 +2096,11 @@ def delete_office(office_id):
         return denied
 
     with db() as conn:
-        if not check_office_exists(conn, desk_id=office_id):
+        office = check_office_exists(conn, desk_id=office_id)
+        if not office:
             return jsonify(error="المكتب مش موجود"), 404
+        if office.get("slug") == "platform_compliance":
+            return jsonify(error="المكتب الداخلي محجوز ولا يمكن حذفه."), 409
         has_tasks = conn.execute(
             "SELECT 1 FROM tasks WHERE desk_id = ? LIMIT 1", (office_id,)
         ).fetchone()

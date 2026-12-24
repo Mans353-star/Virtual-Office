@@ -1963,9 +1963,6 @@ def customer_wallet_summary():
             else "بقية الاستخدام"
         )
 
-    wallet_office_review = build_wallet_office_review(records, model_catalog())
-    recommendations = wallet_office_review["recommendations"]
-
     totals = {
         "provider_reported_tokens": 0,
         "provider_reported_mintora_units": 0,
@@ -2005,6 +2002,22 @@ def customer_wallet_summary():
                 "message": "الاستهلاك أقل من الحصة اليومية بكثير؛ راجع إمكانية خفض الحصة أو الخطة لتقليل التكلفة.",
                 "requires_general_manager_approval": True,
             }
+
+    wallet_office_review = build_wallet_office_review(
+        records,
+        model_catalog(),
+        wallet_transactions=wallet_transactions,
+        topup_requests=topups,
+        reservations=wallet_reservations,
+        wallet_balance=wallet_units,
+        token_quota={
+            "daily_limit": daily_limit,
+            "reserved_or_submitted_today": used_tokens,
+            "available_today": available_tokens,
+        },
+        quota_recommendation=quota_recommendation,
+    )
+    recommendations = wallet_office_review["recommendations"]
 
     return jsonify(
         tenant_id=tenant_id,

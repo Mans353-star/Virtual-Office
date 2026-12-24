@@ -220,6 +220,14 @@ function renderWallet(){
   $("walletTopupRequests").innerHTML = customerTopups.length ? customerTopups.map(item =>
     `<div class="wallet-topup-row"><b>${esc(item.status)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — مرجع: ${esc(item.receipt_ref)}</div>`
   ).join("") : '<div class="wallet-demo-label">لا توجد طلبات شحن مسجلة.</div>';
+  const pendingReservations = walletSummaryData?.wallet_reservations || [];
+  $("walletPendingReservations").innerHTML = pendingReservations.length ? `<h4>حجوزات قيد المراجعة</h4>` + pendingReservations.map(item =>
+    `<div class="wallet-topup-row">${format(item.reserved_units)} وحدة Mintora — ${esc(item.state)} — ${esc(item.model || "")}</div>`
+  ).join("") : "";
+  const transactions = walletSummaryData?.wallet_transactions || [];
+  $("walletLedgerHistory").innerHTML = `<h4>سجل معاملات المحفظة</h4>` + (transactions.length ? transactions.map(item =>
+    `<div class="wallet-topup-row"><b>${esc(item.transaction_type)}</b> — ${format(item.amount_units)} وحدة Mintora — ${item.amount_minor == null ? "لا يوجد مبلغ نقدي" : format(item.amount_minor) + " " + esc(item.currency || "")} — ${esc(item.receipt_ref || "استهلاك مزود")} — ${esc(item.created_at)}</div>`
+  ).join("") : '<div class="wallet-demo-label">لا توجد معاملات مسجلة بعد.</div>');
   const requestPanel = $("walletTopupRequestPanel");
   requestPanel.classList.toggle("hidden", !isTenantAdmin() || isPlatformAdmin());
   const adminPanel = $("walletAdminPanel");

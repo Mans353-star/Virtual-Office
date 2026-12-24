@@ -154,6 +154,19 @@ def _recover_pending_policy_publications_locked(file_path=None, db_path=None):
                 ).fetchone()
                 if current:
                     conn.execute(
+                        """INSERT INTO wallet_policy_audit_events
+                           (proposal_id,event_type,actor_user_id,details_json,created_at)
+                           VALUES(?,'policy_publication_recovered','system',?,?)""",
+                        (
+                            row["proposal_id"],
+                            json.dumps({
+                                "publication_id": row["publication_id"],
+                                "action": "restored_previous_policy",
+                            }, sort_keys=True),
+                            _now(),
+                        ),
+                    )
+                    conn.execute(
                         "DELETE FROM wallet_policy_publication_journal WHERE publication_id=?",
                         (row["publication_id"],),
                     )

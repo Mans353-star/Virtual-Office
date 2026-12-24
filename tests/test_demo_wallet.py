@@ -1,4 +1,6 @@
 """Read-only demo wallet isolation and visibility tests."""
+import sqlite3
+
 import app as mintora_app
 import mintora_security
 import pytest

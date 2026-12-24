@@ -128,12 +128,20 @@ def audit_api_request(response):
 @app.before_request
 def require_owner_session():
     """Deny access to every private API route unless an owner session is valid."""
-    if SANDBOX_MODE and request.remote_addr not in ("127.0.0.1", "::1", "localhost"):
+    if SANDBOX_MODE and (
+        request.remote_addr not in ("127.0.0.1", "::1", "localhost")
+        or request.host.split(":")[0].strip("[]").lower() not in ("127.0.0.1", "localhost", "::1")
+    ):
         return jsonify(error="بيئة الاختبار المؤقتة متاحة محلياً فقط.", code="sandbox_local_only"), 403
     if request.path == "/" or request.path.startswith("/static/"):
         return None
     if request.path in ("/api/auth/login", "/api/auth/session"):
         return None
+    if SANDBOX_MODE and request.path.startswith((
+        "/api/gmail/", "/api/drive/", "/api/google-drive/",
+        "/api/whatsapp/", "/api/payments/", "/api/storage/gcs",
+    )):
+        return jsonify(error="التكاملات الخارجية معطلة داخل بيئة الاختبار المؤقتة.", code="sandbox_external_integration_disabled"), 503
     if not request.path.startswith("/api/"):
         return None
     if not session.get("mintora_authenticated"):
@@ -1431,7 +1439,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         schema_start = system.rfind(schema_marker)
         schema = system[schema_start + len(schema_marker):].strip().splitlines()[0] if schema_start >= 0 else "{}"
         if "routing_confidence" in schema or "complexity" in schema:
-            raw = {"type": "analytical", "complexity": "medium", "routing_confidence": 0.95, "min_score": 80, "brief": {}}
+            raw = {"type": "analytical", "complexity": "simple", "routing_confidence": 0.95, "min_score": 80, "brief": {}}
         elif "sections" in schema:
             raw = {"title": "نتيجة تجريبية", "summary": "مخرج آلي تجريبي داخل بيئة العزل.", "sections": [{"heading": "المخرج", "body": "تم تنفيذ المهمة تجريبياً دون الاتصال بمزود خارجي."}]}
         elif "headline" in schema:
@@ -2986,7 +2994,11 @@ def run_pipeline(task_id, initial_reservation_id=None):
             + json.dumps(supervisor_input, ensure_ascii=False)[:18000],
             profile, parse=need("approved"), handoff_from="manager",
         )
-        supervisor_approved = _as_bool(supervisor_verdict.get("approved"))
+        supervisor_approved = (
+            _as_bool(supervisor_verdict.get("approved"))
+            and manager_approved and passed
+            and bool(reference_gate.get("passed", True))
+        )
         supervisor_notes = str(supervisor_verdict.get("notes", ""))[:1000]
         with db() as supervisor_conn:
             log_event(

@@ -4363,37 +4363,95 @@ OPS_HELP = {
 
 
 # ===================== تسليم المخرجات بنفس صيغة المدخلات =====================
-def md_to_docx(md_text, out_path):
-    if not shutil.which("pandoc"):
-        raise RuntimeError("Pandoc مش منزّل (مطلوب لتحويل PDF إلى Word): https://pandoc.org/installing.html")
-    with tempfile.TemporaryDirectory() as td:
-        src = os.path.join(td, "in.md")
-        with open(src, "w", encoding="utf-8") as fh:
-            fh.write(md_text)
-        r = subprocess.run(["pandoc", "-f", "markdown", "-t", "docx", "-o", out_path, src], capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            raise RuntimeError("Pandoc فشل: " + r.stderr[:300])
-    try:  # اتجاه الفقرات من اليمين لليسار عشان العربي يظهر صح في Word
+def _apply_docx_rtl(document):
+    """Apply Word's bidirectional paragraph flag without changing document content."""
+    from docx.oxml import OxmlElement
+
+    word_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    later_tags = {
+        word_ns + tag for tag in (
+            "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing",
+            "mirrorIndents", "suppressOverlap", "jc", "textDirection",
+            "textAlignment", "textboxTightWrap", "outlineLvl", "divId",
+            "cnfStyle", "rPr", "sectPr", "pPrChange",
+        )
+    }
+    for paragraph in document.paragraphs:
+        properties = paragraph._p.get_or_add_pPr()
+        if properties.find(word_ns + "bidi") is not None:
+            continue
+        bidi = OxmlElement("w:bidi")
+        later = next((child for child in properties if child.tag in later_tags), None)
+        if later is not None:
+            later.addprevious(bidi)
+        else:
+            properties.append(bidi)
+
+
+def _write_docx_fallback(markdown_text, out_path):
+    """Create a readable DOCX with python-docx when Pandoc is unavailable."""
+    try:
         from docx import Document
-        from docx.oxml import OxmlElement
-        W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-        d = Document(out_path)
-        for p in d.paragraphs:
-            pPr = p._p.get_or_add_pPr()
-            if pPr.find(W + "bidi") is None:
-                el = OxmlElement("w:bidi")
-                # w:bidi لازم ييجي قبل عناصر المحاذاة والتباعد في ترتيب الـ XML
-                later = [c for c in pPr if c.tag in {W + t for t in (
-                    "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents",
-                    "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap",
-                    "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange")}]
-                if later:
-                    later[0].addprevious(el)
-                else:
-                    pPr.append(el)
-        d.save(out_path)
-    except Exception:
-        pass
+    except ImportError as exc:
+        raise RuntimeError(
+            "تحويل Word يحتاج Pandoc أو مكتبة python-docx. ثبّت python-docx من requirements.txt."
+        ) from exc
+
+    document = Document()
+    in_code_block = False
+
+    for raw_line in str(markdown_text or "").splitlines():
+        line = raw_line.rstrip()
+        if line.strip().startswith("```"):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block:
+            paragraph = document.add_paragraph(style="No Spacing")
+            run = paragraph.add_run(line)
+            run.font.name = "Consolas"
+            continue
+        if not line.strip():
+            continue
+        heading = re.match(r"^\s{0,3}(#{1,6})\s+(.+)$", line)
+        bullet = re.match(r"^\s*[-*+]\s+(.+)$", line)
+        numbered = re.match(r"^\s*\d+[.)]\s+(.+)$", line)
+        if heading:
+            document.add_heading(heading.group(2), level=min(len(heading.group(1)), 6))
+        elif bullet:
+            document.add_paragraph(bullet.group(1), style="List Bullet")
+        elif numbered:
+            document.add_paragraph(numbered.group(1), style="List Number")
+        else:
+            document.add_paragraph(line)
+
+    _apply_docx_rtl(document)
+    document.save(out_path)
+
+
+def md_to_docx(md_text, out_path):
+    """Prefer Pandoc, but keep Word export functional without external Pandoc."""
+    pandoc_path = shutil.which("pandoc")
+    if pandoc_path:
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                src = os.path.join(td, "in.md")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(md_text)
+                result = subprocess.run(
+                    [pandoc_path, "-f", "markdown", "-t", "docx", "-o", out_path, src],
+                    capture_output=True, text=True, timeout=120,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError("Pandoc فشل: " + result.stderr[:300])
+            from docx import Document
+            document = Document(out_path)
+            _apply_docx_rtl(document)
+            document.save(out_path)
+            return
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            app.logger.warning("Pandoc Word export failed; using python-docx fallback: %s", exc)
+
+    _write_docx_fallback(md_text, out_path)
 
 
 def save_output(task_id, name, ext, kind, path, source_name):

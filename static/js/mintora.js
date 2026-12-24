@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminReconciliationData = null, platformUsageData = null, walletPolicyData = null, openrouterCatalogData = null;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminReconciliationData = null, platformUsageData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -458,7 +458,7 @@ function renderOpenRouterCatalog(){
   if(notice) notice.textContent = data.execution_notice || data.pricing_notice || "";
   const query = String($("openrouterCatalogSearch")?.value || "").trim().toLowerCase();
   const filtered = models.filter(item => !query || (String(item.model || "") + " " + String(item.label || "")).toLowerCase().includes(query));
-  const shown = filtered.slice(0, 60);
+  const shown = filtered.slice(0, openrouterCatalogVisibleCount);
   list.innerHTML = shown.map(item => {
     const price = item.pricing || {};
     const fmt = value => Number(value || 0).toLocaleString("en-US", {maximumFractionDigits: 6});
@@ -474,7 +474,7 @@ function renderOpenRouterCatalog(){
     </article>`;
   }).join("") || '<div class="empty">لا توجد موديلات تطابق البحث.</div>';
   if(filtered.length > shown.length){
-    list.insertAdjacentHTML("beforeend", `<div class="wallet-demo-label">يتم عرض أول 60 نتيجة من ${filtered.length.toLocaleString("en-US")} نتيجة مطابقة. استخدم البحث لتضييق القائمة.</div>`);
+    list.insertAdjacentHTML("beforeend", `<div class="actions"><button class="secondary" id="openrouterCatalogMoreBtn" type="button">عرض المزيد — ${shown.length.toLocaleString("en-US")} من ${filtered.length.toLocaleString("en-US")}</button></div>`);
   }
 }
 
@@ -1065,7 +1065,12 @@ if($("walletPolicyCustomerAction")) $("walletPolicyCustomerAction").addEventList
   }catch(error){ notify(error.message); }
 });
 
-if($("openrouterCatalogSearch")) $("openrouterCatalogSearch").addEventListener("input", renderOpenRouterCatalog);
+if($("openrouterCatalogSearch")) $("openrouterCatalogSearch").addEventListener("input", () => { openrouterCatalogVisibleCount = 60; renderOpenRouterCatalog(); });
+if($("openrouterCatalogList")) $("openrouterCatalogList").addEventListener("click", event => {
+  if(!event.target.closest("#openrouterCatalogMoreBtn")) return;
+  openrouterCatalogVisibleCount += 60;
+  renderOpenRouterCatalog();
+});
 
 if($("walletRequestTopupBtn")) $("walletRequestTopupBtn").addEventListener("click", async () => {
   const amount = Number($("walletTopupAmount").value);

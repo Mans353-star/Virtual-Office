@@ -100,6 +100,8 @@ def _month_bounds(month: str) -> tuple[str, str]:
     if not re.fullmatch(r"\d{4}-\d{2}", str(month)):
         raise ValueError("Month must use YYYY-MM")
     year, number = (int(part) for part in month.split("-"))
+    if not 1 <= number <= 12:
+        raise ValueError("Month must use YYYY-MM")
     start = date(year, number, 1)
     end = date(year + (number == 12), 1 if number == 12 else number + 1, 1)
     return start.isoformat(), end.isoformat()

@@ -37,6 +37,14 @@ def _tenant_fixture(tmp_path):
                 hallucination_flag INTEGER, critical_error INTEGER,
                 revision_count INTEGER, created_at TEXT
             );
+            CREATE TABLE result_storage_exports (
+                id INTEGER PRIMARY KEY, task_id INTEGER, provider TEXT, object_uri TEXT,
+                actor_user_id TEXT, created_at TEXT
+            );
+            CREATE TABLE task_files (
+                id INTEGER PRIMARY KEY, task_id INTEGER, name TEXT, ext TEXT,
+                kind TEXT, path TEXT, source_name TEXT, created_at TEXT
+            );
             """
         )
         first = append_request_event(
@@ -62,6 +70,12 @@ def _tenant_fixture(tmp_path):
         conn.execute(
             "INSERT INTO quality_evaluations VALUES (1,1,2,'analysis','medium',96,1,0,0,0,'2026-12-24T01:03:00+00:00')"
         )
+        conn.execute(
+            "INSERT INTO result_storage_exports VALUES (1,1,'local','tenant-output:result.md','u1','2026-12-24T01:04:00+00:00')"
+        )
+        conn.execute(
+            "INSERT INTO task_files VALUES (1,1,'result.md','md','document','/private/server/path/result.md','approved result','2026-12-24T01:04:00+00:00')"
+        )
     return registry, tenants, tenant_db, tenant_id
 
 
@@ -86,12 +100,14 @@ def test_monthly_export_contains_metadata_and_checksum_without_task_content(tmp_
     )
     archive_path = result["path"]
     assert result["tenant_count"] == 1
-    assert result["record_count"] == 5
+    assert result["record_count"] == 7
     assert result["sha256"] == hashlib.sha256(open(archive_path, "rb").read()).hexdigest()
     with zipfile.ZipFile(archive_path) as archive:
         names = set(archive.namelist())
         assert f"tenants/{tenant_id}/audit-events.jsonl" in names
         assert "manifest.json" in names
+        assert f"tenants/{tenant_id}/storage-exports.csv" in names
+        assert f"tenants/{tenant_id}/file-events.csv" in names
         assert "SHA256SUMS.json" in names
         audit = archive.read(f"tenants/{tenant_id}/audit-events.jsonl").decode("utf-8")
         task_events = archive.read(f"tenants/{tenant_id}/task-events.csv").decode("utf-8")
@@ -99,7 +115,7 @@ def test_monthly_export_contains_metadata_and_checksum_without_task_content(tmp_
         assert "client@mintora.invalid" in audit
         assert "private task text" not in task_events
         assert manifest["month"] == "2026-12"
-        assert manifest["record_count"] == 5
+        assert manifest["record_count"] == 7
 
 
 def test_monthly_export_refuses_destination_inside_tenant_storage(tmp_path):
@@ -149,7 +165,7 @@ def test_monthly_export_includes_legacy_platform_audit_when_configured(tmp_path,
     )
 
     assert result["tenant_count"] == 2
-    assert result["record_count"] == 6
+    assert result["record_count"] == 8
     with zipfile.ZipFile(result["path"]) as archive:
         legacy_events = archive.read("tenants/legacy/audit-events.jsonl").decode("utf-8")
         assert "platform-admin@mintora.invalid" in legacy_events

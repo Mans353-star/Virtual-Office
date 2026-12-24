@@ -218,6 +218,8 @@ def _run_pipeline_with_fake_agents(tmp_path, monkeypatch, task_id, plan, monitor
             }, "reporter-model"
         if role == "communicator":
             return {"headline": "تم", "message": "تم التنفيذ"}, "communicator-model"
+        if role == "supervisor":
+            return {"approved": True, "notes": "اعتماد Supervisor تجريبي"}, "supervisor-model"
         return {"output": "مخرج مكتمل"}, f"{role}-model"
 
     monkeypatch.setattr(app_module, "agent_step", fake_agent_step)

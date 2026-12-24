@@ -172,12 +172,24 @@ def main(argv=None):
         output = base / output
     threshold_percent = args.threshold_percent if args.threshold_percent is not None else float(rules.get("alert_percentage_difference", 2.0))
     threshold_units = args.threshold_units if args.threshold_units is not None else int(rules.get("alert_absolute_difference", 1000))
-    archive_path = Path(args.archive).resolve()
-    manifest, customer = read_usage_archive(archive_path)
-    provider = read_provider_statement(args.provider_report, manifest["month"])
-    archive_hash = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     import_rules = config.get("import", {})
-    verified_dir = Path(import_rules.get("move_verified_archives_to", "./data/verified"))
+    archive_path = Path(args.archive)
+    if not archive_path.is_absolute() and not archive_path.is_file():
+        archive_dir = Path(import_rules.get("monthly_archive_directory", "./incoming"))
+        if not archive_dir.is_absolute():
+            archive_dir = base / archive_dir
+        archive_path = archive_dir / archive_path.name
+    archive_path = archive_path.resolve()
+    provider_path = Path(args.provider_report)
+    if not provider_path.is_absolute() and not provider_path.is_file():
+        provider_path = archive_path.parent / provider_path.name
+    provider_path = provider_path.resolve()
+    manifest, customer = read_usage_archive(archive_path)
+    provider = read_provider_statement(provider_path, manifest["month"])
+    archive_hash = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    storage_rules = config.get("storage", {})
+    verified_default = str(Path(storage_rules.get("directory", "./data")) / "verified")
+    verified_dir = Path(import_rules.get("move_verified_archives_to", verified_default))
     if not verified_dir.is_absolute():
         verified_dir = base / verified_dir
     if verified_dir.is_symlink():

@@ -5550,7 +5550,7 @@ def run_tests():
     try:
         # --- المكاتب والوكلاء والموديلات ---
         offices = client.get("/api/offices").get_json()["offices"]
-        assert len(offices) == 14
+        assert len(offices) == 15
         assert all(len(o["agents"]) == 8 for o in offices)
         assert {a["role"] for a in offices[0]["agents"]} == {r for r, _, _ in AGENT_ROLES}
         by_slug = {o["slug"]: o for o in offices}

@@ -566,8 +566,10 @@ $("sendTaskBtn").addEventListener("click", async () => {
         "توكنز الإخراج التقديرية: " + Number(estimate.estimated_output_tokens || 0).toLocaleString("en-US"),
         "تكلفة المزود التقديرية: " + (estimate.provider_total_cost_usd == null ? "غير متاحة" : Number(estimate.provider_total_cost_usd).toFixed(8) + " USD"),
         "وحدات Mintora المطلوبة تقديرياً: " + (estimate.mintora_total_units == null ? "غير متاحة" : Number(estimate.mintora_total_units).toLocaleString("en-US")),
-        "الرصيد التجريبي الحالي: " + Number(preflight.balance || 0).toLocaleString("en-US"),
-        "المتبقي بعد التقدير: " + (preflight.remaining_after_estimate == null ? "غير متاح" : Number(preflight.remaining_after_estimate).toLocaleString("en-US")),
+        (preflight.balance_label || "الرصيد المتاح:") + ": " + Number(preflight.balance || 0).toLocaleString("en-US") + " " + (preflight.balance_unit || ""),
+        "المتبقي بعد التقدير: " + (preflight.remaining_after_estimate == null ? "غير متاح" : Number(preflight.remaining_after_estimate).toLocaleString("en-US") + " " + (preflight.balance_unit || "")),
+        "استهلاك التوكنز المحجوز اليوم: " + Number(preflight.used_tokens_today || 0).toLocaleString("en-US"),
+        "المتاح من حد اليوم: " + Number(preflight.available_tokens || 0).toLocaleString("en-US") + " توكنز",
         estimate.estimate_disclaimer || "التقدير غير نهائي.",
       ].join("\n");
       $("taskResult").textContent = estimateText;
@@ -649,8 +651,9 @@ $("tasksGrid").addEventListener("click", async e => {
           + "الموديل: " + estimate.provider + " / " + estimate.model + "\n"
           + "الاستهلاك المتوقع: " + Number(estimate.mintora_total_units || 0).toLocaleString("en-US") + " وحدة Mintora\n"
           + "التكلفة التقديرية: " + (estimate.provider_total_cost_usd == null ? "غير متاحة" : Number(estimate.provider_total_cost_usd).toFixed(8) + " USD") + "\n"
-          + "الرصيد التجريبي: " + Number(preflight.balance || 0).toLocaleString("en-US") + "\n"
-          + "المتبقي المتوقع: " + (preflight.remaining_after_estimate == null ? "غير متاح" : Number(preflight.remaining_after_estimate).toLocaleString("en-US")) + "\n"
+          + (preflight.balance_label || "الرصيد المتاح") + ": " + Number(preflight.balance || 0).toLocaleString("en-US") + " " + (preflight.balance_unit || "") + "\n"
+          + "المتبقي المتوقع: " + (preflight.remaining_after_estimate == null ? "غير متاح" : Number(preflight.remaining_after_estimate).toLocaleString("en-US") + " " + (preflight.balance_unit || "")) + "\n"
+          + "استهلاك اليوم المحجوز: " + Number(preflight.used_tokens_today || 0).toLocaleString("en-US") + " توكنز\n"
           + (estimate.estimate_disclaimer || "تقدير غير نهائي.");
         if(!preflight.can_start) throw new Error("الرصيد التجريبي لا يكفي أو أن سعر الموديل غير متاح. لم تبدأ إعادة التشغيل.");
         if(!window.confirm(summary + "\n\nهل توافق على إعادة تشغيل المهمة؟")){

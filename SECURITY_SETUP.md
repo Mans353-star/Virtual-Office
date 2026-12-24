@@ -59,3 +59,8 @@ For a production deployment, set `MINTORA_ENV=production`, terminate HTTPS at a 
 ## Important limitations / next security work
 
 This change establishes owner-only access at the API boundary; it does not complete a production security certification. Before internet exposure, Mintora still needs HTTPS/reverse-proxy configuration, a persistent shared rate limiter for multiple workers, upload content inspection and malware scanning, backup/key-management review, dependency scanning, and an external penetration test. Existing SQLite files and uploaded files should be backed up before rollout.
+
+
+## Pillow advisory exception
+
+The runtime dependency audit currently excludes only `CVE-2026-137940` while the pinned Pillow release has no patched release available in the dependency index used by CI. The development dependency audit does not ignore it. The application source guard and `tests/test_pillow_imagemath_policy.py` prohibit use of `PIL.ImageMath`; this is a compensating control, not a claim that the upstream advisory is fixed. Re-run the dependency audit when a patched Pillow release is available and remove the ignore immediately after upgrading and validating it.

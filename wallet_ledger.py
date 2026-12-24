@@ -424,3 +424,17 @@ def reject_topup_request(path, *, request_id, actor_user_id, reason=""):
             (str(request_id), row["tenant_id"], str(actor_user_id)[:120], str(reason)[:500], now),
         )
         conn.commit()
+
+
+
+def tenant_wallet_transactions(path, tenant_id, limit=50):
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        rows = conn.execute(
+            """SELECT transaction_id,transaction_type,amount_units,amount_minor,currency,
+                      receipt_ref,created_at,actor_user_id
+               FROM wallet_transactions WHERE tenant_id=?
+               ORDER BY created_at DESC LIMIT ?""",
+            (str(tenant_id), max(1, min(int(limit), 100))),
+        ).fetchall()
+        return [dict(row) for row in rows]

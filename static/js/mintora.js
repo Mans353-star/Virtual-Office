@@ -144,7 +144,7 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, m, lg, tl, fl, sk, usage] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -177,9 +177,8 @@ async function loadAll(){
     files = fl;
     skills = sk.skills;
     platformUsageData = usage;
-    walletPolicyData = arguments.length ? walletPolicyData : walletPolicyData;
-    walletPolicyData = await api("/api/wallet/policy").catch(() => null);
-    openrouterCatalogData = await api("/api/openrouter/models").catch(() => null);
+    walletPolicyData = walletPolicy;
+    openrouterCatalogData = openrouterCatalog;
   }catch(e){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
   }

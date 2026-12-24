@@ -332,3 +332,76 @@ def test_policy_file_is_restored_when_approval_database_commit_fails(
     assert len(proposals) == 1
     assert proposals[0]["proposal_id"] == proposal_id
     assert proposals[0]["status"] == "pending_gm"
+
+
+@pytest.mark.parametrize(
+    "previous_policy,crash_after_publish",
+    [
+        (None, True),
+        (b'{"version":4,"policy_version_id":"wallet-policy-v4"}\\n', True),
+        (None, False),
+        (b'{"version":4,"policy_version_id":"wallet-policy-v4"}\\n', False),
+    ],
+)
+def test_durable_publication_journal_recovers_after_process_crash(
+    monkeypatch, tmp_path, previous_policy, crash_after_publish,
+):
+    db = tmp_path / "policy-state.sqlite3"
+    policy_file = tmp_path / "external" / "openrouter_policy.json"
+    policy_file.parent.mkdir()
+    if previous_policy is not None:
+        policy_file.write_bytes(previous_policy)
+        policy_file.chmod(0o640)
+
+    proposal_id = create_policy_proposal(
+        {
+            "title": "Crash-safe publication",
+            "summary": "A process crash must never leave an uncommitted policy active.",
+            "affected_models": ["provider/model"],
+        },
+        "requester",
+        db_path=db,
+    )
+
+    class SimulatedProcessCrash(BaseException):
+        pass
+
+    real_atomic_write = wallet_policy._atomic_write_policy
+
+    def crash_during_publication(target, content, mode=0o600):
+        if crash_after_publish:
+            real_atomic_write(target, content, mode)
+        raise SimulatedProcessCrash()
+
+    monkeypatch.setattr(wallet_policy, "_atomic_write_policy", crash_during_publication)
+    with pytest.raises(SimulatedProcessCrash):
+        decide_policy_proposal(
+            proposal_id, "general-manager", approve=True,
+            file_path=policy_file, db_path=db,
+        )
+
+    with sqlite3.connect(db) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM wallet_policy_publication_journal",
+        ).fetchone()[0] == 1
+
+    monkeypatch.setattr(wallet_policy, "_atomic_write_policy", real_atomic_write)
+    recovered = load_active_policy(policy_file, db_path=db)
+    if previous_policy is None:
+        assert recovered["configured"] is False
+        assert not policy_file.exists()
+    else:
+        assert recovered["version"] == 4
+        assert policy_file.read_bytes() == previous_policy
+        assert policy_file.stat().st_mode & 0o777 == 0o640
+
+    proposals = list_policy_proposals(db_path=db)
+    assert proposals[0]["proposal_id"] == proposal_id
+    assert proposals[0]["status"] == "pending_gm"
+    assert wallet_policy.recover_pending_policy_publications(
+        policy_file, db_path=db,
+    ) == 0
+    with sqlite3.connect(db) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM wallet_policy_publication_journal",
+        ).fetchone()[0] == 0

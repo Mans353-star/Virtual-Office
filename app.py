@@ -199,6 +199,23 @@ def auth_session():
     )
 
 
+def record_failed_login_audit(username, status_code):
+    """Record a privacy-preserving failed login event in the platform audit database."""
+    try:
+        from compliance_audit import append_request_event
+        identity_hash = hashlib.sha256(str(username or "").strip().lower().encode("utf-8")).hexdigest()
+        with db(DB_PATH) as conn:
+            append_request_event(
+                conn, tenant_id="auth", actor_user_id=None,
+                actor_email="sha256:" + identity_hash, actor_role="anonymous",
+                method="POST", path="/api/auth/login", status_code=status_code,
+                request_id=token_urlsafe(16), body=b"",
+                client_ip=request.remote_addr or "",
+            )
+    except Exception:
+        app.logger.exception("تعذر تسجيل محاولة دخول فاشلة في سجل الامتثال.")
+
+
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
     data = request.get_json(silent=True) or {}
@@ -207,6 +224,7 @@ def auth_login():
     password_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
     address = request.remote_addr or "unknown"
     if login_is_blocked(address):
+        record_failed_login_audit(username, 429)
         return jsonify(error="محاولات دخول كثيرة لهذا الحساب. انتظر 15 دقيقة ثم حاول مرة أخرى.", code="login_rate_limited"), 429
     account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
     legacy_valid = bool(password_hash) and username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
@@ -215,6 +233,7 @@ def auth_login():
     if not account and not legacy_valid:
         if not record_login_failure(address):
             return jsonify(error="تعذر التحقق من حماية تسجيل الدخول. حاول لاحقاً.", code="login_protection_unavailable"), 503
+        record_failed_login_audit(username, 401)
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
     clear_login_failures(address)
     session.clear()

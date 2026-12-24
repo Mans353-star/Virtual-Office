@@ -506,6 +506,10 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
         headers=headers,
     )
     assert denied_funding.status_code == 403
+    denied_reconciliation = api_client.get(
+        "/api/wallet/admin/reconciliation", headers=headers,
+    )
+    assert denied_reconciliation.status_code == 403
 
     with api_client.session_transaction(base_url="http://127.0.0.1") as current:
         current["tenant_id"] = "legacy"

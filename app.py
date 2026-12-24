@@ -1476,7 +1476,7 @@ def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
         capture_provider_usage(provider="openai", model=model or OPENAI_MODEL,
             input_units=int(getattr(usage, "prompt_tokens", 0) or 0),
             output_units=int(getattr(usage, "completion_tokens", 0) or 0),
-            total_units=int(getattr(usage, "total_tokens", 0) or 0),
+            total_units=int(getattr(usage, "total_tokens", 0) or (int(getattr(usage, "prompt_tokens", 0) or 0) + int(getattr(usage, "completion_tokens", 0) or 0))),
             cached_units=int(getattr(details, "cached_tokens", 0) or 0),
             provider_request_id=getattr(resp, "id", None))
     return resp.choices[0].message.content
@@ -1875,7 +1875,10 @@ def list_office_logic_profiles_api():
     if denied:
         return denied
     from agent_profile_registry import list_office_logic_profiles
-    return jsonify(profiles=list_office_logic_profiles())
+    profiles = list_office_logic_profiles()
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        profiles = [item for item in profiles if item.get("profile_office_id") != "platform_compliance"]
+    return jsonify(profiles=profiles)
 
 
 def save_office_logic_binding(conn, office_id, profile_office_id):
@@ -1944,6 +1947,8 @@ def office_logic_binding_api(office_id):
         office = check_office_exists(conn, desk_id=office_id)
         if not office:
             return jsonify(error="المكتب غير موجود."), 404
+        if office.get("slug") == "platform_compliance" and (session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin"):
+            return jsonify(error="المكتب الداخلي غير متاح لهذا الحساب."), 404
         if request.method == "GET":
             binding = conn.execute(
                 "SELECT profile_office_id, version, approved_by, updated_at "
@@ -4171,6 +4176,8 @@ def create_task_for_office():
         office = check_office_exists(conn, desk_id=desk_id)
         if not office:
             return jsonify(error="المكتب مش موجود"), 404
+        if office.get("slug") == "platform_compliance" and (session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin"):
+            return jsonify(error="المكتب الداخلي متاح لحساب الإدارة العامة فقط."), 403
         task_id = create_task_row(conn, description, desk_id, "أُرسلت مباشرة من الواجهة", "routed")
         log_event(conn, task_id, "received", "مدير النظام", "وصل أمر جديد: " + description[:300])
         log_event(conn, task_id, "routed", "مدير النظام", f"موجّه يدوياً من الواجهة إلى مكتب ({office['specialty']})")

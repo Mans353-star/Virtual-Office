@@ -1662,15 +1662,15 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         wallet_reservation_id, wallet_reserved_units = None, None
         wallet_actual_units = None
         try:
-            task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
-            policy_version_id = task_policy_snapshot["policy_version_id"]
-            pinned_rate_card = task_policy_snapshot["rate_card"]
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
             if pre_reserved_id is not None:
                 reservation_id, pre_reserved_id = pre_reserved_id, None
             else:
                 reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             usage_tenant = current_search_tenant_id()
+            task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
+            policy_version_id = task_policy_snapshot["policy_version_id"]
+            pinned_rate_card = task_policy_snapshot["rate_card"]
             if _wallet_ledger_enforced_for_tenant(usage_tenant):
                 wallet_reserved_units = _estimate_wallet_units(
                     provider, m, system, user, output_tokens, rate_card=pinned_rate_card,

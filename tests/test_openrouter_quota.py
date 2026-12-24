@@ -27,6 +27,10 @@ def test_shared_pool_is_one_per_tenant_per_day_and_resets_daily(tmp_path):
         "tenant-a", "request-a", 2, quota_day="2026-12-24", path=path,
     )["allocated"]
     assert transition_daily_free_request(
+        "tenant-a", "request-a", "submitted",
+        quota_day="2026-12-24", capacity=2, path=path,
+    )
+    assert transition_daily_free_request(
         "tenant-a", "request-a", "consumed",
         quota_day="2026-12-24", capacity=2, path=path,
     )
@@ -42,6 +46,10 @@ def test_shared_pool_is_one_per_tenant_per_day_and_resets_daily(tmp_path):
 def test_shared_pool_uses_last_served_day_for_rotation(tmp_path):
     path = tmp_path / "wallet-policy.sqlite3"
     reserve_daily_free_request("tenant-a", "a-day1", 1, quota_day="2026-12-24", path=path)
+    transition_daily_free_request(
+        "tenant-a", "a-day1", "submitted",
+        quota_day="2026-12-24", capacity=1, path=path,
+    )
     transition_daily_free_request(
         "tenant-a", "a-day1", "consumed",
         quota_day="2026-12-24", capacity=1, path=path,

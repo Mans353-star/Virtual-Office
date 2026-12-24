@@ -1,6 +1,9 @@
 import json
+import sqlite3
 
 import pytest
+
+import wallet_policy
 
 from wallet_policy import (
     accept_tenant_policy,
@@ -267,3 +270,64 @@ def test_policy_audit_log_and_customer_acceptance_are_append_only(tmp_path):
             conn.execute("DELETE FROM wallet_policy_audit_events WHERE event_id=1")
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             conn.execute("DELETE FROM wallet_policy_acceptances WHERE tenant_id='tenant-a'")
+
+
+@pytest.mark.parametrize(
+    "previous_policy",
+    [
+        None,
+        b'{"version":4,"policy_version_id":"wallet-policy-v4"}\\n',
+    ],
+)
+def test_policy_file_is_restored_when_approval_database_commit_fails(
+    monkeypatch, tmp_path, previous_policy,
+):
+    db = tmp_path / "policy-state.sqlite3"
+    policy_file = tmp_path / "external" / "openrouter_policy.json"
+    policy_file.parent.mkdir()
+    if previous_policy is not None:
+        policy_file.write_bytes(previous_policy)
+
+    proposal_id = create_policy_proposal(
+        {
+            "title": "Transactional tariff",
+            "summary": "Approval must not publish without a committed decision.",
+            "affected_models": ["provider/model"],
+        },
+        "requester",
+        db_path=db,
+    )
+
+    real_connect = wallet_policy._connect
+
+    class CommitFailure:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def commit(self):
+            raise sqlite3.OperationalError("injected commit failure")
+
+    monkeypatch.setattr(
+        wallet_policy, "_connect",
+        lambda path=None: CommitFailure(real_connect(path)),
+    )
+
+    with pytest.raises(sqlite3.OperationalError, match="injected commit failure"):
+        decide_policy_proposal(
+            proposal_id, "general-manager", approve=True,
+            file_path=policy_file, db_path=db,
+        )
+
+    if previous_policy is None:
+        assert not policy_file.exists()
+    else:
+        assert policy_file.read_bytes() == previous_policy
+        assert policy_file.stat().st_mode & 0o777 == 0o600
+
+    proposals = list_policy_proposals(db_path=db)
+    assert len(proposals) == 1
+    assert proposals[0]["proposal_id"] == proposal_id
+    assert proposals[0]["status"] == "pending_gm"

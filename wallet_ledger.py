@@ -487,10 +487,13 @@ def tenant_wallet_transactions(path, tenant_id, limit=50):
     init_wallet_ledger(path)
     with _connect(path) as conn:
         rows = conn.execute(
-            """SELECT transaction_id,transaction_type,amount_units,amount_minor,currency,
-                      receipt_ref,created_at,actor_user_id
-               FROM wallet_transactions WHERE tenant_id=?
-               ORDER BY created_at DESC LIMIT ?""",
+            """SELECT t.transaction_id,t.transaction_type,t.amount_units,t.amount_minor,t.currency,
+                      t.receipt_ref,t.created_at,t.actor_user_id,r.usage_source
+               FROM wallet_transactions AS t
+               LEFT JOIN wallet_reservations AS r
+                 ON t.transaction_id='usage:' || r.reservation_id
+               WHERE t.tenant_id=?
+               ORDER BY t.created_at DESC LIMIT ?""",
             (str(tenant_id), max(1, min(int(limit), 100))),
         ).fetchall()
         return [dict(row) for row in rows]

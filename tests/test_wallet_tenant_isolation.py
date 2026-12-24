@@ -92,13 +92,13 @@ def isolated_wallet_environment(tmp_path, monkeypatch):
             task_id=index + 1,
             agent_role="executor",
             provider="gemini",
-            model=f"private-model-{suffix}",
+            model=f"private-model-{index}",
             input_units=10,
             output_units=5,
             total_units=15,
-            provider_request_id=f"wallet-isolation-{suffix}",
+            provider_request_id=f"wallet-isolation-{index}",
             usage_source="provider_reported",
-            event_id=f"wallet-usage-{suffix}",
+            event_id=f"wallet-usage-{index}",
         )
 
     yield tenants
@@ -168,11 +168,11 @@ def test_wallet_summary_and_topups_are_isolated_between_tenants(isolated_wallet_
 
     models_a = {row["model"] for row in body_a["records"]}
     models_b = {row["model"] for row in body_b["records"]}
-    assert models_a == {"private-model-a"}
-    assert models_b == {"private-model-b"}
+    assert models_a == {"private-model-0"}
+    assert models_b == {"private-model-1"}
 
     csv_a = client_a.get("/api/wallet/export.csv", headers=headers_a)
     csv_b = client_b.get("/api/wallet/export.csv", headers=headers_b)
     assert csv_a.status_code == csv_b.status_code == 200
-    assert b"private-model-a" in csv_a.data and b"private-model-b" not in csv_a.data
-    assert b"private-model-b" in csv_b.data and b"private-model-a" not in csv_b.data
+    assert b"private-model-0" in csv_a.data and b"private-model-1" not in csv_a.data
+    assert b"private-model-1" in csv_b.data and b"private-model-0" not in csv_b.data

@@ -26,7 +26,7 @@ def _success(model="vendor/model"):
     return {
         "id": "req-mock-001",
         "model": model,
-        "choices": [{"message": {"content": "{\\"ok\\":true}"}}],
+        "choices": [{"message": {"content": "{\"ok\":true}"}}],
         "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
     }
 
@@ -43,7 +43,7 @@ def test_openrouter_mock_request_preserves_model_and_native_usage(monkeypatch):
     clear_provider_usage()
     result = ask_openrouter("system", "user", "vendor/model", opener=opener)
     usage = consume_provider_usage()
-    assert result == "{\\"ok\\":true}"
+    assert result == "{\"ok\":true}"
     assert captured["url"] == "https://openrouter.ai/api/v1/chat/completions"
     assert captured["body"]["model"] == "vendor/model"
     assert captured["authorization"] == "Bearer mock-openrouter-secret"
@@ -63,7 +63,7 @@ def test_omniroute_mock_request_uses_only_configured_loopback_endpoint(monkeypat
         captured["url"] = request.full_url
         captured["model"] = json.loads(request.data.decode("utf-8"))["model"]
         return FakeResponse(_success("gemini-test"))
-    assert ask_omniroute("system", "user", "gemini-test", opener=opener) == "{\\"ok\\":true}"
+    assert ask_omniroute("system", "user", "gemini-test", opener=opener) == "{\"ok\":true}"
     assert captured == {
         "url": "http://127.0.0.1:20128/v1/chat/completions",
         "model": "gemini-test",

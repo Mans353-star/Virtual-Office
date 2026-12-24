@@ -1249,14 +1249,26 @@ def parse_office_model(data, slug, specialty):
 
 
 def model_catalog():
-    items = [
+    candidates = [
         {"provider": "gemini", "model": m, "label": label, "free": True}
         for m, label in FREE_GEMINI_MODELS
     ]
-    items.append({"provider": "openai", "model": OPENAI_MODEL, "label": "OpenAI " + OPENAI_MODEL, "free": False})
-    items.append({"provider": "claude", "model": CLAUDE_MODEL, "label": "Claude " + CLAUDE_MODEL, "free": False})
-    for item in items:
+    candidates.append({"provider": "openai", "model": OPENAI_MODEL, "label": "OpenAI " + OPENAI_MODEL, "free": False})
+    candidates.append({"provider": "claude", "model": CLAUDE_MODEL, "label": "Claude " + CLAUDE_MODEL, "free": False})
+    rate_card = load_rate_card()
+    pricing_date = datetime.now(timezone.utc).date().isoformat()
+    items = []
+    for item in candidates:
+        pricing = calculate_usage_pricing(
+            provider=item["provider"], model=item["model"],
+            input_tokens=1, output_tokens=1,
+            occurred_on=pricing_date, rate_card=rate_card,
+        )
+        if pricing["pricing_status"] != "priced":
+            continue
+        item["pricing_status"] = "priced"
         item["default"] = item["model"] == _wallet_default_model(item["provider"])
+        items.append(item)
     return items
 # =====================================================
 
@@ -3029,7 +3041,15 @@ def preflight_pipeline_tokens(task_id):
         office["provider"], office["model"] = provider, model
         atts = attachments_for(conn, task_id)
     profile = heuristic_profile(task["description"])
-    _, chain = pick_models("manager", profile, office)
+    provider, chain = pick_models("manager", profile, office)
+    pricing = calculate_usage_pricing(
+        provider=provider, model=chain[0],
+        input_tokens=1, output_tokens=1,
+        occurred_on=datetime.now(timezone.utc).date().isoformat(),
+        rate_card=load_rate_card(),
+    )
+    if pricing["pricing_status"] != "priced":
+        raise AIError("الموديل المختار ليس له سعر موثق؛ أوقفنا المهمة قبل استدعاء المزود.")
     system, user = initial_plan_prompt(task, office, atts)
     output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
     return reserve_ai_tokens(

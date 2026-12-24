@@ -1652,6 +1652,9 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         wallet_reservation_id, wallet_reserved_units = None, None
         wallet_actual_units = None
         try:
+            task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
+            policy_version_id = task_policy_snapshot["policy_version_id"]
+            pinned_rate_card = task_policy_snapshot["rate_card"]
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
             if pre_reserved_id is not None:
                 reservation_id, pre_reserved_id = pre_reserved_id, None
@@ -1660,7 +1663,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             usage_tenant = current_search_tenant_id()
             if _wallet_ledger_enforced_for_tenant(usage_tenant):
                 wallet_reserved_units = _estimate_wallet_units(
-                    provider, m, system, user, output_tokens,
+                    provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
                 )
                 if wallet_reserved_units > 0:
                     wallet_reservation_id = f"{usage_tenant}:{reservation_id}"
@@ -1701,7 +1704,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         output_tokens=native_usage["output_units"],
                         cached_input_tokens=native_usage.get("cached_units", 0),
                         occurred_on=datetime.now(timezone.utc).date().isoformat(),
-                        rate_card=load_rate_card(),
+                        rate_card=pinned_rate_card,
                     )
                     wallet_actual_units = pricing.get("mintora_total_units")
                     record_platform_usage(
@@ -1719,6 +1722,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         mintora_output_units=pricing["mintora_output_units"],
                         mintora_total_units=pricing["mintora_total_units"],
                         pricing_status=pricing["pricing_status"], rate_version=pricing["rate_version"],
+                        policy_version_id=policy_version_id,
                     )
                 except Exception as ledger_error:
                     app.logger.critical("Provider usage ledger write failed; stopping task %s: %s", task_id, type(ledger_error).__name__)
@@ -2546,13 +2550,86 @@ def _wallet_ledger_enforced_for_tenant(tenant_id):
     )
 
 
-def _estimate_wallet_units(provider, model, system, user, output_tokens):
+def _bind_wallet_policy_snapshot(task_id, policy, rate_card):
+    """Persist one immutable commercial/rate-card snapshot before a task enters its worker."""
+    if task_id is None:
+        raise ValueError("task_id is required for a wallet policy snapshot")
+    policy_id = str(policy.get("policy_version_id") or f"wallet-policy-v{int(policy.get('version') or 0)}")
+    payload = json.dumps(rate_card, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    with db() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS task_wallet_policy_snapshots (
+                task_id INTEGER PRIMARY KEY,
+                policy_version_id TEXT NOT NULL,
+                policy_version INTEGER NOT NULL,
+                rate_version TEXT NOT NULL,
+                rate_card_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        existing = conn.execute(
+            "SELECT policy_version_id,rate_version FROM task_wallet_policy_snapshots WHERE task_id=?",
+            (int(task_id),),
+        ).fetchone()
+        if existing:
+            if existing["policy_version_id"] != policy_id or existing["rate_version"] != str(rate_card.get("version") or "unknown"):
+                raise ValueError("المهمة مرتبطة بإصدار تسعير سابق؛ أنشئ مهمة جديدة لمراجعة الإصدار الحالي.")
+            return policy_id
+        conn.execute(
+            """INSERT INTO task_wallet_policy_snapshots
+               (task_id,policy_version_id,policy_version,rate_version,rate_card_json,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (int(task_id), policy_id, int(policy.get("version") or 0),
+             str(rate_card.get("version") or "unknown"), payload, now_iso()),
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS task_wallet_policy_snapshot_immutable
+               BEFORE UPDATE ON task_wallet_policy_snapshots
+               BEGIN SELECT RAISE(ABORT, 'task wallet policy snapshot is immutable'); END"""
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS task_wallet_policy_snapshot_no_delete
+               BEFORE DELETE ON task_wallet_policy_snapshots
+               BEGIN SELECT RAISE(ABORT, 'task wallet policy snapshot is immutable'); END"""
+        )
+    return policy_id
+
+
+def _wallet_policy_snapshot_for_task(task_id):
+    if task_id is not None:
+        with db() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_wallet_policy_snapshots'"
+            ).fetchone()
+            if exists:
+                row = conn.execute(
+                    "SELECT * FROM task_wallet_policy_snapshots WHERE task_id=?",
+                    (int(task_id),),
+                ).fetchone()
+                if row:
+                    return {
+                        "policy_version_id": row["policy_version_id"],
+                        "policy_version": int(row["policy_version"]),
+                        "rate_version": row["rate_version"],
+                        "rate_card": json.loads(row["rate_card_json"]),
+                    }
+    policy = load_active_policy()
+    rate_card = load_rate_card()
+    return {
+        "policy_version_id": str(policy.get("policy_version_id") or f"wallet-policy-v{int(policy.get('version') or 0)}"),
+        "policy_version": int(policy.get("version") or 0),
+        "rate_version": str(rate_card.get("version") or "unknown"),
+        "rate_card": rate_card,
+    }
+
+
+def _estimate_wallet_units(provider, model, system, user, output_tokens, *, rate_card=None):
     input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
     pricing = calculate_usage_pricing(
         provider=provider, model=model, input_tokens=input_tokens,
         output_tokens=int(output_tokens),
         occurred_on=datetime.now(timezone.utc).date().isoformat(),
-        rate_card=load_rate_card(),
+        rate_card=rate_card if rate_card is not None else load_rate_card(),
     )
     units = pricing.get("mintora_total_units")
     if pricing.get("pricing_status") != "priced" or not isinstance(units, int) or units < 0:

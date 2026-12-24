@@ -2150,8 +2150,10 @@ def wallet_policy_status():
     if not tenant_id:
         return jsonify(error="يلزم تسجيل الدخول."), 401
     try:
-        status = tenant_policy_status(tenant_id)
         admin = tenant_id == "legacy" and session.get("tenant_role") == "superadmin"
+        status = tenant_policy_status(tenant_id)
+        if admin:
+            status = {**status, "accepted": True, "acceptance_required": False}
         proposals = list_policy_proposals(limit=50) if admin else []
     except (OSError, ValueError, RuntimeError):
         app.logger.exception("Wallet policy read failed")

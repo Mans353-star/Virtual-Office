@@ -1,0 +1,59 @@
+import json
+
+from openrouter_catalog import clear_catalog_cache, fetch_openrouter_models, normalize_model
+
+
+def test_normalize_openrouter_model_preserves_separate_live_input_output_prices():
+    model = normalize_model({
+        "id": "vendor/free-model:free",
+        "name": "Free Model",
+        "description": "A text model",
+        "context_length": 32768,
+        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+        "pricing": {"prompt": "0", "completion": "0"},
+    })
+    assert model["provider"] == "openrouter"
+    assert model["free"] is True
+    assert model["pricing"]["prompt_usd_per_million"] == 0
+    assert model["pricing"]["completion_usd_per_million"] == 0
+    assert model["pricing_source"] == "openrouter_live_catalog"
+    assert model["pricing_is_mintora_tariff"] is False
+
+
+def test_normalize_openrouter_model_rejects_missing_prices_and_non_text_outputs():
+    assert normalize_model({"id": "x/y", "pricing": {"prompt": "0"}}) is None
+    assert normalize_model({
+        "id": "x/image",
+        "architecture": {"output_modalities": ["image"]},
+        "pricing": {"prompt": "0", "completion": "0"},
+    }) is None
+
+
+def test_fetch_openrouter_catalog_filters_and_sorts_free_first():
+    clear_catalog_cache()
+    payload = {"data": [
+        {"id": "vendor/paid", "name": "Paid", "architecture": {"output_modalities": ["text"]},
+         "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+        {"id": "vendor/free:free", "name": "Free", "architecture": {"output_modalities": ["text"]},
+         "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "vendor/unpriced", "architecture": {"output_modalities": ["text"]}, "pricing": {}},
+    ]}
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return json.dumps(payload).encode()
+
+    calls = []
+    def opener(request, timeout):
+        calls.append((request.full_url, timeout))
+        return Response()
+
+    first = fetch_openrouter_models(force_refresh=True, opener=opener, now=1000)
+    second = fetch_openrouter_models(opener=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("cache miss")), now=1001)
+    assert [item["model"] for item in first] == ["vendor/free:free", "vendor/paid"]
+    assert second == first
+    assert len(calls) == 1

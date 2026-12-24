@@ -21,6 +21,11 @@ def test_policy_proposal_requires_general_manager_decision_and_customer_acceptan
         "affected_models": ["vendor/model-a:free", "vendor/model-b"],
         "service_margin_percent": None,
         "effective_at": "2027-01-01T00:00:00Z",
+        "pricing_snapshot_at": "2026-12-24T20:00:00Z",
+        "model_price_snapshot": [
+            {"model": "vendor/model-a:free", "prompt_usd_per_million": 0, "completion_usd_per_million": 0},
+            {"model": "vendor/model-b", "prompt_usd_per_million": 1.25, "completion_usd_per_million": 4.5},
+        ],
     }, "general-manager", db_path=db)
 
     proposal = list_policy_proposals(db_path=db)[0]
@@ -38,6 +43,9 @@ def test_policy_proposal_requires_general_manager_decision_and_customer_acceptan
     saved = load_active_policy(policy_file)
     assert saved["version"] == 1
     assert saved["service_margin_percent"] is None
+    assert saved["pricing_snapshot_at"] == "2026-12-24T20:00:00Z"
+    assert len(saved["model_price_snapshot"]) == 2
+    assert saved["model_price_snapshot"][1]["completion_usd_per_million"] == 4.5
     assert saved["automatic_financial_action"] is False
 
     status = tenant_policy_status("tenant-a", file_path=policy_file, db_path=db)

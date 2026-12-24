@@ -62,9 +62,9 @@ jobs:
           print(f"HTML parsed; {len(scripts)} inline scripts passed Node syntax; required UI IDs present.")
           PY
       - name: Compile Python sources
-        run: python -m compileall -q app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py storage_backend.py tests
+        run: python -m compileall -q app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py sandbox_runtime.py compliance_audit.py supervisor_agent.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py storage_backend.py tests
       - name: Run unit tests and Phase 7 module coverage
-        run: python -m pytest -q --cov=cloud_access --cov=media_proxy --cov=search_index --cov=office_reference_registry --cov=media_worker --cov=google_drive_adapter --cov=seed_demo_tenants --cov=gmail_account_access --cov=gmail_oauth --cov=gmail_api --cov=agent_profile_registry --cov=storage_backend --cov=mintora_tenants --cov-report=term-missing --cov-fail-under=80
+        run: python -m pytest -q --cov=cloud_access --cov=media_proxy --cov=search_index --cov=office_reference_registry --cov=media_worker --cov=google_drive_adapter --cov=seed_demo_tenants --cov=gmail_account_access --cov=gmail_oauth --cov=gmail_api --cov=agent_profile_registry --cov=storage_backend --cov=mintora_tenants --cov=sandbox_runtime --cov=supervisor_agent --cov-report=term-missing --cov-fail-under=80
       - name: Measure Flask application route coverage separately
         run: |
           python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=45 \
@@ -74,6 +74,6 @@ jobs:
       - name: Run application integration self-tests
         run: python app.py --test
       - name: Run Ruff
-        run: python -m ruff check --config ruff.toml app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py storage_backend.py tests
+        run: python -m ruff check --config ruff.toml app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py storage_backend.py sandbox_runtime.py compliance_audit.py supervisor_agent.py tests
       - name: Run Bandit high-severity scan
-        run: python -m bandit -q -lll app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py storage_backend.py
+        run: python -m bandit -q -lll app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py storage_backend.py sandbox_runtime.py compliance_audit.py supervisor_agent.py

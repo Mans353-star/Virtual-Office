@@ -171,6 +171,7 @@ async function loadAll(){
     officeLogicProfiles = lp.profiles || [];
     walletData = wallet;
     catalog = m.models;
+    openrouterCatalogData = openrouterCatalog;
     renderTaskModelOptions($("modelSelect")?.value || "");
     logs = lg.events;
     toolsBy = tl.tools;
@@ -178,7 +179,6 @@ async function loadAll(){
     skills = sk.skills;
     platformUsageData = usage;
     walletPolicyData = walletPolicy;
-    openrouterCatalogData = openrouterCatalog;
   }catch(e){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
   }
@@ -720,9 +720,11 @@ $("officeGrid").addEventListener("click", async e => {
 // ---------- المهام ----------
 function renderTaskModelOptions(preferredModel = ""){
   const provider = $("providerSelect").value;
-  const options = catalog.filter(item => item.provider === provider);
+  const options = provider === "openrouter"
+    ? (openrouterCatalogData?.models || [])
+    : catalog.filter(item => item.provider === provider);
   $("modelSelect").innerHTML = options.map(item =>
-    `<option value="${esc(item.model)}">${esc(item.label || item.model)}</option>`
+    `<option value="${esc(item.model)}">${esc(item.label || item.model)}${item.pricing_status === "provider_reference_only" ? " — سعر المزود مرجعي فقط" : item.pricing_status === "unpriced_model" ? " — غير مسعّر في Mintora" : ""}</option>`
   ).join("");
   if(preferredModel && options.some(item => item.model === preferredModel)){
     $("modelSelect").value = preferredModel;

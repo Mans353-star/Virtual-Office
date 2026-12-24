@@ -737,6 +737,19 @@ def init_db(db_path=None):
         )
 
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS office_logic_binding_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                office_id INTEGER NOT NULL,
+                profile_office_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                approved_by TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE(office_id, version),
+                FOREIGN KEY (office_id) REFERENCES offices(id) ON DELETE CASCADE
+            )"""
+        )
+
+        conn.execute(
             """CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 desk_id INTEGER,
@@ -1619,6 +1632,12 @@ def save_office_logic_binding(conn, office_id, profile_office_id):
         (office_id,),
     ).fetchone()
     version = int(current["version"]) + 1 if current else 1
+    approved_by = (
+        session.get("tenant_user_id")
+        or session.get("tenant_email")
+        or "superadmin"
+    )
+    updated_at = now_iso()
     conn.execute(
         """INSERT INTO office_logic_bindings
            (office_id, profile_office_id, version, approved_by, updated_at)
@@ -1628,17 +1647,37 @@ def save_office_logic_binding(conn, office_id, profile_office_id):
              version=excluded.version,
              approved_by=excluded.approved_by,
              updated_at=excluded.updated_at""",
-        (
-            office_id, profile_office_id, version,
-            session.get("tenant_user_id") or session.get("tenant_email") or "superadmin",
-            now_iso(),
-        ),
+        (office_id, profile_office_id, version, approved_by, updated_at),
+    )
+    conn.execute(
+        """INSERT INTO office_logic_binding_history
+           (office_id, profile_office_id, version, approved_by, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (office_id, profile_office_id, version, approved_by, updated_at),
     )
     log_event(
         conn, None, "office_logic_bound", "الموارد البشرية",
         f"office_id={office_id}; profile_office_id={profile_office_id}; version={version}",
     )
     return version
+
+
+@app.route("/api/offices/<int:office_id>/logic/history", methods=["GET"])
+def office_logic_binding_history_api(office_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+    with db() as conn:
+        office = check_office_exists(conn, desk_id=office_id)
+        if not office:
+            return jsonify(error="المكتب غير موجود."), 404
+        rows = conn.execute(
+            """SELECT profile_office_id, version, approved_by, created_at
+               FROM office_logic_binding_history
+               WHERE office_id=? ORDER BY version DESC""",
+            (office_id,),
+        ).fetchall()
+    return jsonify(office_id=office_id, history=[dict(row) for row in rows])
 
 
 @app.route("/api/offices/<int:office_id>/logic", methods=["GET", "PUT"])

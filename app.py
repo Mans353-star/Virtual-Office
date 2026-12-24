@@ -2799,9 +2799,14 @@ def get_task_ai_target(conn, task_id, office):
     ).fetchone()
     if row:
         try:
-            return row["provider"], row["model"]
+            provider, model = row["provider"], row["model"]
         except (KeyError, TypeError, IndexError):
-            return row[0], row[1]
+            try:
+                provider, model = row[0], row[1]
+            except (KeyError, TypeError, IndexError):
+                provider, model = None, None
+        if provider and model:
+            return provider, model
     provider = str(office.get("provider") or DEFAULT_PROVIDER).lower()
     return provider, str(office.get("model") or _wallet_default_model(provider) or "")
 

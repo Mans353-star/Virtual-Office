@@ -31,6 +31,7 @@ from wallet_ledger import (
     transition_wallet_reservation, record_platform_funding, create_topup_request,
     list_topup_requests, approve_topup_request, reject_topup_request,
     tenant_wallet_transactions, list_wallet_reservations, admin_release_wallet_reservation,
+    platform_wallet_balance,
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
@@ -2100,6 +2101,24 @@ def wallet_admin_reject_topup(request_id):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(ok=True, status="rejected"), 200
+
+
+@app.route("/api/wallet/admin/summary", methods=["GET"])
+def wallet_admin_summary():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    try:
+        return jsonify(
+            platform_reserve_units=platform_wallet_balance(WALLET_DB_PATH),
+            pending_topups=len(list_topup_requests(WALLET_DB_PATH, status="pending", limit=200)),
+            pending_reservations=len(list_wallet_reservations(
+                WALLET_DB_PATH, states=("pending", "submitted"), limit=200,
+            )),
+        )
+    except Exception:
+        app.logger.exception("Platform wallet admin summary failed")
+        return jsonify(error="تعذر تحميل حساب إدارة المحفظة."), 503
 
 
 @app.route("/api/wallet/admin/reservations", methods=["GET"])

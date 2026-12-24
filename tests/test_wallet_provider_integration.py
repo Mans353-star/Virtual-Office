@@ -222,7 +222,6 @@ def test_provider_error_keeps_submitted_wallet_hold_for_manual_reconciliation(mo
     assert balance["available_units"] < balance["balance_units"]
 
 
-
 def test_openrouter_wallet_reservation_uses_pinned_commercial_tariff(monkeypatch, tmp_path):
     wallet_path, _usage_path = _configure_live_wallet(monkeypatch, tmp_path)
     _fund_tenant(wallet_path, "tenant-wallet", 500_000)

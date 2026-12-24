@@ -101,3 +101,25 @@ def test_submitted_quota_request_cannot_be_retried_or_reallocated(tmp_path):
         "tenant-b", "request-b", 1, quota_day="2026-12-24", path=path,
     )
     assert other["state"] == "pending"
+
+
+
+def test_quota_lifecycle_audit_events_are_append_only(tmp_path):
+    import sqlite3
+    path = tmp_path / "wallet-policy.sqlite3"
+    reserve_daily_free_request("tenant-a", "audit-request", 1, quota_day="2026-12-24", path=path)
+    transition_daily_free_request(
+        "tenant-a", "audit-request", "submitted",
+        quota_day="2026-12-24", capacity=1, path=path,
+    )
+    transition_daily_free_request(
+        "tenant-a", "audit-request", "consumed",
+        quota_day="2026-12-24", capacity=1, path=path,
+    )
+    with sqlite3.connect(path) as conn:
+        events = conn.execute(
+            "SELECT event_type FROM openrouter_free_quota_events ORDER BY event_id",
+        ).fetchall()
+        assert [row[0] for row in events] == ["requested", "allocated", "submitted", "consumed"]
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM openrouter_free_quota_events")

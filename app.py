@@ -518,6 +518,34 @@ def gmail_oauth_callback():
         return jsonify(error="فشل ربط Gmail؛ لم يتم حفظ بيانات اعتماد غير مكتملة."), 502
 
 
+def _active_google_drive_access_token():
+    user_id = session.get("tenant_user_id")
+    if session.get("tenant_id") in (None, "legacy") or not user_id:
+        return None, "customer_account_required"
+    with db() as conn:
+        active = get_active_connection(conn, user_id=user_id, session_state=session)
+        if not active:
+            return None, "google_account_not_connected"
+        if "https://www.googleapis.com/auth/drive.file" not in active.get("scopes", []):
+            return None, "drive_scope_required"
+        ciphertext = get_connection_ciphertext(
+            conn, connection_id=active["id"], user_id=user_id,
+        )
+    if not ciphertext:
+        return None, "google_refresh_token_unavailable"
+    try:
+        refresh = decrypt_refresh_token(ciphertext)
+        tokens = refresh_access_token(
+            refresh_token=refresh,
+            client_id=os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
+            client_secret=os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(),
+        )
+        return tokens["access_token"], None
+    except Exception as exc:
+        app.logger.warning("Google Drive token refresh failed: %s", type(exc).__name__)
+        return None, "google_token_refresh_failed"
+
+
 def _active_gmail_client():
     user_id = session.get("tenant_user_id")
     if session.get("tenant_id") in (None, "legacy") or not user_id:
@@ -1041,6 +1069,17 @@ def init_db(db_path=None):
         init_gmail_access_schema(conn)
         from compliance_audit import init_audit_schema
         init_audit_schema(conn)
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS result_storage_exports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                provider TEXT NOT NULL,
+                object_uri TEXT NOT NULL,
+                actor_user_id TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE(task_id, provider, object_uri)
+            )"""
+        )
 
 
 # ===================== الإعدادات =====================
@@ -3430,6 +3469,135 @@ def file_response(body, mimetype, filename, download):
             "attachment; filename=\"download\"; filename*=UTF-8''" + quote(filename)
         )
     return resp
+
+
+@app.route("/api/tasks/<int:task_id>/storage", methods=["GET", "POST"])
+def result_storage_api(task_id):
+    tenant_id = session.get("tenant_id")
+    if request.method == "GET":
+        drive_ready = False
+        if session.get("tenant_user_id"):
+            with db() as conn:
+                active = get_active_connection(
+                    conn, user_id=session.get("tenant_user_id"), session_state=session,
+                )
+            drive_ready = bool(
+                active and "https://www.googleapis.com/auth/drive.file" in active.get("scopes", [])
+            )
+        subscribed = {
+            item.strip() for item in os.environ.get("MINTORA_GCS_SUBSCRIBED_TENANTS", "").split(",")
+            if item.strip()
+        }
+        return jsonify(
+            local=True, download=True, google_drive=drive_ready,
+            google_cloud_storage=bool(
+                tenant_id in subscribed and os.environ.get("MINTORA_GCS_BUCKET", "").strip()
+            ),
+        )
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "").strip().lower()
+    fmt = str(data.get("format") or "md").strip().lower()
+    formats = {
+        "md": ("md", "text/markdown"),
+        "json": ("json", "application/json"),
+        "html": ("html", "text/html"),
+    }
+    if action not in ("local", "google_drive", "gcs") or fmt not in formats:
+        return jsonify(error="خيار التخزين أو صيغة الملف غير صحيحة."), 400
+    with db() as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            return jsonify(error="المهمة غير موجودة."), 404
+        task = dict(row)
+        office = check_office_exists(conn, desk_id=task["desk_id"]) if task["desk_id"] else None
+    if task.get("stage") != "published" or task.get("approved") != 1:
+        return jsonify(error="لا يمكن حفظ أو مزامنة نتيجة قبل اعتمادها من وكيل Supervisor."), 409
+    structured = load_structured(task, office["specialty"] if office else "")
+    if not structured:
+        return jsonify(error="لا توجد نتيجة معتمدة للتخزين."), 404
+    ext, mimetype = formats[fmt]
+    base = f"نتيجة-{task_id}-{safe_filename(structured.get('title') or task['title'])}"
+    filename = f"{base}.{ext}"
+    if fmt == "md":
+        payload = render_markdown(task, structured).encode("utf-8-sig")
+    elif fmt == "json":
+        payload = json.dumps(structured, ensure_ascii=False, indent=2).encode("utf-8")
+    else:
+        payload = render_html(task, structured).encode("utf-8")
+    storage_dir = tenant_storage_path("outputs")
+    os.makedirs(storage_dir, mode=0o700, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix=".result-export-", suffix="." + ext, dir=storage_dir)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(payload)
+        if action == "local":
+            local_name = f"task-{task_id}-{uuid.uuid4().hex[:10]}.{ext}"
+            local_path = os.path.join(storage_dir, local_name)
+            os.replace(temp_path, local_path)
+            with db() as conn:
+                cur = conn.execute(
+                    """INSERT INTO task_files
+                       (task_id,name,ext,kind,path,source_name,created_at)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (task_id, filename, ext, "document", local_path, "نتيجة معتمدة", now_iso()),
+                )
+                conn.execute(
+                    """INSERT OR IGNORE INTO result_storage_exports
+                       (task_id,provider,object_uri,actor_user_id,created_at)
+                       VALUES(?,?,?,?,?)""",
+                    (task_id, "local", local_path, session.get("tenant_user_id"), now_iso()),
+                )
+                file_id = cur.lastrowid
+            return jsonify(ok=True, provider="local", file_id=file_id, filename=filename), 201
+        if action == "google_drive":
+            access_token, token_error = _active_google_drive_access_token()
+            if not access_token:
+                status = 409 if token_error in (
+                    "google_account_not_connected", "drive_scope_required",
+                    "customer_account_required",
+                ) else 503
+                return jsonify(error="اربط حساب Google وامنحه صلاحية إنشاء ملفات Drive ثم أعد المحاولة.", code=token_error), status
+            from google_drive_adapter import GoogleDriveAdapter
+            adapter = GoogleDriveAdapter(
+                access_token=access_token, temp_root=storage_dir, max_bytes=20 * 1024 * 1024,
+            )
+            uploaded = adapter.upload_file(
+                temp_path, filename=filename, mime_type=mimetype,
+            )
+            object_uri = uploaded.get("webViewLink") or (
+                "https://drive.google.com/file/d/" + uploaded["id"] + "/view"
+            )
+            provider = "google_drive"
+        else:
+            subscribed = {
+                item.strip() for item in os.environ.get("MINTORA_GCS_SUBSCRIBED_TENANTS", "").split(",")
+                if item.strip()
+            }
+            if tenant_id not in subscribed:
+                return jsonify(error="أرشفة Google Cloud Storage متاحة للمشتركين المفعّلين فقط.", code="gcs_subscription_required"), 403
+            bucket_name = os.environ.get("MINTORA_GCS_BUCKET", "").strip()
+            if not bucket_name:
+                return jsonify(error="إعداد حاوية Google Cloud Storage غير مكتمل.", code="gcs_not_configured"), 503
+            from storage_backend import GoogleCloudStorageBackend
+            backend = GoogleCloudStorageBackend(bucket_name)
+            object_uri = backend.upload(
+                tenant_id, f"results/task-{task_id}/{uuid.uuid4().hex}-{filename}", temp_path,
+            )
+            provider = "gcs"
+        with db() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO result_storage_exports
+                   (task_id,provider,object_uri,actor_user_id,created_at)
+                   VALUES(?,?,?,?,?)""",
+                (task_id, provider, object_uri, session.get("tenant_user_id"), now_iso()),
+            )
+        return jsonify(ok=True, provider=provider, uri=object_uri, filename=filename), 201
+    except (OSError, ValueError, RuntimeError, PermissionError) as exc:
+        app.logger.warning("Result storage failed for task %s via %s: %s", task_id, action, type(exc).__name__)
+        return jsonify(error="تعذر حفظ النتيجة في وجهة التخزين المحددة.", code="result_storage_failed"), 502
+    finally:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
 
 
 @app.route("/api/tasks/<int:task_id>/export", methods=["GET"])

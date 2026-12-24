@@ -6,6 +6,7 @@ are recorded only after an authorized platform operator confirms the receipt.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -13,6 +14,12 @@ from datetime import datetime, timezone
 
 
 MAX_LEDGER_AMOUNT = 10**15
+
+
+def _strict_int(value, field_name):
+    if isinstance(value, bool) or not re.fullmatch(r"[0-9]+", str(value or "").strip()):
+        raise ValueError(f"{field_name} must be a whole positive integer")
+    return int(value)
 
 
 class WalletInsufficientBalance(ValueError):
@@ -184,7 +191,7 @@ def platform_wallet_balance(path):
 
 
 def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model=""):
-    units = int(units)
+    units = _strict_int(units, "units")
     tenant_id = str(tenant_id or "").strip()
     reservation_id = str(reservation_id or "").strip()
     if (
@@ -274,7 +281,10 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
             if row["state"] != "submitted":
                 conn.rollback()
                 return False
-            units = int(actual_units if actual_units is not None else row["reserved_units"])
+            units = _strict_int(
+                actual_units if actual_units is not None else row["reserved_units"],
+                "actual_units",
+            )
             if not (0 <= units <= MAX_LEDGER_AMOUNT):
                 conn.rollback()
                 raise ValueError("actual wallet units are outside the supported range")
@@ -329,7 +339,8 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
 
 def record_platform_funding(path, *, transaction_id, idempotency_key, amount_units, amount_minor,
                             currency, receipt_ref, actor_user_id):
-    amount_units, amount_minor = int(amount_units), int(amount_minor)
+    amount_units = _strict_int(amount_units, "amount_units")
+    amount_minor = _strict_int(amount_minor, "amount_minor")
     currency = str(currency or "").strip().upper()
     idempotency_key = str(idempotency_key or "").strip()
     receipt_ref = str(receipt_ref or "").strip()
@@ -386,7 +397,7 @@ def record_platform_funding(path, *, transaction_id, idempotency_key, amount_uni
 
 
 def create_topup_request(path, *, request_id, tenant_id, amount_minor, currency, receipt_ref, requested_by):
-    amount_minor = int(amount_minor)
+    amount_minor = _strict_int(amount_minor, "amount_minor")
     currency = str(currency or "").strip().upper()
     receipt_ref = str(receipt_ref or "").strip()
     request_id = str(request_id or "").strip()
@@ -433,7 +444,7 @@ def list_topup_requests(path, *, tenant_id=None, status=None, limit=100):
 
 
 def approve_topup_request(path, *, request_id, amount_units, idempotency_key, actor_user_id):
-    amount_units = int(amount_units)
+    amount_units = _strict_int(amount_units, "amount_units")
     idempotency_key = str(idempotency_key or "").strip()
     if not (0 < amount_units <= MAX_LEDGER_AMOUNT) or not idempotency_key or len(idempotency_key) > 120:
         raise ValueError("amount_units and idempotency_key are required and length-limited")

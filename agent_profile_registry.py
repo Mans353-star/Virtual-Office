@@ -77,11 +77,13 @@ def _load_profiles_uncached(path: str | Path) -> dict:
     data = json.loads(source.read_text(encoding="utf-8"))
     if data.get("schema_version") != "1.0":
         raise ValueError("Invalid agent profile registry schema")
-    if data.get("office_count") != 14 or data.get("agent_count") != 98 or len(data.get("profiles", [])) != 98:
-        raise ValueError("Exactly 98 agent profiles are required in the legacy registry")
+    declared_count = data.get("agent_count")
+    profiles = data.get("profiles", [])
+    if not isinstance(declared_count, int) or len(profiles) != declared_count:
+        raise ValueError(f"Exactly {declared_count} agent profiles are required in the legacy registry")
     validated = _validate_profiles(data)
-    if validated["office_count"] != 14 or validated["agent_count"] != 98:
-        raise ValueError("Legacy agent profile registry must contain 14 offices and 98 profiles")
+    if data.get("office_count") != validated["office_count"] or declared_count != validated["agent_count"]:
+        raise ValueError("Legacy agent profile registry counts do not match profile data")
     return validated
 
 

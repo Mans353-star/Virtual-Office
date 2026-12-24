@@ -815,6 +815,100 @@ function switchPage(name){
 }
 
 document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
+
+if($("walletRequestTopupBtn")) $("walletRequestTopupBtn").addEventListener("click", async () => {
+  const amount = Number($("walletTopupAmount").value);
+  const currency = $("walletTopupCurrency").value;
+  const receiptRef = $("walletReceiptRef").value.trim();
+  if(!Number.isSafeInteger(amount) || amount <= 0 || !receiptRef){
+    notify("أدخل مبلغ التحويل ومرجع الإيصال أولاً.");
+    return;
+  }
+  try{
+    const result = await api("/api/wallet/topup-requests", {
+      method: "POST",
+      body: JSON.stringify({amount_minor: amount, currency, receipt_ref: receiptRef}),
+    });
+    $("walletTopupAmount").value = "";
+    $("walletReceiptRef").value = "";
+    notify("تم تسجيل طلب الشحن للمراجعة، ولم يتم إضافة رصيد بعد.");
+    await loadAll();
+  }catch(error){ notify(error.message); }
+});
+
+if($("walletPlatformFundBtn")) $("walletPlatformFundBtn").addEventListener("click", async () => {
+  const amountMinor = Number($("walletPlatformFundAmount").value);
+  const amountUnits = Number($("walletPlatformFundUnits").value);
+  const currency = $("walletPlatformFundCurrency").value;
+  const receiptRef = $("walletPlatformFundReceipt").value.trim();
+  const idempotencyKey = $("walletPlatformFundKey").value.trim();
+  if(!Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !Number.isSafeInteger(amountUnits) || amountUnits <= 0 || !receiptRef || !idempotencyKey){
+    notify("أكمل مبلغ الإيداع ووحدات Mintora ومرجع الإيصال ومفتاح منع التكرار.");
+    return;
+  }
+  try{
+    await api("/api/wallet/admin/fund-platform", {
+      method: "POST",
+      body: JSON.stringify({amount_minor: amountMinor, amount_units: amountUnits, currency, receipt_ref: receiptRef, idempotency_key: idempotencyKey}),
+    });
+    notify("تم تسجيل تمويل حساب المنصة بعد إدخال مرجع الإيصال.");
+    await loadAll();
+  }catch(error){ notify(error.message); }
+});
+
+if($("walletAdminTopupRequests")) $("walletAdminTopupRequests").addEventListener("click", async event => {
+  const approve = event.target.closest("[data-wallet-approve]");
+  const reject = event.target.closest("[data-wallet-reject]");
+  if(approve){
+    const id = approve.dataset.walletApprove;
+    const units = Number(document.querySelector(`[data-wallet-units="${id}"]`)?.value);
+    const idempotencyKey = document.querySelector(`[data-wallet-idem="${id}"]`)?.value.trim();
+    if(!Number.isSafeInteger(units) || units <= 0 || !idempotencyKey){
+      notify("حدد وحدات Mintora ومفتاح منع التكرار قبل الاعتماد.");
+      return;
+    }
+    if(!window.confirm("تأكيد تحويل وحدات Mintora من حساب المنصة إلى حساب العميل؟")) return;
+    try{
+      await api("/api/wallet/admin/topup-requests/" + encodeURIComponent(id) + "/approve", {
+        method: "POST",
+        body: JSON.stringify({decision: "approve", amount_units: units, idempotency_key: idempotencyKey}),
+      });
+      notify("تم اعتماد التحويل وتسجيله في دفتر المحفظة.");
+      await loadAll();
+    }catch(error){ notify(error.message); }
+  }else if(reject){
+    const id = reject.dataset.walletReject;
+    if(!window.confirm("تأكيد رفض طلب الشحن؟")) return;
+    try{
+      await api("/api/wallet/admin/topup-requests/" + encodeURIComponent(id) + "/reject", {
+        method: "POST",
+        body: JSON.stringify({reason: "تم رفض الطلب بعد مراجعة مرجع الإيصال."}),
+      });
+      notify("تم رفض طلب الشحن وتسجيل القرار.");
+      await loadAll();
+    }catch(error){ notify(error.message); }
+  }
+});
+
+if($("walletAdminReservations")) $("walletAdminReservations").addEventListener("click", async event => {
+  const release = event.target.closest("[data-wallet-release]");
+  if(!release) return;
+  const id = release.dataset.walletRelease;
+  const reason = document.querySelector(`[data-wallet-release-reason="${id}"]`)?.value.trim();
+  if(!reason){
+    notify("اكتب سبب المراجعة وإثبات عدم الخصم قبل تحرير الحجز.");
+    return;
+  }
+  if(!window.confirm("تحرير الحجز سيعيد وحداته للعميل. لا تؤكد إلا بعد التحقق من عدم خصم المزود.")) return;
+  try{
+    await api("/api/wallet/admin/reservations/" + encodeURIComponent(id) + "/release", {
+      method: "POST",
+      body: JSON.stringify({confirmed_no_charge: true, reason}),
+    });
+    notify("تم تحرير الحجز بعد تأكيد المراجعة.");
+    await loadAll();
+  }catch(error){ notify(error.message); }
+});
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
 if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/summary?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
 if($("usageMonth")) $("usageMonth").addEventListener("change", () => { const month = encodeURIComponent($("usageMonth").value); if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + month; if($("complianceArchiveLink")) $("complianceArchiveLink").href = "/api/admin/compliance/monthly-export?month=" + month; });

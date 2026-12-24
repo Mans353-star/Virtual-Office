@@ -94,6 +94,37 @@ def require_tenant_admin():
     return None
 
 
+@app.after_request
+def audit_api_request(response):
+    """Record authenticated API operations without persisting request bodies or secrets."""
+    if not request.path.startswith("/api/") or not session.get("mintora_authenticated"):
+        return response
+    try:
+        from compliance_audit import append_request_event
+        body = b""
+        if request.mimetype == "application/json" and (request.content_length or 0) <= 1_048_576:
+            body = request.get_data(cache=True)
+        with db() as audit_conn:
+            append_request_event(
+                audit_conn,
+                tenant_id=str(session.get("tenant_id") or "legacy"),
+                actor_user_id=session.get("tenant_user_id"),
+                actor_email=session.get("tenant_email"),
+                actor_role=session.get("tenant_role"),
+                method=request.method,
+                path=request.path,
+                status_code=response.status_code,
+                request_id=str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128],
+                body=body,
+                client_ip=request.remote_addr or "",
+            )
+        response.headers["X-Mintora-Audit-Status"] = "recorded"
+    except Exception:
+        app.logger.exception("تعذر تسجيل حدث تدقيق API للمسار %s", request.path)
+        response.headers["X-Mintora-Audit-Status"] = "failed"
+    return response
+
+
 @app.before_request
 def require_owner_session():
     """Deny access to every private API route unless an owner session is valid."""
@@ -1000,6 +1031,8 @@ def init_db(db_path=None):
             ensure_agents(conn, row["id"])
         init_files_tables(conn)
         init_gmail_access_schema(conn)
+        from compliance_audit import init_audit_schema
+        init_audit_schema(conn)
 
 
 # ===================== الإعدادات =====================

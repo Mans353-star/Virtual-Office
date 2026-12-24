@@ -409,3 +409,33 @@ def test_durable_publication_journal_recovers_after_process_crash(
         assert conn.execute(
             "SELECT COUNT(*) FROM wallet_policy_publication_journal",
         ).fetchone()[0] == 0
+
+
+def test_orphaned_policy_recovery_journal_fails_closed(tmp_path):
+    db = tmp_path / "policy-state.sqlite3"
+    policy_file = tmp_path / "active-policy.json"
+    policy_file.write_text(
+        json.dumps({"version": 3, "policy_version_id": "wallet-policy-v3"}),
+        encoding="utf-8",
+    )
+    create_policy_proposal(
+        {
+            "title": "Journal schema initialization",
+            "summary": "Initialize policy state before injecting an orphan journal row.",
+            "affected_models": ["provider/model"],
+        },
+        "requester",
+        db_path=db,
+    )
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute(
+            """INSERT INTO wallet_policy_publication_journal
+               (publication_id,proposal_id,target_path,previous_policy_bytes,previous_policy_mode,created_at)
+               VALUES('orphan-publication','missing-proposal',?,NULL,384,'2026-12-25T00:00:00+00:00')""",
+            (str(policy_file.resolve()),),
+        )
+        conn.commit()
+
+    with pytest.raises(RuntimeError, match="سجل نشر سياسة غير متسق"):
+        load_active_policy(policy_file, db_path=db)

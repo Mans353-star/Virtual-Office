@@ -326,17 +326,20 @@ function notify(msg){
 
 let csrfToken = "";
 const isTenantAdmin = () => ["owner", "admin", "superadmin"].includes(currentRole);
+const isHR = () => currentRole === "hr";
+const isOfficeAdmin = () => isTenantAdmin() || isHR();
 const canApproveSensitive = () => ["owner", "superadmin"].includes(currentRole);
 function applyRoleUi(){
   const admin = isTenantAdmin();
+  const officeAdmin = isOfficeAdmin();
   const owner = canApproveSensitive();
-  ["reviews", "hr"].forEach(name => {
-    const button = document.querySelector("[data-page='" + name + "']");
-    if(button) button.classList.toggle("hidden", !admin);
-  });
+  const reviewsButton = document.querySelector("[data-page='reviews']");
+  if(reviewsButton) reviewsButton.classList.toggle("hidden", !admin);
+  const hrButton = document.querySelector("[data-page='hr']");
+  if(hrButton) hrButton.classList.toggle("hidden", !officeAdmin);
   const approvalsButton = document.querySelector("[data-page='approvals']");
   if(approvalsButton) approvalsButton.classList.toggle("hidden", !owner);
-  $("addOfficeBtn").hidden = !admin;
+  $("addOfficeBtn").hidden = !officeAdmin;
   $("saveVoiceBtn").hidden = !admin;
   $("voiceText").readOnly = !admin;
 }
@@ -413,12 +416,13 @@ async function loadGmailAccounts(){
 async function loadAll(){
   try{
     const adminAccess = isTenantAdmin();
+    const officeAdminAccess = isOfficeAdmin();
     const [o, t, rv, hr, lp, wallet, m, lg, tl, fl, sk] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
-      adminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
-      adminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
+      officeAdminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
+      officeAdminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
       api("/api/wallet/demo").catch(() => ({enabled: false})),
       api("/api/models"),
       api("/api/log?limit=300"),

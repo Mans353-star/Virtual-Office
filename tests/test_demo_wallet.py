@@ -367,7 +367,9 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     from platform_usage_ledger import record_usage
 
     usage_db = tmp_path / "platform-usage.sqlite3"
+    wallet_db = tmp_path / "customer-wallet.sqlite3"
     monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(usage_db))
+    monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_db))
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
     record_usage(
         usage_db, tenant_id="legacy", task_id=41, agent_role="executor",

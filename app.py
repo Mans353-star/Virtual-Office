@@ -1394,8 +1394,9 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                        task_id=None, agent_role="manager", pre_reserved_id=None):
     """يرجّع (القيمة, الموديل اللي نجح, قائمة المحاولات الفاشلة)."""
     if SANDBOX_MODE:
-        schema_match = re.search(r"رد بـ JSON فقط بالشكل:\\s*(\\{.*?\\})", system, re.S)
-        schema = schema_match.group(1) if schema_match else "{}"
+        schema_marker = "رد بـ JSON فقط بالشكل:"
+        schema_start = system.rfind(schema_marker)
+        schema = system[schema_start + len(schema_marker):].strip().splitlines()[0] if schema_start >= 0 else "{}"
         if "routing_confidence" in schema or "complexity" in schema:
             raw = {"type": "analytical", "complexity": "medium", "routing_confidence": 0.95, "min_score": 80, "brief": {}}
         elif "sections" in schema:

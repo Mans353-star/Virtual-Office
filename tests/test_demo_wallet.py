@@ -419,10 +419,11 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert payload["totals"]["provider_reported_tokens"] == 500
     assert payload["totals"]["provider_reported_mintora_units"] == 580
     assert payload["model_changes_require_general_manager_approval"] is True
-    assert any(
-        item["type"] == "review_low_usage_paid_model" and item["model"] == "gpt-4o-mini"
-        for item in payload["recommendations"]
+    low_use_recommendation = next(
+        item for item in payload["recommendations"]
+        if item["type"] == "review_low_usage_paid_model" and item["model"] == "gpt-4o-mini"
     )
+    assert low_use_recommendation["alternative_candidate"] == "gemini-3.8-flash"
     assert any(
         item["type"] == "most_used_model" and item["provider"] == "gemini"
         for item in payload["recommendations"]

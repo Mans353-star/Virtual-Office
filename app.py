@@ -1946,6 +1946,19 @@ def customer_wallet_summary():
         app.logger.exception("Customer wallet ledger read failed for tenant %s", tenant_id)
         return jsonify(error="تعذر تحميل دفتر المحفظة."), 503
 
+    records = sorted(
+        records,
+        key=lambda item: int(item.get("total_units") or 0),
+        reverse=True,
+    )
+    for rank, item in enumerate(records, 1):
+        item["usage_rank"] = rank
+        item["usage_classification"] = (
+            "الأعلى استهلاكاً" if rank == 1
+            else "ضمن أعلى 3" if rank <= 3
+            else "بقية الاستخدام"
+        )
+
     totals = {
         "provider_reported_tokens": 0,
         "provider_reported_mintora_units": 0,

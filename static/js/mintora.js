@@ -231,6 +231,15 @@ function renderWallet(){
   $("walletTopupRequests").innerHTML = customerTopups.length ? customerTopups.map(item =>
     `<div class="wallet-topup-row"><b>${esc(item.status)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — مرجع: ${esc(item.receipt_ref)}</div>`
   ).join("") : '<div class="wallet-demo-label">لا توجد طلبات شحن مسجلة.</div>';
+  const recommendations = walletSummaryData?.recommendations || [];
+  $("walletRecommendations").innerHTML = recommendations.length
+    ? `<h4>مراجعة الاستخدام والتوصيات</h4>` + recommendations.map(item =>
+        `<div class="wallet-topup-row"><b>${esc(item.model)}</b> — ${format(item.calls)} استدعاء — ${format(item.tokens)} توكنز — ${Number(item.cost_usd || 0).toFixed(6)} USD
+          <div class="hint">${esc(item.message)}</div>
+          <div class="hint">أي تغيير موديل أو خطة يحتاج موافقة المدير العام؛ لا يوجد تبديل تلقائي.</div>
+        </div>`
+      ).join("")
+    : '<div class="wallet-demo-label">لا توجد توصيات تغيير بناءً على بيانات هذه الفترة.</div>';
   const pendingReservations = walletSummaryData?.wallet_reservations || [];
   $("walletPendingReservations").innerHTML = pendingReservations.length ? `<h4>حجوزات قيد المراجعة</h4>` + pendingReservations.map(item =>
     `<div class="wallet-topup-row">${format(item.reserved_units)} وحدة Mintora — ${esc(item.state)} — ${esc(item.model || "")}</div>`

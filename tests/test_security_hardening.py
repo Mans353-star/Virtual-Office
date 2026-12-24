@@ -274,3 +274,13 @@ def test_upload_enforces_aggregate_size_limit_before_saving_any_file(secured_cli
     assert response.status_code == 413
     with mintora_app.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0] == 0
+
+
+def test_html_content_security_policy_blocks_inline_scripts_and_styles(secured_client):
+    client, _headers = secured_client
+    response = client.get("/", headers={"Host": "127.0.0.1"})
+    assert response.status_code == 200
+    policy = response.headers.get("Content-Security-Policy", "")
+    assert "script-src 'self'" in policy
+    assert "style-src 'self'" in policy
+    assert "'unsafe-inline'" not in policy

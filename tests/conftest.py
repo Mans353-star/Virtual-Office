@@ -1,5 +1,12 @@
 """Shared test isolation defaults for Mintora."""
+import os
+
 import pytest
+
+# Set the environment before test modules import app.py.
+os.environ.setdefault("MINTORA_ENV", "test")
+os.environ.setdefault("MINTORA_WALLET_LEDGER_REQUIRED", "false")
+os.environ.setdefault("MINTORA_WALLET_PREFLIGHT_REQUIRED", "false")
 
 
 @pytest.fixture(autouse=True)

@@ -165,6 +165,7 @@ async function loadAll(){
     officeLogicProfiles = lp.profiles || [];
     walletData = wallet;
     catalog = m.models;
+    renderTaskModelOptions($("modelSelect")?.value || "");
     logs = lg.events;
     toolsBy = tl.tools;
     files = fl;
@@ -469,6 +470,30 @@ $("officeGrid").addEventListener("click", async e => {
 });
 
 // ---------- المهام ----------
+function renderTaskModelOptions(preferredModel = ""){
+  const provider = $("providerSelect").value;
+  const options = catalog.filter(item => item.provider === provider);
+  $("modelSelect").innerHTML = options.map(item =>
+    `<option value="${esc(item.model)}">${esc(item.label || item.model)}</option>`
+  ).join("");
+  if(preferredModel && options.some(item => item.model === preferredModel)){
+    $("modelSelect").value = preferredModel;
+  }else if(options.length){
+    $("modelSelect").value = options[0].model;
+  }
+}
+
+function syncTaskModelFromTarget(){
+  const deskId = $("taskDesk").value;
+  let office = offices.find(item => Number(item.id) === Number(deskId));
+  if(!office && $("taskSkill").value){
+    const selectedSkill = skills.find(item => item.id === $("taskSkill").value);
+    if(selectedSkill) office = offices.find(item => item.slug === selectedSkill.office || item.specialty === selectedSkill.office);
+  }
+  $("providerSelect").value = office?.provider || "gemini";
+  renderTaskModelOptions(office?.model || "");
+}
+
 function openTaskModal(deskId = ""){
   $("taskText").value = "";
   $("taskFiles").value = "";
@@ -478,9 +503,16 @@ function openTaskModal(deskId = ""){
     `<option value="">يوجّه المدير تلقائياً</option>` +
     offices.map(o => `<option value="${o.id}">${esc(o.specialty)} (#${o.id})</option>`).join("");
   $("taskDesk").value = deskId;
+  syncTaskModelFromTarget();
   $("taskModal").classList.add("show");
   $("taskText").focus();
 }
+
+$("providerSelect").addEventListener("change", () => renderTaskModelOptions());
+$("taskDesk").addEventListener("change", syncTaskModelFromTarget);
+$("taskSkill").addEventListener("change", () => {
+  if(!$("taskDesk").value) syncTaskModelFromTarget();
+});
 
 $("newTaskBtn").addEventListener("click", () => openTaskModal(""));
 
@@ -517,6 +549,7 @@ $("sendTaskBtn").addEventListener("click", async () => {
       body: JSON.stringify({
         description: preflightDescription,
         provider: $("providerSelect").value,
+        model: $("modelSelect").value,
         desk_id: deskId ? Number(deskId) : null,
         skill: skill || null,
       }),
@@ -555,14 +588,14 @@ $("sendTaskBtn").addEventListener("click", async () => {
     if(deskId || skill){
       await api("/api/tasks", {
         method: "POST",
-        body: JSON.stringify({description: preflightDescription, desk_id: deskId ? Number(deskId) : null, attachment_ids, skill: skill || null, wallet_quote_id: walletQuoteId}),
+        body: JSON.stringify({description: preflightDescription, desk_id: deskId ? Number(deskId) : null, attachment_ids, skill: skill || null, provider: $("providerSelect").value, model: $("modelSelect").value, wallet_quote_id: walletQuoteId}),
       });
       $("taskModal").classList.remove("show");
       notify("اتبعتت المهمة للمكتب مباشرة.");
     }else{
       const data = await api("/api/manager/route", {
         method: "POST",
-        body: JSON.stringify({task: preflightDescription, provider: $("providerSelect").value, attachment_ids, wallet_quote_id: walletQuoteId}),
+        body: JSON.stringify({task: preflightDescription, provider: $("providerSelect").value, model: $("modelSelect").value, attachment_ids, wallet_quote_id: walletQuoteId}),
       });
       $("taskModal").classList.remove("show");
       if(data.desk_id){
@@ -606,7 +639,7 @@ $("tasksGrid").addEventListener("click", async e => {
       if(!existingTask) throw new Error("المهمة غير موجودة في القائمة الحالية.");
       const preflight = await api("/api/wallet/preflight", {
         method:"POST",
-        body:JSON.stringify({description:existingTask.description, desk_id:existingTask.desk_id}),
+        body:JSON.stringify({description:existingTask.description, desk_id:existingTask.desk_id, provider:existingTask.provider, model:existingTask.model}),
       });
       let walletQuoteId = null;
       if(preflight.enabled){

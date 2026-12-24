@@ -371,3 +371,53 @@ def test_legacy_reservations_migrate_as_charged_not_refunded(budget_client, tmp_
         assert row["state"] == "charged"
     finally:
         mintora_app.DB_PATH = original_db_path
+
+
+
+def test_manager_task_persists_customer_selected_model(budget_client, monkeypatch):
+    calls = []
+
+    def provider(system, user, model=None, max_output_tokens=None):
+        calls.append(model)
+        return '{"desk_id": 2, "unclassified": false, "reason": "test routing"}'
+
+    monkeypatch.setitem(mintora_app.PROVIDERS, "gemini", provider)
+    monkeypatch.setattr(mintora_app, "AUTO_RUN", False)
+    response = budget_client.post(
+        "/api/manager/route",
+        json={"task": "اختبار اختيار موديل المهمة", "provider": "gemini", "model": "gemini-3.6-flash"},
+        headers={"Host": "127.0.0.1", "X-CSRF-Token": budget_client._mintora_test_csrf},
+    )
+    assert response.status_code == 200
+    assert calls == ["gemini-3.6-flash"]
+    task_id = response.get_json()["task_id"]
+    task = next(
+        item for item in budget_client.get("/api/tasks").get_json()["tasks"]
+        if item["id"] == task_id
+    )
+    assert task["provider"] == "gemini"
+    assert task["model"] == "gemini-3.6-flash"
+
+
+def test_direct_office_task_persists_customer_selected_model(budget_client, monkeypatch):
+    monkeypatch.setattr(mintora_app, "AUTO_RUN", False)
+    with mintora_app.db() as conn:
+        office_id = conn.execute("SELECT id FROM offices ORDER BY id LIMIT 1").fetchone()["id"]
+    response = budget_client.post(
+        "/api/tasks",
+        json={
+            "description": "اختبار موديل مباشر",
+            "desk_id": office_id,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+        },
+        headers={"Host": "127.0.0.1", "X-CSRF-Token": budget_client._mintora_test_csrf},
+    )
+    assert response.status_code == 201
+    task_id = response.get_json()["task_id"]
+    task = next(
+        item for item in budget_client.get("/api/tasks").get_json()["tasks"]
+        if item["id"] == task_id
+    )
+    assert task["provider"] == "openai"
+    assert task["model"] == "gpt-4o-mini"

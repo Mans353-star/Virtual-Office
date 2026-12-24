@@ -184,7 +184,7 @@ function renderWallet(){
     return;
   }
   panel.classList.remove("hidden");
-  const format = value => Number(value || 0).toLocaleString("en-US") + " توكن";
+  const format = value => Number(value || 0).toLocaleString("en-US") + " وحدة Mintora";
   $("walletBalance").textContent = format(walletData.balance);
   $("walletTopup").textContent = format(walletData.total_topup);
   $("walletSpent").textContent = format(walletData.total_spent);

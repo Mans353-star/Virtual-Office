@@ -205,6 +205,11 @@ def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None
                VALUES(?,?,?,?,?,?,'pending',?,?)""",
             (str(reservation_id), str(tenant_id), task_id, str(agent_role), str(model), units, now, now),
         )
+        conn.execute(
+            """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)
+               VALUES(?,'wallet_units_reserved','system',?,?)""",
+            (str(tenant_id), f"{reservation_id}:{units}:{model}", now),
+        )
         conn.commit()
     return str(reservation_id)
 
@@ -236,10 +241,20 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
                 "UPDATE wallet_reservations SET state='submitted',updated_at=? WHERE reservation_id=?",
                 (now, str(reservation_id)),
             )
+            conn.execute(
+                """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)
+                   VALUES(?,'wallet_reservation_submitted','system',?,?)""",
+                (row["tenant_id"], str(reservation_id), now),
+            )
         elif state == "released":
             conn.execute(
                 "UPDATE wallet_reservations SET state='released',updated_at=? WHERE reservation_id=?",
                 (now, str(reservation_id)),
+            )
+            conn.execute(
+                """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)
+                   VALUES(?,'wallet_reservation_released','system',?,?)""",
+                (row["tenant_id"], str(reservation_id), now),
             )
         else:
             if row["state"] != "submitted":
@@ -273,6 +288,11 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
             conn.execute(
                 "UPDATE wallet_reservations SET state='settled',actual_units=?,usage_source=?,updated_at=? WHERE reservation_id=?",
                 (units, str(usage_source), now, str(reservation_id)),
+            )
+            conn.execute(
+                """INSERT INTO wallet_events(transaction_id,tenant_id,event_type,actor_user_id,details,created_at)
+                   VALUES(?,?,'wallet_usage_settled','system',?,?)""",
+                (transaction_id, tenant_id, f"units={units};source={usage_source}", now),
             )
         conn.commit()
     return True

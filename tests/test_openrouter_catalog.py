@@ -57,3 +57,4 @@ def test_fetch_openrouter_catalog_filters_and_sorts_free_first():
     assert [item["model"] for item in first] == ["vendor/free:free", "vendor/paid"]
     assert second == first
     assert len(calls) == 1
+    assert first[0]["pricing_retrieved_at"]

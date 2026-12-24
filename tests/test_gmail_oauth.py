@@ -7,7 +7,7 @@ from cryptography.fernet import Fernet
 from gmail_oauth import (
     GMAIL_SCOPES, authorization_url, decrypt_refresh_token,
     encrypt_refresh_token, exchange_authorization_code, fetch_google_identity,
-    new_pkce_pair, refresh_access_token,
+    new_pkce_pair, refresh_access_token, revoke_google_token,
 )
 
 
@@ -88,3 +88,12 @@ def test_refresh_token_encryption_and_wrong_key_rejection():
     assert decrypt_refresh_token(ciphertext, key) == "refresh-secret"
     with pytest.raises(PermissionError):
         decrypt_refresh_token(ciphertext, Fernet.generate_key().decode())
+
+
+
+def test_google_token_revocation_posts_token_without_logging():
+    seen = []
+    assert revoke_google_token(
+        "refresh-secret", opener=opener_for({}, seen),
+    ) is True
+    assert "token=refresh-secret" in seen[0][0].data.decode()

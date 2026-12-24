@@ -27,3 +27,20 @@ def test_task_specific_model_overrides_office_default():
     assert mintora_app.get_task_ai_target(conn, 17, office) == ("openai", "gpt-4o-mini")
     assert mintora_app.get_task_ai_target(conn, 18, office) == ("gemini", "gemini-3.8-flash")
     conn.close()
+
+
+
+def test_customer_model_catalog_contains_only_priced_models():
+    card = mintora_app.load_rate_card()
+    pricing_date = "2026-12-24"
+    catalog = mintora_app.model_catalog()
+    assert catalog
+    for item in catalog:
+        result = mintora_app.calculate_usage_pricing(
+            provider=item["provider"], model=item["model"],
+            input_tokens=1, output_tokens=1,
+            occurred_on=pricing_date, rate_card=card,
+        )
+        assert result["pricing_status"] == "priced"
+        assert item["pricing_status"] == "priced"
+    assert not any(item["model"] == "gemini-2.5-pro" for item in catalog)

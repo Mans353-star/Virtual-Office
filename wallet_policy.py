@@ -69,6 +69,7 @@ def load_active_policy(path=None):
         raise ValueError("ملف السياسة التجارية الخارجي غير صالح أو غير قابل للقراءة.") from exc
     if not isinstance(data, dict) or not isinstance(data.get("version"), int):
         raise ValueError("بنية ملف السياسة التجارية غير صالحة.")
+    data.setdefault("policy_version_id", f"wallet-policy-v{data['version']}")
     return {"configured": True, **data, "status": "active"}
 
 
@@ -205,6 +206,7 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
             policy = {
                 **payload,
                 "version": version,
+                "policy_version_id": f"wallet-policy-v{version}-{uuid4().hex[:12]}",
                 "approved_by": actor,
                 "approved_at": _now(),
                 "source": "general_manager_approval",

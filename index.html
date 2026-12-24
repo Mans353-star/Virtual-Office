@@ -11,12 +11,12 @@
 <section id="login" class="login">
   <div class="login-card">
     <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
-    <h1 style="font-size:18px;margin:6px 0">حساب MINTORA</h1>
+    <h1 class="login-title">حساب MINTORA</h1>
     <p class="hint">سجّل الدخول إلى مساحة العمل الخاصة بحسابك.</p>
     <form id="loginForm">
       <div class="field"><label for="username">البريد الإلكتروني أو اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
       <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
-      <button class="primary" style="width:100%">دخول</button>
+      <button class="primary full-width">دخول</button>
     </form>
   </div>
 </section>
@@ -71,8 +71,8 @@
     </section>
     <section id="approvals" class="page">
       <div class="panel">
-        <div class="toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <h3 style="margin:0">قرارات تحتاج موافقة بشرية</h3>
+        <div class="toolbar toolbar--responsive">
+          <h3 class="heading-reset">قرارات تحتاج موافقة بشرية</h3>
           <button class="secondary" id="refreshApprovalsBtn" type="button">↻ تحديث</button>
         </div>
         <p class="hint">الموافقة هنا لا تعني نشرًا خارجيًا تلقائيًا؛ كل قرار يخص نطاق المهمة المسجل.</p>
@@ -81,15 +81,15 @@
     </section>
     <section id="mail" class="page">
       <div class="panel">
-        <div class="toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <h3 style="margin:0">صندوق Gmail</h3>
+        <div class="toolbar toolbar--responsive">
+          <h3 class="heading-reset">صندوق Gmail</h3>
           <button class="secondary" id="gmailRefreshBtn" type="button">↻ تحديث الرسائل</button>
         </div>
         <p class="hint">يعرض هذا الصندوق رسائل الحساب النشط فقط. تغيير الحساب يتم من الإعدادات، ولا تظهر هنا الحسابات المخفية.</p>
         <div id="gmailInboxList" class="grid"><div class="empty">اختر حساب Gmail نشطًا من الإعدادات.</div></div>
       </div>
       <div class="panel">
-        <h3 style="margin-top:0">الرسالة والرد</h3>
+        <h3 class="heading-top-reset">الرسالة والرد</h3>
         <div id="gmailMessagePreview" class="hint">اختر رسالة لعرضها.</div>
         <div class="field"><label for="gmailReplyTo">عنوان المستلم</label><input id="gmailReplyTo" type="email" placeholder="recipient@example.com"></div>
         <div class="field"><label for="gmailReplyBody">نص الرد</label><textarea id="gmailReplyBody" rows="5" maxlength="50000" placeholder="اكتب الرد أو عدّل النص المقترح..."></textarea></div>
@@ -102,19 +102,19 @@
     </section>
     <section id="settings" class="page">
       <div class="panel">
-        <h3 style="margin-top:0">حسابات Gmail والخصوصية</h3>
+        <h3 class="heading-top-reset">حسابات Gmail والخصوصية</h3>
         <p class="hint">كل حساب بريد يكون منفصلًا. الحساب الخاص لا يظهر إلا لمالكه، والحساب المشترك لا يظهر إلا للمستخدمين الذين يمنحهم المالك صلاحية صريحة. تبديل الحساب يغيّر الحساب النشط لهذه الجلسة فقط.</p>
-        <div style="margin:10px 0"><button class="primary" id="gmailConnectBtn" type="button">＋ ربط حساب Gmail</button></div>
+        <div class="section-gap"><button class="primary" id="gmailConnectBtn" type="button">＋ ربط حساب Gmail</button></div>
         <div id="gmailAccountsPanel" class="hint">جاري تحميل حسابات البريد...</div>
         <p class="hint">ربط Google OAuth الفعلي يحتاج إعداد تطبيق Google وموافقة الصلاحيات؛ لن نعرض أي حساب قبل ربطه ومنح المستخدم حق الوصول إليه.</p>
       </div>
       <div class="panel">
-        <h3 style="margin-top:0">المظهر والشعار</h3>
+        <h3 class="heading-top-reset">المظهر والشعار</h3>
         <p class="hint">اختار هوية MINTORA اللي تناسبك. الشعار والألوان بيتبدّلوا مع بعض وبيتحفظوا على جهازك.</p>
         <div class="themes">
           <div class="theme-card" data-theme-pick="light" role="button" tabindex="0"><div class="pv l"><img src="/static/mintora-logo-light.jpg" alt=""><b>MINTORA</b></div><strong>فاتح</strong><div class="hint">كريمي وذهبي مع لمسة أزرق</div></div>
           <div class="theme-card" data-theme-pick="dark" role="button" tabindex="0"><div class="pv d"><img src="/static/mintora-logo-dark.jpg" alt=""><b>MINTORA</b></div><strong>داكن</strong><div class="hint">أسود وذهبي مع لمسة أزرق</div></div>
-          <div class="theme-card" data-theme-pick="auto" role="button" tabindex="0"><div class="pv" style="background:linear-gradient(90deg,#F7EFE2 50%,#05070C 50%)"><b style="color:#C9953F">MINTORA</b></div><strong>تلقائي</strong><div class="hint">حسب إعداد جهازك (فاتح نهاراً/داكن ليلاً)</div></div>
+          <div class="theme-card" data-theme-pick="auto" role="button" tabindex="0"><div class="pv theme-preview-split"><b class="brand-accent">MINTORA</b></div><strong>تلقائي</strong><div class="hint">حسب إعداد جهازك (فاتح نهاراً/داكن ليلاً)</div></div>
         </div>
       </div>
     </section>
@@ -125,7 +125,7 @@
         <button class="primary" id="saveVoiceBtn">حفظ أسلوبي</button>
       </div>
     </section>
-    <section id="log" class="page"><div class="toolbar"><select id="logTask" style="padding:8px;border:1px solid var(--line);border-radius:8px"></select></div><div class="panel" id="logList"></div></section>
+    <section id="log" class="page"><div class="toolbar"><select id="logTask" class="select-control"></select></div><div class="panel" id="logList"></div></section>
     <section id="reviews" class="page"><div id="reviewsList"></div></section>
     <section id="hr" class="page"><div id="hrList"></div></section>
   </main>
@@ -145,7 +145,7 @@
   <div class="field"><label for="taskFiles">ملفات (اختياري): md, json, txt, csv, pdf, docx, صور, فيديو, صوت...</label><input type="file" id="taskFiles" multiple><div class="hint">النتيجة بتنزل بنفس الصيغة: PDF يطلع Word، صورة PNG/JPG، فيديو MP4، صوت MP3، والنصوص بنفس الامتداد. تعديل الصور والفيديو والصوت في مكتب المونتاج.</div></div>
   <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label><select id="providerSelect"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option></select></div>
   <div class="modal-actions"><button class="primary" id="sendTaskBtn">إرسال للمدير</button><button class="secondary" data-close="taskModal">إلغاء</button></div>
-  <div id="taskResult" class="hint" style="margin-top:10px"></div>
+  <div id="taskResult" class="hint task-result"></div>
 </div></div>
 <div id="toast" class="toast" role="status"></div>
 

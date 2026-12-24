@@ -6508,6 +6508,8 @@ def run_tests():
             "type": "coding", "complexity": "medium",
             "brief": {r: "تعليمة " + r for r in ("analyst", "research", "executor", "monitor", "reporter", "communicator")},
             "output": "مخرج تجريبي", "passed": True, "score": 88, "issues": "ممتاز",
+            "hallucination_flag": False, "critical_error": False,
+            "evidence": "تم فحص الاتساق ولم يظهر ادعاء غير مدعوم أو خطأ حرج في بيانات الاختبار.",
             "title": "تقرير تجريبي", "summary": "ملخص", "sections": [{"heading": "قسم", "body": "محتوى"}],
             "headline": "تم", "message": "رسالة", "approved": True, "notes": "اعتماد",
             "references_used": [ref_id for ref_id in ("ffmpeg-docs", "python-docs", "flask-docs", "pytest-docs", "owasp-asvs", "quality-pytest", "quality-owasp") if f"- {ref_id}:" in system][:1],

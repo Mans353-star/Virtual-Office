@@ -42,3 +42,8 @@ The shared OpenRouter free-request allocator, provider call adapter, approved Mi
 - OpenRouter and OmniRoute live task execution remain fail-closed until the General Manager approves a Mintora tariff, the rate card contains an applicable model rate, the billing/settlement integration is enabled, and the tenant has accepted that policy. A provider catalog price alone never enables execution.
 - Every confirmed task pins an immutable policy version identifier and a copy of the Mintora rate-card version in the tenant task database. Wallet reservations and provider usage events retain that policy version identifier.
 - Provider API keys are never written to the policy JSON or the wallet policy SQLite database.
+
+
+## Commercial inputs awaiting owner approval
+
+The policy schema can record `usd_to_mintora_units_rate` and `service_margin_percent`, but both default to null. No conversion rate, margin, customer tariff, or wallet deduction is inferred from OpenRouter's provider prices. Approving a proposal writes an immutable policy version, but `pricing_application_enabled` remains false until the pricing engine and settlement path have been validated against that exact version.

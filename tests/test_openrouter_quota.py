@@ -79,3 +79,25 @@ def test_zero_provider_capacity_fails_closed(tmp_path):
     )
     assert result["state"] == "disabled"
     assert result["allocated"] is False
+
+
+
+def test_submitted_quota_request_cannot_be_retried_or_reallocated(tmp_path):
+    path = tmp_path / "wallet-policy.sqlite3"
+    first = reserve_daily_free_request(
+        "tenant-a", "request-a", 1, quota_day="2026-12-24", path=path,
+    )
+    assert first["allocated"]
+    assert transition_daily_free_request(
+        "tenant-a", "request-a", "submitted",
+        quota_day="2026-12-24", capacity=1, path=path,
+    )
+    retry = reserve_daily_free_request(
+        "tenant-a", "request-a", 1, quota_day="2026-12-24", path=path,
+    )
+    assert retry["state"] == "submitted"
+    assert retry["allocated"] is False
+    other = reserve_daily_free_request(
+        "tenant-b", "request-b", 1, quota_day="2026-12-24", path=path,
+    )
+    assert other["state"] == "pending"

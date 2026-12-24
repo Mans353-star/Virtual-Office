@@ -81,6 +81,10 @@ def test_revocation_invalidates_existing_session_selection(conn):
     assert revoke_connection(conn, connection_id=connection_id, actor_user_id="owner")
     assert get_active_connection(conn, user_id="owner", session_state=state) is None
     assert "active_gmail_connection_id" not in state
+    row = conn.execute(
+        "SELECT refresh_token_ciphertext FROM gmail_connections WHERE id=?", (connection_id,)
+    ).fetchone()
+    assert bytes(row["refresh_token_ciphertext"]) == b""
 
 
 def test_access_revocation_is_immediate(conn):

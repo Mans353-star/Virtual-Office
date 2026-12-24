@@ -66,6 +66,8 @@ python compliance_audit.py --month 2026-12
 - `deploy/mintora-compliance-export.service` إلى `/etc/systemd/system/`
 - `deploy/mintora-compliance-export.timer` إلى `/etc/systemd/system/`
 
+قبل التفعيل، تأكد أن حساب النظام `mintora` موجود ويستطيع قراءة قواعد بيانات العملاء وكتابة مجلد المركز المحلي. إذا كان اسم مستخدم تشغيل التطبيق مختلفاً، عدّل `User` و`Group` و`ReadWritePaths` في ملف الخدمة وفق صلاحيات أقل امتيازاً، ولا تشغّل خدمة التصدير بصلاحيات root لمجرد تجاوز مشكلة صلاحيات.
+
 ثم نفّذ:
 
 ```bash

@@ -35,6 +35,7 @@ from mintora_tenants import (
     list_tenants, set_tenant_status, reset_user_password, change_user_password,
     list_tenant_users, create_tenant_user, set_tenant_user_status,
 )
+from upload_scanner import scan_uploaded_file
 from mintora_security import (
     install_security, upload_content_problem, login_is_blocked,
     record_login_failure, clear_login_failures,
@@ -4450,6 +4451,14 @@ def upload_files():
             continue
         path = os.path.join(upload_dir, uuid.uuid4().hex + "." + ext)
         f.save(path)
+        scan_result = scan_uploaded_file(path)
+        if not scan_result["clean"]:
+            try:
+                os.remove(path)
+            except OSError:
+                app.logger.exception("Failed to remove rejected upload")
+            errors.append(f"{name}: {scan_result['error']}")
+            continue
         with db() as conn:
             cur = conn.execute(
                 "INSERT INTO attachments (task_id, name, ext, kind, path, size, created_at) VALUES (NULL, ?, ?, ?, ?, ?, ?)",

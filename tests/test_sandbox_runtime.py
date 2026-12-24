@@ -90,3 +90,41 @@ def test_sandbox_status_never_returns_demo_passwords():
 
     status = sandbox_status()
     assert "password" not in json.dumps(status).lower()
+
+
+def test_sandbox_hr_login_receives_scoped_hr_session_role(tmp_path, monkeypatch):
+    import app as mintora_app
+    import mintora_security
+    import sandbox_runtime
+
+    registry = tmp_path / "auth-registry.sqlite3"
+    tenants = tmp_path / "auth-tenants"
+    monkeypatch.setattr(sandbox_runtime, "_SANDBOX_TENANT_ID", None)
+    monkeypatch.setattr(sandbox_runtime, "_SANDBOX_ACCOUNTS", ())
+    monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(registry))
+    monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tenants))
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(tmp_path / "legacy.sqlite3"))
+    monkeypatch.setattr(mintora_app, "OFFICES_CONFIG", str(tmp_path / "offices.json"))
+    monkeypatch.setattr(mintora_app, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(mintora_app, "OUTPUT_DIR", str(tmp_path / "outputs"))
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate.sqlite3"))
+    monkeypatch.setattr(mintora_app.app.config, "TESTING", True)
+
+    accounts = seed_sandbox_workspace(
+        registry, tenants, mintora_app.init_db,
+        environ={"MINTORA_SANDBOX_ACTIVE": "1"},
+    )
+    hr = next(item for item in accounts if item["role"] == "hr")
+    with mintora_app.app.test_client() as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"username": hr["email"], "password": hr["password"]},
+            headers={"Host": "127.0.0.1"},
+        )
+        assert login.status_code == 200
+        session = client.get(
+            "/api/auth/session", headers={"Host": "127.0.0.1"},
+        ).get_json()
+        assert session["authenticated"] is True
+        assert session["role"] == "hr"

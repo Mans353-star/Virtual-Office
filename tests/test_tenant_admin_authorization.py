@@ -204,3 +204,30 @@ def test_admin_cannot_manually_mark_task_done_outside_pipeline(api_client):
     )
     assert response.status_code == 403
     assert response.get_json()["code"] == "pipeline_owned_status"
+
+
+def test_hr_role_can_manage_offices_without_general_admin_privileges(api_client):
+    set_role(api_client, "hr")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    assert api_client.get("/api/hr/requests", headers=headers).status_code == 200
+    assert api_client.get("/api/office-logic/profiles", headers=headers).status_code == 200
+    created = api_client.post(
+        "/api/offices",
+        json={"specialty": "مكتب HR تجريبي", "slug": "hr_demo_office"},
+        headers=headers,
+    )
+    assert created.status_code == 201
+    office_id = created.get_json()["id"]
+    bound = api_client.put(
+        f"/api/offices/{office_id}/logic",
+        json={"profile_office_id": "content_creation"},
+        headers=headers,
+    )
+    assert bound.status_code == 200
+    assert api_client.get("/api/manager/reviews", headers=headers).status_code == 403
+    assert api_client.post(
+        "/api/voice", json={"text": "غير مسموح"}, headers=headers,
+    ).status_code == 403
+    assert api_client.delete(
+        "/api/tasks/1", headers=headers,
+    ).status_code == 403

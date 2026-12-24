@@ -5812,11 +5812,11 @@ def run_tests():
         assert heuristic_profile("حلل " + "كلمة " * 120)["complexity"] == "high"
         office = {"provider": "gemini", "model": "gemini-3.5-flash"}
         _, chain = pick_models("executor", {"type": "coding", "complexity": "high"}, office)
-        assert chain[0] == "gemini-3.8-flash" and len(chain) == len(set(chain)) == 9
+        assert chain == ["gemini-3.5-flash"]
         _, chain = pick_models("communicator", {"type": "coding", "complexity": "high"}, office)
-        assert chain[0] in TIERS["fast"]
+        assert chain == ["gemini-3.5-flash"]
         _, chain = pick_models("monitor", {"type": "general", "complexity": "medium"}, office, avoid=("gemini-3.5-flash",))
-        assert chain[0] == "gemini-3.6-flash"
+        assert chain == ["gemini-3.5-flash"]
 
         # --- التوجيه التلقائي + توثيق الوصول ---
         res = client.post("/api/manager/route", json={"task": "بناء واجهة API بنظام بايثون", "provider": "mock_software"})
@@ -5857,7 +5857,7 @@ def run_tests():
         names = [e["event"] for e in log]
         assert "plan" in names and names[-1] == "published"
         assert len({e["actor"] for e in log if e["event"] == "agent_finished"}) == 8
-        assert len(set(used_models)) >= 2  # موديلات مختلفة حسب الدور
+        assert set(used_models) == {"gemini-3.8-flash"}  # موديل واحد ثابت لكل أدوار المهمة
 
         # --- العرض والتنزيل ---
         view = client.get(f"/api/tasks/{first_task}/export?format=html")
@@ -5869,11 +5869,11 @@ def run_tests():
         assert client.get("/api/export/office/2").status_code == 200
         assert client.get(f"/api/tasks/{esc_task}/export?format=md").status_code == 404
 
-        # --- تبديل تلقائي لو موديل وقع (الحصة خلصت) ---
+        # --- فشل الموديل المحدد يوقف المهمة دون تبديل تلقائي ---
         COOLDOWNS.clear()
 
         def flaky(system, user, model=None, files=None):
-            if model == "gemini-3.5-flash":
+            if model == "gemini-3.8-flash":
                 raise RuntimeError("429 RESOURCE_EXHAUSTED quota")
             return fake_all(system, user, model)
 
@@ -5882,9 +5882,9 @@ def run_tests():
             r = client.post(f"/api/tasks/{first_task}/run", json={"wait": True})
         finally:
             PROVIDERS["gemini"] = orig_gemini
-        assert r.status_code == 200
+        assert r.status_code == 502
         names = [e["event"] for e in client.get(f"/api/tasks/{first_task}/log").get_json()["events"]]
-        assert "model_switched" in names and get_task(first_task)["stage"] == "published"
+        assert "model_switched" not in names and get_task(first_task)["stage"] == "failed"
 
         # --- لو كل الموديلات وقعت: فشل واضح ويتسجل ---
         COOLDOWNS.clear()

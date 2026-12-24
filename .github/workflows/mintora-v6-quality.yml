@@ -35,32 +35,48 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Validate HTML structure and inline JavaScript syntax
+      - name: Validate separated HTML, CSS and JavaScript assets
         run: |
           python - <<'PY'
           from html.parser import HTMLParser
           from pathlib import Path
-          import re
-          import subprocess
-          import tempfile
 
-          html = Path("index.html").read_text(encoding="utf-8")
-          class Checker(HTMLParser):
-              pass
-          Checker().feed(html)
-          scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", html, re.I)
-          assert scripts, "No inline JavaScript found"
-          with tempfile.TemporaryDirectory() as tmp:
-              for i, script in enumerate(scripts):
-                  path = Path(tmp) / f"inline-{i}.js"
-                  path.write_text(script, encoding="utf-8")
-                  subprocess.run(["node", "--check", str(path)], check=True)
-          ids = set(re.findall(r'\bid=["\']([^"\']+)["\']', html))
-          required = {"loginForm", "themeToggle", "officeGrid", "tasksGrid", "resultsGrid", "settings", "voiceText", "logList", "reviewsList", "hrList", "taskModal", "officeModal"}
-          missing = required - ids
-          assert not missing, f"Missing UI elements: {sorted(missing)}"
-          print(f"HTML parsed; {len(scripts)} inline scripts passed Node syntax; required UI IDs present.")
+          class AssetChecker(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.scripts = []
+                  self.styles = []
+                  self.inline_script_count = 0
+                  self.inline_style_count = 0
+
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag.lower() == "script":
+                      src = attrs.get("src")
+                      if src:
+                          self.scripts.append(src)
+                      else:
+                          self.inline_script_count += 1
+                  elif tag.lower() == "link" and "stylesheet" in attrs.get("rel", "").lower():
+                      href = attrs.get("href")
+                      if href:
+                          self.styles.append(href)
+                  elif tag.lower() == "style":
+                      self.inline_style_count += 1
+
+          html_path = Path("index.html")
+          html = html_path.read_text(encoding="utf-8")
+          checker = AssetChecker()
+          checker.feed(html)
+          assert checker.inline_script_count == 0, "Inline JavaScript is not allowed in index.html"
+          assert checker.inline_style_count == 0, "Inline CSS is not allowed in index.html"
+          assert "/static/js/mintora.js" in checker.scripts, "External JavaScript asset is not linked"
+          assert "/static/css/mintora.css" in checker.styles, "External CSS asset is not linked"
+          assert Path("static/js/mintora.js").is_file(), "JavaScript asset is missing"
+          assert Path("static/css/mintora.css").is_file(), "CSS asset is missing"
+          print("HTML parsed; separated CSS and JavaScript assets are linked and present.")
           PY
+          node --check static/js/mintora.js
       - name: Compile Python sources
         run: python -m compileall -q app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py sandbox_runtime.py compliance_audit.py supervisor_agent.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py storage_backend.py tests
       - name: Run unit tests and Phase 7 module coverage

@@ -70,3 +70,23 @@ def test_report_files_are_written(tmp_path):
     report = reconcile([], [{"provider":"openai","model":"m1","usage_unit":"tokens","total_units":5}])
     paths = write_reports(report, "2026-12", tmp_path)
     assert all(__import__("pathlib").Path(path).is_file() for path in paths.values())
+
+def test_cli_archives_verified_source_and_uses_editable_config(tmp_path):
+    from local_compliance_center.reconcile import main
+
+    archive = _archive(tmp_path/"mintora-usage-2026-12.zip", [
+        {"tenant_id":"a","provider":"openai","model":"m1","usage_unit":"tokens",
+         "input_units":10,"output_units":5,"cached_units":0,"total_units":15,"call_count":1},
+    ])
+    provider = tmp_path/"provider.csv"
+    provider.write_text("month,provider,model,usage_unit,total_units\\n2026-12,openai,m1,tokens,15\\n", encoding="utf-8")
+    config = tmp_path/"config.json"
+    config.write_text(json.dumps({
+        "reconciliation":{"alert_absolute_difference":1000,"alert_percentage_difference":2},
+        "import":{"move_verified_archives_to":"./data/verified"},
+        "reports":{"directory":"./reports"},
+    }), encoding="utf-8")
+    result = main(["--archive",str(archive),"--provider-report",str(provider),"--config",str(config)])
+    assert result == 0
+    assert (tmp_path/"data/verified"/archive.name).is_file()
+    assert (tmp_path/"reports/reconciliation-2026-12.json").is_file()

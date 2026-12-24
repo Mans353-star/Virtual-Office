@@ -2003,6 +2003,7 @@ def customer_wallet_summary():
         wallet_reservations=wallet_reservations,
         financial_ledger={
             "enabled": True,
+            "money_balance_enabled": False,
             "balance": None,
             "currency": None,
             "manual_topup_requests": True,

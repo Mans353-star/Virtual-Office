@@ -2567,30 +2567,41 @@ def _bind_wallet_policy_snapshot(task_id, policy, rate_card):
         raise ValueError("task_id is required for a wallet policy snapshot")
     policy_id = str(policy.get("policy_version_id") or f"wallet-policy-v{int(policy.get('version') or 0)}")
     payload = json.dumps(rate_card, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    policy_payload = json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    policy_digest = hashlib.sha256(policy_payload.encode("utf-8")).hexdigest()
     with db() as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS task_wallet_policy_snapshots (
                 task_id INTEGER PRIMARY KEY,
                 policy_version_id TEXT NOT NULL,
                 policy_version INTEGER NOT NULL,
+                policy_sha256 TEXT NOT NULL DEFAULT '',
                 rate_version TEXT NOT NULL,
                 rate_card_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )"""
         )
+        snapshot_columns = {row[1] for row in conn.execute("PRAGMA table_info(task_wallet_policy_snapshots)")}
+        if "policy_sha256" not in snapshot_columns:
+            conn.execute("ALTER TABLE task_wallet_policy_snapshots ADD COLUMN policy_sha256 TEXT NOT NULL DEFAULT ''")
         existing = conn.execute(
-            "SELECT policy_version_id,rate_version FROM task_wallet_policy_snapshots WHERE task_id=?",
+            "SELECT policy_version_id,policy_sha256,rate_version,rate_card_json FROM task_wallet_policy_snapshots WHERE task_id=?",
             (int(task_id),),
         ).fetchone()
         if existing:
-            if existing["policy_version_id"] != policy_id or existing["rate_version"] != str(rate_card.get("version") or "unknown"):
-                raise ValueError("المهمة مرتبطة بإصدار تسعير سابق؛ أنشئ مهمة جديدة لمراجعة الإصدار الحالي.")
+            if (
+                existing["policy_version_id"] != policy_id
+                or existing["policy_sha256"] != policy_digest
+                or existing["rate_version"] != str(rate_card.get("version") or "unknown")
+                or existing["rate_card_json"] != payload
+            ):
+                raise ValueError("المهمة مرتبطة بإصدار سياسة أو تسعير سابق؛ أنشئ مهمة جديدة لمراجعة الإصدار الحالي.")
             return policy_id
         conn.execute(
             """INSERT INTO task_wallet_policy_snapshots
-               (task_id,policy_version_id,policy_version,rate_version,rate_card_json,created_at)
-               VALUES(?,?,?,?,?,?)""",
-            (int(task_id), policy_id, int(policy.get("version") or 0),
+               (task_id,policy_version_id,policy_version,policy_sha256,rate_version,rate_card_json,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (int(task_id), policy_id, int(policy.get("version") or 0), policy_digest,
              str(rate_card.get("version") or "unknown"), payload, now_iso()),
         )
         conn.execute(

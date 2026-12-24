@@ -1307,6 +1307,7 @@ def model_catalog():
         items.append({
             "provider": "omniroute", "model": model, "label": "OmniRoute · " + model,
             "free": False, "pricing_status": "unpriced_model",
+            "request_mode": "text_only", "supports_file_upload": False,
             "pricing_is_mintora_tariff": False,
             "default": model == _wallet_default_model("omniroute"),
             "execution_enabled": False,
@@ -1674,7 +1675,18 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
             policy_version_id = task_policy_snapshot["policy_version_id"]
             pinned_rate_card = task_policy_snapshot["rate_card"]
-            if provider == "openrouter" and m.endswith(":free"):
+            openrouter_free_model = False
+            if provider == "openrouter":
+                openrouter_free_model = m.endswith(":free")
+                if not openrouter_free_model:
+                    try:
+                        openrouter_free_model = any(
+                            item["model"] == m and item["free"]
+                            for item in fetch_openrouter_models()
+                        )
+                    except RuntimeError:
+                        raise AIError("تعذر التحقق من تصنيف الموديل المجاني؛ لم نستخدم الحصة المشتركة.")
+            if provider == "openrouter" and openrouter_free_model:
                 if not os.environ.get("OPENROUTER_API_KEY", "").strip():
                     raise AIError("مفتاح OpenRouter غير مضبوط؛ لم نحجز الحصة المجانية.")
                 try:

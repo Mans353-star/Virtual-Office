@@ -726,6 +726,17 @@ def init_db(db_path=None):
         )
 
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS office_logic_bindings (
+                office_id INTEGER PRIMARY KEY,
+                profile_office_id TEXT NOT NULL,
+                version INTEGER NOT NULL DEFAULT 1,
+                approved_by TEXT,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (office_id) REFERENCES offices(id) ON DELETE CASCADE
+            )"""
+        )
+
+        conn.execute(
             """CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 desk_id INTEGER,
@@ -1555,6 +1566,77 @@ def list_models():
     return jsonify(models=model_catalog())
 
 
+@app.route("/api/office-logic/profiles", methods=["GET"])
+def list_office_logic_profiles_api():
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+    from agent_profile_registry import list_office_logic_profiles
+    return jsonify(profiles=list_office_logic_profiles())
+
+
+def save_office_logic_binding(conn, office_id, profile_office_id):
+    current = conn.execute(
+        "SELECT version FROM office_logic_bindings WHERE office_id=?",
+        (office_id,),
+    ).fetchone()
+    version = int(current["version"]) + 1 if current else 1
+    conn.execute(
+        """INSERT INTO office_logic_bindings
+           (office_id, profile_office_id, version, approved_by, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(office_id) DO UPDATE SET
+             profile_office_id=excluded.profile_office_id,
+             version=excluded.version,
+             approved_by=excluded.approved_by,
+             updated_at=excluded.updated_at""",
+        (
+            office_id, profile_office_id, version,
+            session.get("tenant_user_id") or session.get("tenant_email") or "superadmin",
+            now_iso(),
+        ),
+    )
+    log_event(
+        conn, None, "office_logic_bound", "الموارد البشرية",
+        f"office_id={office_id}; profile_office_id={profile_office_id}; version={version}",
+    )
+    return version
+
+
+@app.route("/api/offices/<int:office_id>/logic", methods=["GET", "PUT"])
+def office_logic_binding_api(office_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
+    from agent_profile_registry import list_office_logic_profiles
+    available = list_office_logic_profiles()
+    allowed_ids = {item["profile_office_id"] for item in available}
+    with db() as conn:
+        office = check_office_exists(conn, desk_id=office_id)
+        if not office:
+            return jsonify(error="المكتب غير موجود."), 404
+        if request.method == "GET":
+            binding = conn.execute(
+                "SELECT profile_office_id, version, approved_by, updated_at "
+                "FROM office_logic_bindings WHERE office_id=?",
+                (office_id,),
+            ).fetchone()
+            return jsonify(
+                office_id=office_id,
+                binding=dict(binding) if binding else None,
+                available_profiles=available,
+            )
+        data = request.get_json(silent=True) or {}
+        profile_office_id = str(data.get("profile_office_id") or "").strip()
+        if profile_office_id not in allowed_ids:
+            return jsonify(error="ملف منطق المكتب غير موجود أو غير معتمد للاختيار."), 400
+        version = save_office_logic_binding(conn, office_id, profile_office_id)
+    return jsonify(
+        ok=True, office_id=office_id,
+        profile_office_id=profile_office_id, version=version,
+    )
+
+
 @app.route("/api/offices", methods=["POST"])
 def create_office():
     denied = require_tenant_admin()
@@ -2038,11 +2120,24 @@ def approve_hr_request(request_id):
     data = request.get_json(silent=True) or {}
     specialty = (data.get("specialty") or "").strip()
     slug = (data.get("slug") or "").strip()
+    profile_office_id = str(data.get("profile_office_id") or "").strip()
+    if profile_office_id:
+        from agent_profile_registry import list_office_logic_profiles
+        allowed_ids = {
+            item["profile_office_id"] for item in list_office_logic_profiles()
+        }
+        if profile_office_id not in allowed_ids:
+            return jsonify(error="ملف منطق المكتب غير موجود أو غير معتمد للاختيار."), 400
     with db() as conn:
         try:
             info = approve_hr_core(conn, request_id, specialty, slug)
         except LookupError as e:
             return jsonify(error=str(e)), 404
+        if profile_office_id:
+            info["logic_version"] = save_office_logic_binding(
+                conn, info["desk_id"], profile_office_id,
+            )
+            info["profile_office_id"] = profile_office_id
     if AUTO_RUN:
         errors = []
         for tid in info["to_run"]:
@@ -2231,7 +2326,20 @@ def need(*keys):
 
 def agent_system(role, office, job, schema):
     from agent_profile_registry import build_agent_profile_prompt
-    agent_profile = build_agent_profile_prompt(office["slug"], role, office.get("specialty"))
+    profile_office_id = office["slug"]
+    try:
+        with db() as binding_conn:
+            binding = binding_conn.execute(
+                "SELECT profile_office_id FROM office_logic_bindings WHERE office_id=?",
+                (office["id"],),
+            ).fetchone()
+        if binding:
+            profile_office_id = binding["profile_office_id"]
+    except sqlite3.Error:
+        app.logger.warning("تعذر قراءة ربط منطق المكتب %s؛ سيتم استخدام الملف الافتراضي.", office["id"])
+    agent_profile = build_agent_profile_prompt(
+        profile_office_id, role, office.get("specialty"),
+    )
     try:
         from office_reference_registry import build_reference_prompt
         references = build_reference_prompt(office["slug"])

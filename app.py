@@ -2766,6 +2766,8 @@ def wallet_preflight():
         "provider": provider,
         "model": model,
         "commercial_policy_version": int(active_policy.get("version") or 0),
+        "commercial_policy_version_id": str(active_policy.get("policy_version_id") or f"wallet-policy-v{int(active_policy.get('version') or 0)}"),
+        "rate_version": str(estimate.get("rate_version") or "unknown"),
         "estimated_total_tokens": estimated_tokens,
         "mintora_total_units": units,
         "balance_mode": "demo" if demo_mode else "ledger" if ledger_mode else "token_quota",
@@ -2816,9 +2818,17 @@ def confirm_wallet_preflight():
     except Exception:
         app.logger.exception("Wallet policy recheck before task confirmation failed")
         return jsonify(error="تعذر التحقق من آخر تعريفة معتمدة؛ لم تبدأ المهمة."), 503
-    if int(current_policy.get("version") or 0) != int(quote.get("commercial_policy_version") or 0):
+    current_policy_id = str(current_policy.get("policy_version_id") or f"wallet-policy-v{int(current_policy.get('version') or 0)}")
+    if int(current_policy.get("version") or 0) != int(quote.get("commercial_policy_version") or 0) or current_policy_id != str(quote.get("commercial_policy_version_id") or ""):
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="تم تحديث السياسة التجارية بعد عرض التقدير؛ أعد مراجعة السعر قبل الموافقة.", code="wallet_policy_changed"), 409
+    try:
+        if str(load_rate_card().get("version") or "unknown") != str(quote.get("rate_version") or "unknown"):
+            session.pop("wallet_preflight_quote", None)
+            return jsonify(error="تم تحديث بطاقة التسعير بعد عرض التقدير؛ أعد مراجعة التكلفة.", code="wallet_rate_card_changed"), 409
+    except Exception:
+        app.logger.exception("Wallet rate-card recheck before confirmation failed")
+        return jsonify(error="تعذر التحقق من إصدار بطاقة التسعير؛ لم تبدأ المهمة."), 503
     if current_policy_status.get("acceptance_required") and quote.get("model") in (current_policy.get("affected_models") or []):
         return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل تأكيد المهمة.", code="wallet_policy_acceptance_required"), 409
     if quote.get("model") in (current_policy.get("affected_models") or []) and current_policy.get("pricing_application_enabled") is not True:
@@ -2857,7 +2867,7 @@ def confirm_wallet_preflight():
     return jsonify(ok=True, confirmed=True)
 
 
-def _consume_wallet_preflight(data, description, provider, model):
+def _consume_wallet_preflight(data, description, provider, model, task_id=None):
     if not _wallet_preflight_enabled_for_session():
         return None
     quote = session.get("wallet_preflight_quote") or {}
@@ -2884,9 +2894,19 @@ def _consume_wallet_preflight(data, description, provider, model):
     except Exception:
         app.logger.exception("Wallet policy admission recheck failed")
         return jsonify(error="تعذر التحقق من آخر تعريفة معتمدة؛ أوقفنا المهمة قبل الاتصال بالمزود."), 503
-    if int(current_policy.get("version") or 0) != int(quote.get("commercial_policy_version") or 0):
+    current_policy_id = str(current_policy.get("policy_version_id") or f"wallet-policy-v{int(current_policy.get('version') or 0)}")
+    if int(current_policy.get("version") or 0) != int(quote.get("commercial_policy_version") or 0) or current_policy_id != str(quote.get("commercial_policy_version_id") or ""):
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="تغيرت السياسة التجارية بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_policy_changed"), 409
+    try:
+        current_rate_card = load_rate_card()
+        if str(current_rate_card.get("version") or "unknown") != str(quote.get("rate_version") or "unknown"):
+            session.pop("wallet_preflight_quote", None)
+            return jsonify(error="تغيرت بطاقة التسعير بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_rate_card_changed"), 409
+        _bind_wallet_policy_snapshot(task_id, current_policy, current_rate_card)
+    except Exception:
+        app.logger.exception("Unable to pin task wallet policy snapshot")
+        return jsonify(error="تعذر تثبيت إصدار السياسة والتسعير للمهمة؛ لم يبدأ التنفيذ."), 503
     if current_policy_status.get("acceptance_required") and model in (current_policy.get("affected_models") or []):
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل التنفيذ.", code="wallet_policy_acceptance_required"), 409
@@ -5476,7 +5496,7 @@ def run_task(task_id):
     if not office:
         return jsonify(error="المكتب المرتبط بالمهمة غير موجود."), 404
     wallet_denial = _consume_wallet_preflight(
-        data, row["description"], wallet_provider, wallet_model,
+        data, row["description"], wallet_provider, wallet_model, task_id=task_id,
     )
     if wallet_denial:
         return wallet_denial

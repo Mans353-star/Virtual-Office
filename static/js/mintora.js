@@ -402,7 +402,7 @@ function renderWalletPolicy(){
     return (rows || []).map(row => {
       const old = previous.get(row.model) || {};
       const price = value => Number(value || 0).toLocaleString("en-US", {maximumFractionDigits:6});
-      return `<div class="wallet-policy-meta"><code dir="ltr">${esc(row.model)}</code><span class="hint">الإدخال: ${old.prompt_usd_per_million === undefined ? "—" : "$" + price(old.prompt_usd_per_million)} ← ${price(row.prompt_usd_per_million)}/مليون (${change(old.prompt_usd_per_million,row.prompt_usd_per_million)})</span><span class="hint">الإخراج: ${old.completion_usd_per_million === undefined ? "—" : "$" + price(old.completion_usd_per_million)} ← ${price(row.completion_usd_per_million)}/مليون (${change(old.completion_usd_per_million,row.completion_usd_per_million)})</span></div>`;
+      return `<div class="wallet-policy-meta"><code dir="ltr">${esc(row.model)}</code><span class="hint">الإدخال: ${old.prompt_usd_per_million === undefined ? "—" : "$" + price(old.prompt_usd_per_million)} ← $${price(row.prompt_usd_per_million)}/مليون (${change(old.prompt_usd_per_million,row.prompt_usd_per_million)})</span><span class="hint">الإخراج: ${old.completion_usd_per_million === undefined ? "—" : "$" + price(old.completion_usd_per_million)} ← $${price(row.completion_usd_per_million)}/مليون (${change(old.completion_usd_per_million,row.completion_usd_per_million)})</span></div>`;
     }).join("");
   };
   current.innerHTML = policy.configured
@@ -1011,7 +1011,7 @@ if($("walletPolicySubmitBtn")) $("walletPolicySubmitBtn").addEventListener("clic
   if(!isPlatformAdmin()) return;
   const title = $("walletPolicyTitleInput").value.trim();
   const summary = $("walletPolicySummaryInput").value.trim();
-  const affectedModels = $("walletPolicyModelsInput").value.split(/[\\n,;]+/).map(x => x.trim()).filter(Boolean);
+  const affectedModels = $("walletPolicyModelsInput").value.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
   const marginRaw = $("walletPolicyMarginInput").value.trim();
   const margin = marginRaw === "" ? null : Number(marginRaw);
   if(!title || !summary || !affectedModels.length || (margin !== null && (!Number.isFinite(margin) || margin < 0 || margin > 100))){

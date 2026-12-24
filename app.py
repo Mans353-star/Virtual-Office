@@ -2656,13 +2656,37 @@ def approve_hr_request(request_id):
 def list_tasks():
     desk = request.args.get("desk_id", type=int)
     with db() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS task_ai_settings (
+                task_id INTEGER PRIMARY KEY,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )"""
+        )
         if desk is None:
             rows = conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
         else:
             rows = conn.execute(
                 "SELECT * FROM tasks WHERE desk_id=? ORDER BY id DESC", (desk,)
             ).fetchall()
-    return jsonify(tasks=[dict(r) for r in rows])
+        items = []
+        for row in rows:
+            item = dict(row)
+            setting = conn.execute(
+                "SELECT provider, model FROM task_ai_settings WHERE task_id=?",
+                (item["id"],),
+            ).fetchone()
+            if setting:
+                item["provider"], item["model"] = setting["provider"], setting["model"]
+            elif item.get("desk_id"):
+                office = check_office_exists(conn, desk_id=item["desk_id"])
+                if office:
+                    item["provider"], item["model"] = get_task_ai_target(
+                        conn, item["id"], office,
+                    )
+            items.append(item)
+    return jsonify(tasks=items)
 
 
 # ===================== إعدادات التشغيل =====================

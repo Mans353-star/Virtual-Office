@@ -26,6 +26,11 @@ from platform_usage_ledger import record_usage as record_platform_usage, month_s
 from platform_usage_routes import create_platform_usage_blueprint
 from platform_token_pricing import calculate_usage_pricing, load_rate_card
 from wallet_preflight import estimate_task_preflight
+from wallet_ledger import (
+    WalletInsufficientBalance, tenant_wallet_balance, reserve_wallet_units,
+    transition_wallet_reservation, record_platform_funding, create_topup_request,
+    list_topup_requests, approve_topup_request, reject_topup_request,
+)
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -422,6 +427,7 @@ OFFICES_CONFIG = os.path.join(SANDBOX_ROOT, "offices_config.json") if SANDBOX_MO
 UPLOAD_DIR = os.path.join(SANDBOX_ROOT, "uploads") if SANDBOX_MODE else os.path.join(BASE_DIR, "uploads")
 OUTPUT_DIR = os.path.join(SANDBOX_ROOT, "outputs") if SANDBOX_MODE else os.path.join(BASE_DIR, "outputs")
 PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_usage.sqlite3")
+WALLET_DB_PATH = os.environ.get("MINTORA_WALLET_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_wallet.sqlite3")
 app.register_blueprint(create_platform_usage_blueprint(
     usage_db_path=PLATFORM_USAGE_DB_PATH,
     tenant_registry_path=TENANT_REGISTRY_PATH,

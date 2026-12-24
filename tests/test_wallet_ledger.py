@@ -254,3 +254,34 @@ def test_wallet_rejects_fractional_and_boolean_financial_amounts(tmp_path):
         )
     with pytest.raises(ValueError, match="whole integer"):
         reserve_wallet_units(path, "fractional-tenant", "fractional-hold", True)
+
+
+
+def test_wallet_reservation_pins_policy_version_immutably(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, units=100)
+    from wallet_ledger import transfer_platform_units
+    transfer_platform_units(
+        path, transaction_id="policy-credit", idempotency_key="policy-credit",
+        tenant_id="tenant-policy", amount_units=50, actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(
+        path, "tenant-policy", "reservation-policy-1", 10,
+        task_id=44, model="provider/model", policy_version_id="wallet-policy-v3-abcd",
+    )
+    with sqlite3.connect(path) as conn:
+        row = conn.execute(
+            "SELECT policy_version_id FROM wallet_reservations WHERE reservation_id=?",
+            ("reservation-policy-1",),
+        ).fetchone()
+        assert row[0] == "wallet-policy-v3-abcd"
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "UPDATE wallet_reservations SET policy_version_id='wallet-policy-v4' WHERE reservation_id=?",
+                ("reservation-policy-1",),
+            )
+    with pytest.raises(ValueError, match="idempotency conflict"):
+        reserve_wallet_units(
+            path, "tenant-policy", "reservation-policy-1", 10,
+            task_id=44, model="provider/model", policy_version_id="wallet-policy-v4",
+        )

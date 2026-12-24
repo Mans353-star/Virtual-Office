@@ -1987,6 +1987,28 @@ def _wallet_preflight_enabled_for_session():
     return bool(tenant_id) and (_wallet_demo_enabled_for_session() or required)
 
 
+def _wallet_ledger_enforced_for_tenant(tenant_id):
+    return bool(str(tenant_id or "").strip()) and (
+        os.environ.get("MINTORA_ENV", "").strip().lower() == "production"
+        or os.environ.get("MINTORA_WALLET_LEDGER_REQUIRED", "false").strip().lower() == "true"
+    )
+
+
+def _estimate_wallet_units(provider, model, system, user, output_tokens):
+    input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
+    pricing = calculate_usage_pricing(
+        provider=provider, model=model, input_tokens=input_tokens,
+        output_tokens=int(output_tokens),
+        occurred_on=datetime.now(timezone.utc).date().isoformat(),
+        rate_card=load_rate_card(),
+    )
+    units = pricing.get("mintora_total_units")
+    if pricing.get("pricing_status") != "priced" or not isinstance(units, int) or units <= 0:
+        raise AIError("لا يوجد تسعير موثق للموديل؛ أوقفنا استدعاء المزود.")
+    # Reserve 25% above the token estimate to reduce the risk of a mid-task balance stop.
+    return max(1, (units * 125 + 99) // 100)
+
+
 def _wallet_daily_token_snapshot():
     """Read the current tenant's daily token quota without exposing another tenant."""
     daily_limit = _token_limit("MINTORA_TOKEN_DAILY_LIMIT", 500_000)
@@ -2039,6 +2061,7 @@ def wallet_preflight():
     data = request.get_json(silent=True) or {}
     description = (data.get("description") or "").strip() or "مهمة على الملفات المرفقة"
     demo_mode = _wallet_demo_enabled_for_session()
+    ledger_mode = (not demo_mode) and _wallet_ledger_enforced_for_tenant(session.get("tenant_id"))
     try:
         provider, model = _wallet_resolve_preflight_target(data)
         output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
@@ -2054,6 +2077,8 @@ def wallet_preflight():
             balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
             if balance < 0:
                 raise ValueError("رصيد المحفظة التجريبية لا يمكن أن يكون سالباً.")
+        elif ledger_mode:
+            balance = tenant_wallet_balance(WALLET_DB_PATH, session.get("tenant_id"))["available_units"]
         else:
             balance = available_tokens
     except (ValueError, AIError) as exc:
@@ -2071,7 +2096,7 @@ def wallet_preflight():
     )
     wallet_affordable = (
         units is not None and units <= balance
-        if demo_mode else token_affordable
+        if demo_mode or ledger_mode else token_affordable
     )
     can_start = bool(token_affordable and wallet_affordable)
     quote_id = token_urlsafe(24)
@@ -2084,21 +2109,22 @@ def wallet_preflight():
         "model": model,
         "estimated_total_tokens": estimated_tokens,
         "mintora_total_units": units,
-        "balance_mode": "demo" if demo_mode else "token_quota",
+        "balance_mode": "demo" if demo_mode else "ledger" if ledger_mode else "token_quota",
         "can_start": can_start,
         "expires_at": time.time() + 300,
         "confirmed": False,
     }
     return jsonify(
         enabled=True,
-        mode="demo_preflight" if demo_mode else "token_quota_preflight",
+        mode="demo_preflight" if demo_mode else "wallet_ledger_preflight" if ledger_mode else "token_quota_preflight",
         quote_id=quote_id,
         estimate=estimate,
         balance=balance,
-        balance_label="رصيد Mintora التجريبي" if demo_mode else "المتاح من حد التوكنز اليومي",
-        balance_unit="وحدة Mintora" if demo_mode else "توكنز",
+        balance_label=("رصيد Mintora التجريبي" if demo_mode else
+                       "رصيد وحدات Mintora المتاح" if ledger_mode else "المتاح من حد التوكنز اليومي"),
+        balance_unit="وحدة Mintora" if demo_mode or ledger_mode else "توكنز",
         remaining_after_estimate=(
-            max(0, balance - units) if demo_mode and units is not None
+            max(0, balance - units) if (demo_mode or ledger_mode) and units is not None
             else max(0, available_tokens - estimated_tokens) if estimated_tokens is not None
             else None
         ),
@@ -2130,7 +2156,7 @@ def confirm_wallet_preflight():
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="تم إلغاء المهمة قبل التنفيذ.", code="wallet_preflight_declined"), 409
     if not quote.get("can_start"):
-        code = "insufficient_wallet_balance" if quote.get("balance_mode") == "demo" else "insufficient_tokens"
+        code = "insufficient_wallet_balance" if quote.get("balance_mode") in ("demo", "ledger") else "insufficient_tokens"
         return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان للتقدير الحالي.", code=code), 402
     try:
         _limit, _used, available = _wallet_daily_token_snapshot()
@@ -2139,13 +2165,19 @@ def confirm_wallet_preflight():
         return jsonify(error="تعذر إعادة التحقق من ميزانية التوكنز؛ لم تبدأ المهمة."), 503
     if quote.get("estimated_total_tokens") is None or quote["estimated_total_tokens"] > available:
         return jsonify(error="تغيرت حصة التوكنز ولم تعد تكفي؛ أعد التقدير.", code="insufficient_tokens"), 402
-    if quote.get("balance_mode") == "demo":
+    if quote.get("balance_mode") in ("demo", "ledger"):
         try:
-            current_balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
-        except ValueError:
-            return jsonify(error="إعدادات الرصيد التجريبي غير صالحة."), 503
+            if quote.get("balance_mode") == "demo":
+                current_balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+            else:
+                current_balance = tenant_wallet_balance(
+                    WALLET_DB_PATH, session.get("tenant_id"),
+                )["available_units"]
+        except Exception:
+            app.logger.exception("Wallet balance confirmation failed")
+            return jsonify(error="تعذر التحقق من رصيد المحفظة؛ لم تبدأ المهمة."), 503
         if quote.get("mintora_total_units") is None or quote["mintora_total_units"] > current_balance:
-            return jsonify(error="الرصيد التجريبي لم يعد يكفي؛ أعد التقدير.", code="insufficient_wallet_balance"), 402
+            return jsonify(error="رصيد وحدات Mintora لم يعد يكفي؛ أعد التقدير.", code="insufficient_wallet_balance"), 402
     quote["confirmed"] = True
     session["wallet_preflight_quote"] = quote
     return jsonify(ok=True, confirmed=True)
@@ -2173,7 +2205,7 @@ def _consume_wallet_preflight(data, description, provider, model):
             code="wallet_preflight_required",
         ), 428
     if not quote.get("can_start"):
-        code = "insufficient_wallet_balance" if quote.get("balance_mode") == "demo" else "insufficient_tokens"
+        code = "insufficient_wallet_balance" if quote.get("balance_mode") in ("demo", "ledger") else "insufficient_tokens"
         return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان لبدء المهمة.", code=code), 402
     try:
         _limit, _used, available = _wallet_daily_token_snapshot()
@@ -2182,13 +2214,18 @@ def _consume_wallet_preflight(data, description, provider, model):
         return jsonify(error="تعذر التحقق من حصة التوكنز؛ أوقفنا المهمة قبل استدعاء المزود."), 503
     if quote.get("estimated_total_tokens") is None or quote["estimated_total_tokens"] > available:
         return jsonify(error="الحصة المتبقية لا تكفي لتقدير المهمة؛ لم يبدأ التنفيذ.", code="insufficient_tokens"), 402
-    if quote.get("balance_mode") == "demo":
+    if quote.get("balance_mode") in ("demo", "ledger"):
         try:
-            balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
-        except ValueError:
-            return jsonify(error="إعدادات الرصيد التجريبي غير صالحة."), 503
+            balance = (
+                int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+                if quote.get("balance_mode") == "demo"
+                else tenant_wallet_balance(WALLET_DB_PATH, session.get("tenant_id"))["available_units"]
+            )
+        except Exception:
+            app.logger.exception("Wallet admission balance check failed")
+            return jsonify(error="تعذر التحقق من رصيد المحفظة؛ لم يبدأ التنفيذ."), 503
         if quote.get("mintora_total_units") is None or quote["mintora_total_units"] > balance:
-            return jsonify(error="الرصيد التجريبي لا يكفي لبدء المهمة.", code="insufficient_wallet_balance"), 402
+            return jsonify(error="رصيد وحدات Mintora لا يكفي لبدء المهمة.", code="insufficient_wallet_balance"), 402
     session.pop("wallet_preflight_quote", None)
     return None
 

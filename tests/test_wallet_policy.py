@@ -1,0 +1,93 @@
+import json
+
+import pytest
+
+from wallet_policy import (
+    accept_tenant_policy,
+    create_policy_proposal,
+    decide_policy_proposal,
+    list_policy_proposals,
+    load_active_policy,
+    tenant_policy_status,
+)
+
+
+def test_policy_proposal_requires_general_manager_decision_and_customer_acceptance(tmp_path):
+    db = tmp_path / "policy-state.sqlite3"
+    policy_file = tmp_path / "outside-project" / "openrouter_policy.json"
+    proposal_id = create_policy_proposal({
+        "title": "OpenRouter tariff update",
+        "summary": "Updated model prices require customer review.",
+        "affected_models": ["vendor/model-a:free", "vendor/model-b"],
+        "service_margin_percent": None,
+        "effective_at": "2027-01-01T00:00:00Z",
+    }, "general-manager", db_path=db)
+
+    proposal = list_policy_proposals(db_path=db)[0]
+    assert proposal["proposal_id"] == proposal_id
+    assert proposal["status"] == "pending_gm"
+    assert not policy_file.exists()
+
+    decision = decide_policy_proposal(
+        proposal_id, "general-manager", approve=True,
+        file_path=policy_file, db_path=db,
+    )
+    assert decision == {"proposal_id": proposal_id, "status": "approved", "policy_version": 1}
+    assert policy_file.exists()
+    assert policy_file.stat().st_mode & 0o777 == 0o600
+    saved = load_active_policy(policy_file)
+    assert saved["version"] == 1
+    assert saved["service_margin_percent"] is None
+    assert saved["automatic_financial_action"] is False
+
+    status = tenant_policy_status("tenant-a", file_path=policy_file, db_path=db)
+    assert status["acceptance_required"] is True
+    assert status["accepted"] is False
+
+    accepted = accept_tenant_policy(
+        "tenant-a", 1, "tenant-owner", file_path=policy_file, db_path=db,
+    )
+    assert accepted["accepted"] is True
+    assert tenant_policy_status("tenant-a", file_path=policy_file, db_path=db)["accepted"] is True
+    assert tenant_policy_status("tenant-b", file_path=policy_file, db_path=db)["accepted"] is False
+
+
+def test_rejected_policy_does_not_change_active_policy(tmp_path):
+    db = tmp_path / "policy-state.sqlite3"
+    policy_file = tmp_path / "openrouter_policy.json"
+    proposal_id = create_policy_proposal({
+        "title": "Rejected change",
+        "summary": "This must not be applied.",
+        "affected_models": ["provider/model"],
+    }, "gm", db_path=db)
+    result = decide_policy_proposal(
+        proposal_id, "gm", approve=False, file_path=policy_file, db_path=db,
+    )
+    assert result["status"] == "rejected"
+    assert not policy_file.exists()
+    assert list_policy_proposals(db_path=db)[0]["status"] == "rejected"
+
+
+def test_policy_proposal_rejects_unapproved_or_invalid_margin_values(tmp_path):
+    db = tmp_path / "policy-state.sqlite3"
+    with pytest.raises(ValueError):
+        create_policy_proposal({
+            "title": "Bad tariff", "summary": "Invalid margin",
+            "affected_models": ["provider/model"], "service_margin_percent": 150,
+        }, "gm", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({
+            "title": "Bad tariff", "summary": "No affected models",
+            "affected_models": [],
+        }, "gm", db_path=db)
+
+
+def test_customer_cannot_accept_stale_policy_version(tmp_path):
+    db = tmp_path / "policy-state.sqlite3"
+    policy_file = tmp_path / "openrouter_policy.json"
+    proposal_id = create_policy_proposal({
+        "title": "Tariff v1", "summary": "Initial", "affected_models": ["provider/model"],
+    }, "gm", db_path=db)
+    decide_policy_proposal(proposal_id, "gm", approve=True, file_path=policy_file, db_path=db)
+    with pytest.raises(ValueError):
+        accept_tenant_policy("tenant-a", 0, "tenant-owner", file_path=policy_file, db_path=db)

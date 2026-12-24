@@ -2,9 +2,7 @@
   "version": 1,
   "center_name": "MINTORA Local Compliance Center",
   "storage": {
-    "directory": "./data",
-    "keep_months": 36,
-    "encrypt_archives": false
+    "directory": "./data"
   },
   "import": {
     "monthly_archive_directory": "./incoming",

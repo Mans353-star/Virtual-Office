@@ -142,6 +142,15 @@ def init_wallet_ledger(path):
                 BEFORE DELETE ON wallet_events BEGIN SELECT RAISE(ABORT, 'wallet events are immutable'); END;
             """
         )
+        reservation_columns = {row[1] for row in conn.execute("PRAGMA table_info(wallet_reservations)")}
+        if "policy_version_id" not in reservation_columns:
+            conn.execute("ALTER TABLE wallet_reservations ADD COLUMN policy_version_id TEXT NOT NULL DEFAULT ''")
+        conn.executescript("""
+            CREATE TRIGGER IF NOT EXISTS wallet_reservation_policy_version_immutable
+            BEFORE UPDATE OF policy_version_id ON wallet_reservations
+            WHEN OLD.policy_version_id != NEW.policy_version_id
+            BEGIN SELECT RAISE(ABORT, 'wallet reservation policy version is immutable'); END;
+        """)
         conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,tenant_id,account_type,created_at) VALUES('platform:reserve','platform','platform',?)",
             (_now(),),
@@ -191,14 +200,16 @@ def platform_wallet_balance(path):
         return _balance(conn, "platform:reserve")
 
 
-def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model=""):
+def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model="", policy_version_id=""):
     units = _strict_int(units, "units")
     tenant_id = str(tenant_id or "").strip()
     reservation_id = str(reservation_id or "").strip()
+    policy_version_id = str(policy_version_id or "")
     if (
         not (0 < units <= MAX_LEDGER_AMOUNT)
         or not tenant_id or len(tenant_id) > 160
         or not reservation_id or len(reservation_id) > 200
+        or len(policy_version_id) > 120
     ):
         raise ValueError("wallet reservation fields are invalid or outside supported limits")
     init_wallet_ledger(path)
@@ -223,9 +234,9 @@ def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None
         now = _now()
         conn.execute(
             """INSERT INTO wallet_reservations
-               (reservation_id,tenant_id,task_id,agent_role,model,reserved_units,state,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,'pending',?,?)""",
-            (str(reservation_id), str(tenant_id), task_id, str(agent_role), str(model), units, now, now),
+               (reservation_id,tenant_id,task_id,agent_role,model,reserved_units,state,created_at,updated_at,policy_version_id)
+               VALUES(?,?,?,?,?,?,'pending',?,?,?)""",
+            (str(reservation_id), str(tenant_id), task_id, str(agent_role), str(model), units, now, now, policy_version_id),
         )
         conn.execute(
             """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)

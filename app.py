@@ -41,6 +41,11 @@ from wallet_policy import (
     create_policy_proposal, list_policy_proposals, decide_policy_proposal,
     tenant_policy_status, accept_tenant_policy, load_active_policy,
 )
+from wallet_spend_approvals import (
+    create_or_get_spend_approval, list_spend_approvals,
+    decide_spend_approval, claim_approved_spend,
+    mark_spend_submitted, complete_spend_approval,
+)
 from openrouter_catalog import fetch_openrouter_models
 from provider_adapters import ask_openrouter, ask_omniroute
 from openrouter_quota import reserve_daily_free_request, transition_daily_free_request
@@ -1667,14 +1672,59 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         free_quota_day = datetime.now(timezone.utc).date().isoformat()
         try:
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
-            if pre_reserved_id is not None:
-                reservation_id, pre_reserved_id = pre_reserved_id, None
-            else:
-                reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             usage_tenant = current_search_tenant_id()
             task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
             policy_version_id = task_policy_snapshot["policy_version_id"]
             pinned_rate_card = task_policy_snapshot["rate_card"]
+            spend_approval = None
+            spend_execution_token = None
+            if _wallet_ledger_enforced_for_tenant(usage_tenant):
+                if task_id is None:
+                    raise AIError("لا يمكن تنفيذ إنفاق محفظة دون ربطه بمهمة محددة وموافقة المدير العام.")
+                estimated_units = _estimate_wallet_units(
+                    provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
+                )
+                estimated_input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
+                quote_payload = {
+                    "provider": provider, "model": m, "system": str(system),
+                    "user": str(user), "files": files or [],
+                    "output_tokens": output_tokens, "estimated_units": estimated_units,
+                    "policy_version_id": policy_version_id,
+                    "rate_version": str(task_policy_snapshot.get("rate_version") or "unknown"),
+                }
+                quote_sha256 = hashlib.sha256(json.dumps(
+                    quote_payload, ensure_ascii=False, sort_keys=True, default=str,
+                    separators=(",", ":"),
+                ).encode("utf-8")).hexdigest()
+                spend_approval = create_or_get_spend_approval(
+                    tenant_id=usage_tenant, task_id=task_id, agent_role=agent_role,
+                    provider=provider, model=m, estimated_units=estimated_units,
+                    estimated_input_tokens=estimated_input_tokens,
+                    estimated_output_tokens=output_tokens,
+                    policy_version_id=policy_version_id,
+                    rate_version=str(task_policy_snapshot.get("rate_version") or "unknown"),
+                    quote_sha256=quote_sha256,
+                    requester_id=str(session.get("tenant_user_id") or "task-worker"),
+                )
+                if spend_approval["status"] == "pending_gm":
+                    raise AIError(
+                        "المهمة متوقفة قبل الاتصال بالمزود: تنتظر موافقة المدير العام على "
+                        f"إنفاق تقديري قدره {estimated_units} وحدة Mintora. رقم طلب الاعتماد: "
+                        f"{spend_approval['approval_id']}."
+                    )
+                if spend_approval["status"] != "approved":
+                    raise AIError(
+                        "طلب الإنفاق ليس في حالة اعتماد قابلة للتنفيذ. لا نعيد استخدام موافقة "
+                        "مستهلكة أو مرفوضة؛ راجع طلب الاعتماد وأنشئ مهمة جديدة عند الحاجة."
+                    )
+                claim = claim_approved_spend(spend_approval["approval_id"])
+                if not claim:
+                    raise AIError("تعذر حجز موافقة المدير العام لهذه المحاولة؛ قد تكون استُخدمت بالفعل.")
+                spend_execution_token = claim["execution_token"]
+            if pre_reserved_id is not None:
+                reservation_id, pre_reserved_id = pre_reserved_id, None
+            else:
+                reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
             openrouter_free_model = False
             if provider == "openrouter":
                 openrouter_free_model = m.endswith(":free")
@@ -1738,9 +1788,14 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     quota_day=free_quota_day, capacity=free_quota_capacity,
                 ):
                     raise AIError("تعذر تثبيت حجز الحصة المجانية؛ أوقفنا استدعاء OpenRouter.")
+            if spend_approval:
+                if not mark_spend_submitted(spend_approval["approval_id"], spend_execution_token):
+                    raise AIError("تعذر تثبيت موافقة الإنفاق قبل الاتصال بالمزود؛ أوقفنا التنفيذ.")
             provider_called = True
             clear_provider_usage()
             response_text = provider_fn(system, user, **kw)
+            if spend_approval:
+                complete_spend_approval(spend_approval["approval_id"], spend_execution_token)
             if free_quota_request_id:
                 transition_daily_free_request(
                     usage_tenant, free_quota_request_id, "consumed",
@@ -2528,6 +2583,47 @@ def wallet_admin_list_reservations():
     return jsonify(reservations=list_wallet_reservations(
         WALLET_DB_PATH, states=("pending", "submitted"), limit=200,
     ))
+
+
+@app.route("/api/wallet/admin/spend-approvals", methods=["GET"])
+def wallet_admin_list_spend_approvals():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    try:
+        approvals = list_spend_approvals(
+            statuses=("pending_gm", "approved", "executing", "submitted"),
+            limit=200,
+        )
+        return jsonify(approvals=approvals)
+    except (OSError, sqlite3.Error, ValueError):
+        app.logger.exception("Wallet spend approval list failed")
+        return jsonify(error="تعذر تحميل طلبات اعتماد الإنفاق."), 503
+
+
+@app.route("/api/wallet/admin/spend-approvals/<approval_id>/decision", methods=["POST"])
+def wallet_admin_decide_spend_approval(approval_id):
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    decision = data.get("decision")
+    if decision not in ("approve", "reject") or data.get("confirmed") is not True:
+        return jsonify(error="قرار المدير العام بالموافقة أو الرفض يحتاج تأكيدًا صريحًا."), 400
+    try:
+        result = decide_spend_approval(
+            approval_id,
+            str(session.get("tenant_user_id") or "platform-general-manager"),
+            approve=(decision == "approve"),
+            confirmed=data.get("confirmed"),
+            reason=data.get("reason", ""),
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    except (OSError, sqlite3.Error):
+        app.logger.exception("Wallet spend approval decision failed")
+        return jsonify(error="تعذر حفظ قرار اعتماد الإنفاق."), 503
+    return jsonify(ok=True, **result), 200
 
 
 @app.route("/api/wallet/admin/reservations/<path:reservation_id>/release", methods=["POST"])

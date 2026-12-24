@@ -1582,7 +1582,7 @@ def list_models():
 @app.route("/api/wallet/demo", methods=["GET"])
 def demo_wallet_summary():
     """Expose a read-only demo wallet only to its explicitly configured demo tenant."""
-    environment = os.environ.get("MINTORA_ENV", "development").strip().lower()
+    environment = os.environ.get("MINTORA_ENV", "production").strip().lower()
     demo_enabled = os.environ.get("MINTORA_DEMO_MODE", "false").strip().lower() == "true"
     demo_tenant_id = os.environ.get("MINTORA_DEMO_TENANT_ID", "").strip()
     if (

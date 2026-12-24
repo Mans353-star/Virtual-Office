@@ -129,6 +129,32 @@ def _read_rows(db_path: Path, sql: str, args: tuple = ()) -> list[dict]:
         return [dict(row) for row in conn.execute(sql, args).fetchall()]
 
 
+def verify_audit_chain(rows: list[dict]) -> bool:
+    """Verify an exported event sequence, anchored by its first previous_hash."""
+    if not rows:
+        return True
+    fields = (
+        "occurred_at", "tenant_id", "actor_user_id", "actor_email", "actor_role",
+        "method", "path", "status_code", "request_id", "request_body_sha256",
+        "client_ip_sha256", "previous_hash",
+    )
+    previous_hash = rows[0].get("previous_hash")
+    for row in rows:
+        if row.get("previous_hash") != previous_hash:
+            return False
+        record = {field: row.get(field) for field in fields}
+        canonical = json.dumps(
+            record, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        expected = hashlib.sha256(
+            (previous_hash + canonical).encode("utf-8")
+        ).hexdigest()
+        if row.get("event_hash") != expected:
+            return False
+        previous_hash = row["event_hash"]
+    return True
+
+
 def _read_optional_rows(db_path: Path, sql: str, args: tuple = ()) -> list[dict]:
     try:
         return _read_rows(db_path, sql, args)
@@ -232,6 +258,8 @@ def export_month(
             "tenant_id": tenant_id, "tenant_name": tenant_name,
             "api_events": len(events), "task_events": len(task_events),
             "human_approvals": len(approvals), "quality_evaluations": len(quality),
+            "audit_chain_valid": verify_audit_chain(events),
+            "audit_chain_anchor": events[0]["previous_hash"] if events else None,
         })
     manifest = {
         "schema_version": "1.0", "month": month,

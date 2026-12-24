@@ -7,6 +7,7 @@ from mintora_backup import (
     backup_assets, backup_database, main, restore_assets_to_staging,
     restore_to_staging, verify_assets_backup, verify_backup,
 )
+from wallet_ledger import init_wallet_ledger
 
 
 def _create_source(path, use_wal=False):
@@ -99,6 +100,9 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
         )
     key = Fernet.generate_key()
     backup_root = tmp_path / "backups"
+    wallet_db = tmp_path / "platform_wallet.sqlite3"
+    init_wallet_ledger(wallet_db)
+    monkeypatch.setenv("MINTORA_WALLET_DB_PATH", str(wallet_db))
     monkeypatch.setenv("MINTORA_BACKUP_ENCRYPTION_KEY", key.decode("ascii"))
     monkeypatch.setenv("MINTORA_TENANT_DATA_DIR", str(data_dir))
     monkeypatch.setenv("MINTORA_TENANT_REGISTRY_PATH", str(registry))
@@ -108,10 +112,15 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     registry_files = list((backup_root / "registry").glob("*.fernet"))
     tenant_files = list((backup_root / tenant_id).glob("*.fernet"))
     asset_files = list((backup_root / tenant_id / "assets").glob("*.fernet"))
+    wallet_files = list((backup_root / "platform-wallet").glob("*.fernet"))
     assert len(registry_files) == 1
     assert len(tenant_files) == 1
     assert len(asset_files) == 1
+    assert len(wallet_files) == 1
     assert verify_backup(registry_files[0], "registry", key)["tenant_id"] == "registry"
+    assert verify_backup(wallet_files[0], "platform-wallet", key)["tenant_id"] == "platform-wallet"
+    restored_wallet = restore_to_staging(wallet_files[0], "platform-wallet", tmp_path / "wallet-staging", key)
+    assert restored_wallet.name == "platform_wallet.sqlite3"
     assert verify_backup(tenant_files[0], tenant_id, key)["tenant_id"] == tenant_id
     assert verify_assets_backup(asset_files[0], tenant_id, key)["tenant_id"] == tenant_id
     restored_assets = restore_assets_to_staging(

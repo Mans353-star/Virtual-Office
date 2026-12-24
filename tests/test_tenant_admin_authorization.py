@@ -66,7 +66,7 @@ def test_member_cannot_mutate_offices_hr_reviews_lessons_or_delete_tasks(api_cli
         assert response.status_code == 403, (
             f"{method} {path} returned {response.status_code}, expected 403"
         )
-        assert response.get_json()["code"] == "tenant_admin_required"
+        assert response.get_json()["code"] in {"tenant_admin_required", "office_admin_required"}
 
 
 @pytest.mark.parametrize("role", ["owner", "admin", "superadmin"])

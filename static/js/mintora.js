@@ -201,6 +201,9 @@ function renderWallet(){
   $("walletSpent").textContent = walletData?.enabled
     ? format(walletData.total_spent) + " وحدة (تجريبي)"
     : format(totals.provider_reported_tokens) + " توكنز";
+  $("walletBalanceLabel").textContent = walletData?.enabled ? "رصيد العرض التجريبي" : "المتاح من حصة التوكنز اليوم";
+  $("walletTopupLabel").textContent = walletData?.enabled ? "إجمالي شحن تجريبي" : "وحدات Mintora المسجلة";
+  $("walletSpentLabel").textContent = walletData?.enabled ? "استهلاك تجريبي" : "توكنز المزود المسجلة";
   const records = walletSummaryData?.records || [];
   const rows = records.map(item => `<tr>
     <td>${format(item.usage_rank)}</td>

@@ -5,6 +5,7 @@ application. This adapter only accesses a selected file ID and never accepts a U
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -150,12 +151,12 @@ class GoogleDriveAdapter:
         safe_name = Path(str(filename)).name[:180]
         if not safe_name or safe_name in {".", ".."}:
             raise ValueError("Invalid Drive filename")
-        if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,120}", str(mime_type)):
+        if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,80}/[A-Za-z0-9.+_-]{1,80}", str(mime_type)):
             raise ValueError("Invalid MIME type")
         metadata = {"name": safe_name}
         if folder_id:
             metadata["parents"] = [self._validate_file_id(folder_id)]
-        boundary = "mintora-" + __import__("hashlib").sha256(os.urandom(32)).hexdigest()
+        boundary = "mintora-" + hashlib.sha256(os.urandom(32)).hexdigest()
         content = source.read_bytes()
         body = (
             f"--{boundary}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n".encode()

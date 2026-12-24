@@ -2913,14 +2913,8 @@ def _consume_wallet_preflight(data, description, provider, model, task_id=None):
         if str(current_rate_card.get("version") or "unknown") != str(quote.get("rate_version") or "unknown"):
             session.pop("wallet_preflight_quote", None)
             return jsonify(error="تغيرت بطاقة التسعير بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_rate_card_changed"), 409
-        if task_id is not None:
-            _bind_wallet_policy_snapshot(task_id, current_policy, current_rate_card)
-        else:
-            session["wallet_policy_snapshot_pending"] = {
-                "policy": current_policy, "rate_card": current_rate_card,
-            }
     except Exception:
-        app.logger.exception("Unable to pin task wallet policy snapshot")
+        app.logger.exception("Unable to verify task wallet policy snapshot")
         return jsonify(error="تعذر تثبيت إصدار السياسة والتسعير للمهمة؛ لم يبدأ التنفيذ."), 503
     if current_policy_status.get("acceptance_required") and model in (current_policy.get("affected_models") or []):
         session.pop("wallet_preflight_quote", None)
@@ -2950,6 +2944,16 @@ def _consume_wallet_preflight(data, description, provider, model, task_id=None):
             return jsonify(error="تعذر التحقق من رصيد المحفظة؛ لم يبدأ التنفيذ."), 503
         if quote.get("mintora_total_units") is None or quote["mintora_total_units"] > balance:
             return jsonify(error="رصيد وحدات Mintora لا يكفي لبدء المهمة.", code="insufficient_wallet_balance"), 402
+    try:
+        if task_id is not None:
+            _bind_wallet_policy_snapshot(task_id, current_policy, current_rate_card)
+        else:
+            session["wallet_policy_snapshot_pending"] = {
+                "policy": current_policy, "rate_card": current_rate_card,
+            }
+    except Exception:
+        app.logger.exception("Unable to pin task wallet policy snapshot")
+        return jsonify(error="تعذر تثبيت إصدار السياسة والتسعير للمهمة؛ لم يبدأ التنفيذ."), 503
     session.pop("wallet_preflight_quote", None)
     return None
 
@@ -3202,6 +3206,7 @@ def escalate_unclassified(task_id, task, spec, reason, used):
 
 @app.route("/api/manager/route", methods=["POST"])
 def manager_route():
+    session.pop("wallet_policy_snapshot_pending", None)
     data = request.get_json(silent=True) or {}
     task = (data.get("task") or "").strip()
     requested_specialty = (data.get("requested_specialty") or "").strip()

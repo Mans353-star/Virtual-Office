@@ -2254,11 +2254,14 @@ def wallet_admin_reconciliation():
         difference = wallet_units - provider_units
         pending = int(wallet.get("pending_reservations") or 0)
         unpriced = int(provider.get("unpriced_groups") or 0)
-        status = "INCOMPLETE" if unpriced else "REVIEW" if difference or pending else "MATCH"
+        wallet_calls = int(wallet.get("wallet_provider_reported_calls") or 0)
+        call_difference = wallet_calls - int(provider.get("provider_reported_calls") or 0)
+        status = "INCOMPLETE" if unpriced else "REVIEW" if difference or call_difference or pending else "MATCH"
         results.append({
             **provider,
             "wallet_provider_reported_units": wallet_units,
-            "wallet_provider_reported_calls": int(wallet.get("wallet_provider_reported_calls") or 0),
+            "wallet_provider_reported_calls": wallet_calls,
+            "difference_calls": call_difference,
             "wallet_estimated_units": int(wallet.get("wallet_estimated_units") or 0),
             "wallet_estimated_calls": int(wallet.get("wallet_estimated_calls") or 0),
             "pending_reserved_units": int(wallet.get("pending_reserved_units") or 0),

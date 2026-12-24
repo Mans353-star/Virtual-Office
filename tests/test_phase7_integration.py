@@ -239,7 +239,7 @@ def test_simple_high_confidence_task_bypasses_seven_agent_pipeline(tmp_path, mon
         tmp_path, monkeypatch, task_id, plan, [],
     )
     assert result == (True, "")
-    assert [role for role, _stage in roles] == ["manager", "executor"]
+    assert [role for role, _stage in roles] == ["manager", "executor", "supervisor"]
     assert rendered["routing"]["direct_bypass"] is True
     assert rendered["routing"]["sampled_qa"] is False
     assert rendered["quality"]["passed"] is True
@@ -260,7 +260,7 @@ def test_simple_task_uses_sampled_light_qa_for_fifteen_percent_bucket(tmp_path, 
         [{"passed": True, "score": 90, "issues": "", "root_cause": ""}],
     )
     assert result == (True, "")
-    assert [role for role, _stage in roles] == ["manager", "executor", "monitor"]
+    assert [role for role, _stage in roles] == ["manager", "executor", "monitor", "supervisor"]
     assert rendered["routing"]["sampled_qa"] is True
     assert rendered["quality"]["score"] == 90
 
@@ -317,7 +317,7 @@ def test_critical_task_cannot_use_direct_bypass_or_auto_approve(tmp_path, monkey
     assert result == (True, "")
     assert [role for role, _stage in roles] == [
         "manager", "analyst", "research", "executor",
-        "monitor", "reporter", "communicator", "manager",
+        "monitor", "reporter", "communicator", "manager", "supervisor",
     ]
     assert rendered["critical_gate"]["required"] is True
     assert rendered["critical_gate"]["status"] == "pending_human"

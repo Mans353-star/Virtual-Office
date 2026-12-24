@@ -127,6 +127,13 @@ def _read_rows(db_path: Path, sql: str, args: tuple = ()) -> list[dict]:
         return [dict(row) for row in conn.execute(sql, args).fetchall()]
 
 
+def _read_optional_rows(db_path: Path, sql: str, args: tuple = ()) -> list[dict]:
+    try:
+        return _read_rows(db_path, sql, args)
+    except sqlite3.Error:
+        return []
+
+
 def _jsonl(rows: list[dict]) -> bytes:
     return ("".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows)).encode("utf-8")
 
@@ -174,48 +181,45 @@ def export_month(
         if str(db_path.resolve()) in seen_databases:
             continue
         seen_databases.add(str(db_path.resolve()))
-        try:
-            events = _read_rows(
-                db_path,
-                """SELECT id,occurred_at,tenant_id,actor_user_id,actor_email,actor_role,
-                          method,path,status_code,request_id,request_body_sha256,
-                          client_ip_sha256,previous_hash,event_hash
-                   FROM audit_events WHERE occurred_at>=? AND occurred_at<? ORDER BY id""",
-                (start, end),
-            )
-            raw_task_events = _read_rows(
-                db_path,
-                """SELECT task_id,event,actor,detail,created_at FROM task_log
-                   WHERE created_at>=? AND created_at<? ORDER BY id""",
-                (start, end),
-            )
-            task_events = [
-                {
-                    "task_id": item["task_id"], "event": item["event"],
-                    "actor": item["actor"], "created_at": item["created_at"],
-                    "detail_length": len(str(item.get("detail") or "")),
-                    "detail_sha256": hashlib.sha256(
-                        str(item.get("detail") or "").encode("utf-8")
-                    ).hexdigest(),
-                }
-                for item in raw_task_events
-            ]
-            approvals = _read_rows(
-                db_path,
-                """SELECT task_id,scope,status,requester_id,approver_id,approver_role,
-                          created_at,decided_at
-                   FROM human_approvals WHERE created_at>=? AND created_at<? ORDER BY id""",
-                (start, end),
-            )
-            quality = _read_rows(
-                db_path,
-                """SELECT task_id,office_id,task_type,complexity,score,passed,
-                          hallucination_flag,critical_error,revision_count,created_at
-                   FROM quality_evaluations WHERE created_at>=? AND created_at<? ORDER BY id""",
-                (start, end),
-            )
-        except sqlite3.Error:
-            continue
+        events = _read_optional_rows(
+            db_path,
+            """SELECT id,occurred_at,tenant_id,actor_user_id,actor_email,actor_role,
+                      method,path,status_code,request_id,request_body_sha256,
+                      client_ip_sha256,previous_hash,event_hash
+               FROM audit_events WHERE occurred_at>=? AND occurred_at<? ORDER BY id""",
+            (start, end),
+        )
+        raw_task_events = _read_optional_rows(
+            db_path,
+            """SELECT task_id,event,actor,detail,created_at FROM task_log
+               WHERE created_at>=? AND created_at<? ORDER BY id""",
+            (start, end),
+        )
+        task_events = [
+            {
+                "task_id": item["task_id"], "event": item["event"],
+                "actor": item["actor"], "created_at": item["created_at"],
+                "detail_length": len(str(item.get("detail") or "")),
+                "detail_sha256": hashlib.sha256(
+                    str(item.get("detail") or "").encode("utf-8")
+                ).hexdigest(),
+            }
+            for item in raw_task_events
+        ]
+        approvals = _read_optional_rows(
+            db_path,
+            """SELECT task_id,scope,status,requester_id,approver_id,approver_role,
+                      created_at,decided_at
+               FROM human_approvals WHERE created_at>=? AND created_at<? ORDER BY id""",
+            (start, end),
+        )
+        quality = _read_optional_rows(
+            db_path,
+            """SELECT task_id,office_id,task_type,complexity,score,passed,
+                      hallucination_flag,critical_error,revision_count,created_at
+               FROM quality_evaluations WHERE created_at>=? AND created_at<? ORDER BY id""",
+            (start, end),
+        )
         prefix = f"tenants/{tenant_id}"
         payloads[f"{prefix}/audit-events.jsonl"] = _jsonl(events)
         payloads[f"{prefix}/task-events.csv"] = _csv_bytes(task_events)

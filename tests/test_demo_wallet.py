@@ -463,7 +463,7 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
         "/api/wallet/admin/fund-platform",
         json={
             "amount_units": 100000, "amount_minor": 5000, "currency": "EGP",
-            "receipt_ref": "platform-bank-receipt", "idempotency_key": "platform-fund-1",
+            "receipt_ref": "platform-bank-receipt", "idempotency_key": "platform-fund-1", "confirmed": True,
         },
         headers=headers,
     )

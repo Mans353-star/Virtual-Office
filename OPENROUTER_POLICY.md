@@ -4,8 +4,8 @@
 
 - `GET /api/openrouter/models` reads the public OpenRouter model catalog and exposes text-output models with separate prompt/completion prices and a five-minute in-process cache.
 - Provider prices are reference data in USD per token / per million tokens. They are not Mintora tariffs and do not authorize wallet deductions.
-- OpenRouter task execution remains disabled in the task model selector until a complete, manager-approved Mintora tariff and the corresponding customer-consent enforcement are connected to the task reservation and settlement path. No automatic provider fallback or model switching is introduced.
-- The internal starting allocation is one free OpenRouter request per tenant per day, subject to the real shared provider-account quota. The actual shared-pool scheduler is not enabled yet; this value is policy metadata only and must not be treated as an available provider entitlement.
+- OpenRouter and OmniRoute adapters are connected to the task execution path, but execution fails closed unless an active General-Manager-approved Mintora tariff is enabled and the tenant has accepted that exact policy version. Positive-unit wallet spends also require a separate per-task General Manager approval, wallet reservation, and settlement. No automatic provider fallback or model switching is introduced.
+- The shared free-tier allocator enforces at most one OpenRouter free request per tenant per UTC day. It is implemented but operationally disabled while `OPENROUTER_SHARED_FREE_DAILY_CAPACITY=0`; the operator must set a verified current provider-account capacity before any free-tier request can be allocated.
 
 ## External policy files
 
@@ -14,7 +14,7 @@ Configure these paths outside the repository:
 - `MINTORA_OPENROUTER_POLICY_PATH=/etc/mintora/openrouter_policy.json`
 - `MINTORA_WALLET_POLICY_DB_PATH=/var/lib/mintora/wallet_policy.sqlite3`
 
-The active JSON file is created only after a general manager explicitly approves a pending proposal. It contains the policy version, approver, approval time, affected models, service-margin setting (left null unless explicitly proposed), and timestamped OpenRouter prompt/completion price snapshots. The workflow database stores proposals and per-tenant acceptance records. Both files should be owned by the application service account and protected with restrictive filesystem permissions; the active JSON is written atomically with mode 0600.
+The active JSON file is created only after a general manager explicitly approves a pending proposal. It contains the policy version, approver, approval time, affected models, service-margin setting (left null unless explicitly proposed), and timestamped OpenRouter prompt/completion price snapshots. The workflow database stores proposals and per-tenant acceptance records. Both files should be owned by the application service account and protected with restrictive filesystem permissions; the active JSON is written atomically with mode 0600. The SQLite database also stores a durable `wallet_policy_publication_journal`. A sibling `.publication.lock` file serializes policy readers, recovery, and approvals. Publication first commits the prior file bytes and mode to the journal, then atomically replaces and fsyncs the JSON file, and finally commits the proposal decision, audit event, and journal deletion in one SQLite transaction. If the process stops before that final transaction commits, the next policy read restores the prior file and leaves the proposal pending. If recovery itself fails, policy reads fail closed.
 
 Do not place API keys or other secrets in either file. Provider credentials belong in the host secret manager/environment only.
 
@@ -28,9 +28,12 @@ Do not place API keys or other secrets in either file. Provider credentials belo
 6. Wallet preflight blocks new tasks for an affected model until the customer accepts the current version. This acceptance does not deduct funds and is separate from the customer's per-task cost confirmation.
 7. The wallet office remains advisory-only. No price, margin, plan, balance, or ledger mutation is performed by recommendations.
 
-## Not yet enabled
+## Operational activation gates
 
-The shared OpenRouter free-request allocator, provider call adapter, approved Mintora USD-to-unit tariff, model-specific wallet reservation/settlement, and complete end-to-end customer task confirmation remain follow-up work. Do not infer these capabilities from the presence of the catalog or policy approval screen.
+- The OpenRouter free-tier allocator and provider adapters are implemented, but free-tier allocation remains disabled until the operator configures a verified positive shared-account capacity.
+- Paid OpenRouter and OmniRoute calls remain blocked until the applicable model has a verified rate, the General Manager explicitly approves the conversion rate and service margin, the tenant accepts the active policy, and the task passes the separate per-task spend approval and wallet reservation/settlement flow.
+- OmniRoute additionally requires an explicit model allowlist, `OMNIROUTE_BASE_URL`, and `OMNIROUTE_API_KEY`. The latest verified live smoke test covers OpenRouter only; OmniRoute has not been live-tested because its endpoint and credentials are not configured.
+- No live payment gateway or approved EGP/USD-to-Mintora conversion is assumed. Do not invent conversion rates or enable financial execution without the required approvals.
 
 
 ## Provider adapter and execution gate
@@ -54,9 +57,9 @@ The policy schema can record `usd_to_mintora_units_rate` and `service_margin_per
 The shared pool uses the external wallet-policy state database and enforces at most one free-tier API request per tenant per UTC day. The operator must set `OPENROUTER_SHARED_FREE_DAILY_CAPACITY` to a verified current account capacity; the default is zero, which disables free-tier calls. Requests are serialized with SQLite `BEGIN IMMEDIATE`, queued FIFO, and rotated toward tenants with an older last-served day. An allocation becomes submitted before network I/O, so retries cannot accidentally double-spend a request. Unused allocations expire at the UTC day boundary; explicit release returns a reserved slot to the waiting queue. Paid OpenRouter models do not use this free pool.
 
 
-## Explicit rollout blocker
+## Approval separation
 
-Per-task General Manager approval of each individual wallet spend is not yet implemented as a complete request/decision/execute workflow. Customer acceptance of a tariff is a separate consent and must never be treated as spend approval. Do not set `pricing_application_enabled=true` or enable paid provider execution until that per-task approval workflow, the Mintora tariff calculation, and settlement read-back are implemented and tested.
+The per-task General Manager spend-approval request/decision/claim/submit/complete workflow is implemented and audited separately from tenant acceptance of a tariff. Customer tariff acceptance is not spend approval, and neither approval silently starts or retries a task. Keep provider execution fail-closed unless the applicable tariff, customer acceptance, spend approval, and settlement path are all available and verified.
 
 
 ## Per-task General Manager spend approval

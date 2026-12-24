@@ -419,7 +419,7 @@ async function loadAll(){
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
       adminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
       adminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
-      api("/api/wallet/demo"),
+      api("/api/wallet/demo").catch(() => ({enabled: false})),
       api("/api/models"),
       api("/api/log?limit=300"),
       api("/api/tools"),

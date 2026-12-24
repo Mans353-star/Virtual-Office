@@ -101,3 +101,7 @@ def test_audit_events_are_append_only(tmp_path):
             conn.execute("UPDATE wallet_spend_approval_events SET details_json='{}'")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute("DELETE FROM wallet_spend_approval_events")
+        with pytest.raises(sqlite3.IntegrityError, match="quote is immutable"):
+            conn.execute("UPDATE wallet_spend_approvals SET estimated_units=999")
+        with pytest.raises(sqlite3.IntegrityError, match="approval is immutable"):
+            conn.execute("DELETE FROM wallet_spend_approvals")

@@ -172,6 +172,38 @@
           <button class="secondary" id="walletReconcileBtn" type="button">مراجعة مطابقة المحفظة مع سجل المزود</button>
           <div id="walletReconciliation" class="wallet-topup-requests"></div>
         </div>
+        <section id="walletPolicyPanel" class="panel wallet-policy-panel" aria-labelledby="walletPolicyTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h3 id="walletPolicyTitle" class="heading-reset">التحديثات والتعريفات المالية والاعتمادات</h3>
+              <p class="hint">لا تتغير أي تعريفة أو نسبة أو خصم تلقائيًا. اعتماد السياسة للمدير العام، وقبول أثرها السعري لمسؤول حساب العميل.</p></div>
+            <span class="pill">اعتماد مزدوج</span>
+          </div>
+          <div id="walletPolicyCurrent" aria-live="polite"><div class="empty">جاري مراجعة السياسة المعتمدة...</div></div>
+          <div id="walletPolicyCustomerAction" class="wallet-policy-action hidden"></div>
+          <div id="walletPolicyAdmin" class="wallet-policy-admin hidden">
+            <h4>إرسال مقترح تعريفة إلى اعتماد المدير العام</h4>
+            <p class="hint">هذه شاشة إعداد المقترح فقط. الإرسال لا يغيّر الأسعار؛ لا يسري شيء قبل اعتماد المدير العام.</p>
+            <div class="field"><label for="walletPolicyTitleInput">عنوان التحديث</label><input id="walletPolicyTitleInput" maxlength="160" placeholder="مثال: تحديث أسعار موديلات OpenRouter"></div>
+            <div class="field"><label for="walletPolicySummaryInput">ملخص التغيير وأثره المتوقع</label><textarea id="walletPolicySummaryInput" rows="3" maxlength="2000" placeholder="اشرح ما الذي تغير ولماذا..."></textarea></div>
+            <div class="field"><label for="walletPolicyModelsInput">الموديلات المتأثرة (كل موديل في سطر أو افصل بفاصلة)</label><textarea id="walletPolicyModelsInput" rows="3" placeholder="provider/model:free"></textarea></div>
+            <div class="form-grid">
+              <div class="field"><label for="walletPolicyMarginInput">هامش خدمة Mintora % (اختياري — اتركه فارغًا إن لم يُعتمد)</label><input id="walletPolicyMarginInput" type="number" min="0" max="100" step="0.01" placeholder="غير محدد"></div>
+              <div class="field"><label for="walletPolicyEffectiveInput">تاريخ السريان المقترح</label><input id="walletPolicyEffectiveInput" type="text" maxlength="40" placeholder="بعد اعتماد المدير العام"></div>
+            </div>
+            <button class="primary" id="walletPolicySubmitBtn" type="button">إرسال المقترح لاعتماد المدير العام</button>
+            <div id="walletPolicyProposals" class="wallet-topup-requests"></div>
+          </div>
+        </section>
+        <section id="openrouterCatalogPanel" class="panel openrouter-catalog-panel" aria-labelledby="openrouterCatalogTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h3 id="openrouterCatalogTitle" class="heading-reset">كتالوج موديلات OpenRouter</h3>
+              <p class="hint">قائمة مباشرة بالموديلات النصية وأسعار المزود بالدولار لكل مليون توكن. السعر المرجعي ليس سعر Mintora.</p></div>
+            <span id="openrouterCatalogCount" class="pill">جاري التحميل</span>
+          </div>
+          <input id="openrouterCatalogSearch" type="search" placeholder="ابحث باسم الموديل أو الشركة..." aria-label="البحث في موديلات OpenRouter">
+          <div id="openrouterCatalogNotice" class="hint">يتم عرض الموديلات المجانية والمدفوعة معًا. التنفيذ المالي يظل معطلاً حتى اعتماد تعريفة Mintora وموافقة العميل.</div>
+          <div id="openrouterCatalogList" class="openrouter-catalog-list"><div class="empty">جاري تحميل كتالوج OpenRouter...</div></div>
+        </section>
         <div id="walletContacts" class="wallet-contacts"></div>
         <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. طلبات الشحن والتحويل إلى وحدات Mintora يدوية وتخضع لمراجعة الإيصال وتمويل حساب المنصة واعتماد المدير العام؛ لا توجد بوابة دفع أو تحويل تلقائي.</div>
       </div>

@@ -4761,7 +4761,7 @@ def run_tests():
             "output": "مخرج تجريبي", "passed": True, "score": 88, "issues": "ممتاز",
             "title": "تقرير تجريبي", "summary": "ملخص", "sections": [{"heading": "قسم", "body": "محتوى"}],
             "headline": "تم", "message": "رسالة", "approved": True, "notes": "اعتماد",
-            "references_used": ["python-docs"],
+            "references_used": ["ffmpeg-docs" if "المونتاج والتصميم" in system else "python-docs"],
             "segments": [{"start": 0, "end": 1.5, "text": "hello world"}],
             "operations": [{"op": "trim", "start": 0, "end": 1}, {"op": "resize", "width": 64}],
         }, ensure_ascii=False)

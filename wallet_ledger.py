@@ -22,8 +22,17 @@ def _now():
 
 @contextmanager
 def _connect(path):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(parent, 0o700)
+    except OSError:
+        pass
     conn = sqlite3.connect(path, timeout=15, isolation_level=None)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     try:

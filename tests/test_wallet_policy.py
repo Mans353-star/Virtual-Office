@@ -99,3 +99,69 @@ def test_customer_cannot_accept_stale_policy_version(tmp_path):
     decide_policy_proposal(proposal_id, "gm", approve=True, file_path=policy_file, db_path=db)
     with pytest.raises(ValueError):
         accept_tenant_policy("tenant-a", 0, "tenant-owner", file_path=policy_file, db_path=db)
+
+
+
+def test_policy_loader_handles_missing_and_corrupt_external_files(tmp_path):
+    missing = tmp_path / "missing.json"
+    assert load_active_policy(missing)["configured"] is False
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{not-json", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_active_policy(corrupt)
+    corrupt.write_text(json.dumps({"version": "one"}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_active_policy(corrupt)
+
+
+def test_policy_validation_rejects_bad_actor_models_and_price_snapshots(tmp_path):
+    db = tmp_path / "state.sqlite3"
+    payload = {"title": "Policy", "summary": "Summary", "affected_models": ["provider/model"]}
+    with pytest.raises(ValueError):
+        create_policy_proposal(payload, "", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({**payload, "affected_models": ["bad model"]}, "gm", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({**payload, "service_margin_percent": True}, "gm", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({**payload, "model_price_snapshot": "not-a-list"}, "gm", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({**payload, "model_price_snapshot": [
+            {"model": "provider/model", "prompt_usd_per_million": True, "completion_usd_per_million": 1},
+        ]}, "gm", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({**payload, "model_price_snapshot": [
+            {"model": "provider/model", "prompt_usd_per_million": "bad", "completion_usd_per_million": 1},
+        ]}, "gm", db_path=db)
+    with pytest.raises(ValueError):
+        create_policy_proposal({**payload, "model_price_snapshot": [
+            {"model": "provider/model", "prompt_usd_per_million": float("inf"), "completion_usd_per_million": 1},
+        ]}, "gm", db_path=db)
+
+
+def test_policy_skips_price_rows_for_unaffected_models_and_rejects_repeat_decisions(tmp_path):
+    db = tmp_path / "state.sqlite3"
+    file = tmp_path / "active.json"
+    proposal_id = create_policy_proposal({
+        "title": "Policy", "summary": "Summary", "affected_models": ["provider/model"],
+        "model_price_snapshot": [
+            {"model": "other/model", "prompt_usd_per_million": 1, "completion_usd_per_million": 2},
+            None,
+        ],
+    }, "gm", db_path=db)
+    assert decide_policy_proposal(proposal_id, "gm", approve=True, file_path=file, db_path=db)["status"] == "approved"
+    assert load_active_policy(file)["model_price_snapshot"] == []
+    with pytest.raises(ValueError):
+        decide_policy_proposal(proposal_id, "gm", approve=False, file_path=file, db_path=db)
+
+
+def test_unconfigured_and_non_customer_policies_do_not_require_acceptance(tmp_path):
+    db = tmp_path / "state.sqlite3"
+    file = tmp_path / "policy.json"
+    assert tenant_policy_status("tenant-a", file_path=file, db_path=db)["accepted"] is True
+    file.write_text(json.dumps({"version": 2, "requires_customer_acceptance": False}), encoding="utf-8")
+    status = tenant_policy_status("tenant-a", file_path=file, db_path=db)
+    assert status["accepted"] is True
+    assert status["acceptance_required"] is False
+    with pytest.raises(ValueError):
+        accept_tenant_policy("tenant-a", 2, "owner", file_path=tmp_path / "missing.json", db_path=db)

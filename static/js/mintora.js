@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, platformUsageData = null;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], platformUsageData = null;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -144,7 +144,7 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, walletSummary, m, lg, tl, fl, sk, usage] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, m, lg, tl, fl, sk, usage] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -152,6 +152,9 @@ async function loadAll(){
       officeAdminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
       api("/api/wallet/demo").catch(() => ({enabled: false})),
       api("/api/wallet/summary?month=" + encodeURIComponent(usageMonth)).catch(() => null),
+      platformAdminAccess ? api("/api/wallet/admin/summary").catch(() => null) : Promise.resolve(null),
+      platformAdminAccess ? api("/api/wallet/topup-requests?status=pending").catch(() => ({requests: []})) : Promise.resolve({requests: []}),
+      platformAdminAccess ? api("/api/wallet/admin/reservations").catch(() => ({reservations: []})) : Promise.resolve({reservations: []}),
       api("/api/models"),
       api("/api/log?limit=300"),
       api("/api/tools"),
@@ -208,10 +211,41 @@ function renderWallet(){
   const financialText = walletSummaryData?.financial_ledger?.message || "لا توجد بيانات مالية مفعّلة.";
   $("walletUsageSummary").innerHTML = `
     <div class="wallet-demo-label">${esc(quotaText)}</div>
+    <div class="wallet-demo-label">رصيد وحدات Mintora: ${format(walletSummaryData?.wallet_units_ledger?.balance_units)} | محجوز: ${format(walletSummaryData?.wallet_units_ledger?.reserved_units)} | متاح: ${format(walletSummaryData?.wallet_units_ledger?.available_units)}</div>
     <div class="table-scroll"><table class="usage-table"><thead><tr>
       <th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال</th><th>إخراج</th><th>الإجمالي</th><th>وحدات Mintora</th><th>تكلفة المزود</th><th>التسعير</th>
     </tr></thead><tbody>${rows || '<tr><td colspan="9">لا يوجد استهلاك مسجل لهذا الشهر.</td></tr>'}</tbody></table></div>
     <div class="wallet-demo-label">${esc(financialText)}</div>`;
+  const customerTopups = walletSummaryData?.topup_requests || [];
+  $("walletTopupRequests").innerHTML = customerTopups.length ? customerTopups.map(item =>
+    `<div class="wallet-topup-row"><b>${esc(item.status)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — مرجع: ${esc(item.receipt_ref)}</div>`
+  ).join("") : '<div class="wallet-demo-label">لا توجد طلبات شحن مسجلة.</div>';
+  const requestPanel = $("walletTopupRequestPanel");
+  requestPanel.classList.toggle("hidden", !isTenantAdmin() || isPlatformAdmin());
+  const adminPanel = $("walletAdminPanel");
+  adminPanel.classList.toggle("hidden", !isPlatformAdmin());
+  if(isPlatformAdmin()){
+    $("walletUsageSummary").insertAdjacentHTML("afterbegin",
+      `<div class="wallet-demo-label">رصيد حساب المنصة: ${format(walletAdminData?.platform_reserve_units)} وحدة Mintora</div>`);
+    $("walletAdminTopupRequests").innerHTML = walletAdminTopups.length ? walletAdminTopups.map(item =>
+      `<div class="wallet-topup-row">
+        <b>${esc(item.tenant_id)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — إيصال: ${esc(item.receipt_ref)}
+        <div class="form-grid">
+          <div class="field"><label>وحدات Mintora المراد تحويلها</label><input type="number" min="1" data-wallet-units="${esc(item.request_id)}"></div>
+          <div class="field"><label>مفتاح منع التكرار</label><input data-wallet-idem="${esc(item.request_id)}" value="wallet-${esc(item.request_id)}"></div>
+        </div>
+        <button class="primary" type="button" data-wallet-approve="${esc(item.request_id)}">اعتماد وتحويل</button>
+        <button class="secondary" type="button" data-wallet-reject="${esc(item.request_id)}">رفض الطلب</button>
+      </div>`
+    ).join("") : '<div class="wallet-demo-label">لا توجد طلبات شحن معلقة.</div>';
+    $("walletAdminReservations").innerHTML = walletAdminReservations.length ? walletAdminReservations.map(item =>
+      `<div class="wallet-topup-row">
+        <b>${esc(item.tenant_id)}</b> — ${format(item.reserved_units)} وحدة محجوزة — ${esc(item.state)} — ${esc(item.model || "")}
+        <div class="field"><label>سبب المراجعة / إثبات عدم الخصم</label><input data-wallet-release-reason="${esc(item.reservation_id)}" maxlength="500"></div>
+        <button class="secondary" type="button" data-wallet-release="${esc(item.reservation_id)}">تحرير الحجز بعد التحقق</button>
+      </div>`
+    ).join("") : '<div class="wallet-demo-label">لا توجد حجوزات معلقة للمراجعة.</div>';
+  }
   const contacts = [];
   const email = String(walletData?.support_email || "").trim();
   if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){

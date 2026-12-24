@@ -2967,7 +2967,39 @@ def run_pipeline(task_id, initial_reservation_id=None):
                         reference_conn, task_id, "reference_gate_failed",
                         "بوابة جودة المراجع", str(reference_gate.get("reason", ""))[:300],
                     )
-        approved = manager_approved and not critical_required and passed
+        supervisor_input = {
+            "task": text,
+            "report": report,
+            "quality": {"passed": passed, "score": score, "minimum": min_score, "issues": issues},
+            "office_manager": {"approved": manager_approved, "notes": verdict.get("notes", "")},
+            "reference_gate": reference_gate,
+            "critical_action_requires_human": critical_required,
+        }
+        supervisor_verdict, models["supervisor"] = pipeline_agent_step(
+            task_id, office, "supervisor", "supervisor_review", 97,
+            agent_system(
+                "supervisor", office,
+                "راجع النتيجة النهائية باستقلالية واتخذ قرار التسليم داخل المكتب.",
+                '{"approved": true, "notes": "..."}',
+            ),
+            "راجع سجل المهمة والمخرج التالي، ولا تتجاوز حدودك أو الموافقات البشرية.\n"
+            + json.dumps(supervisor_input, ensure_ascii=False)[:18000],
+            profile, parse=need("approved"), handoff_from="manager",
+        )
+        supervisor_approved = _as_bool(supervisor_verdict.get("approved"))
+        supervisor_notes = str(supervisor_verdict.get("notes", ""))[:1000]
+        with db() as supervisor_conn:
+            log_event(
+                supervisor_conn, task_id,
+                "supervisor_approved" if supervisor_approved else "supervisor_rejected",
+                "وكيل Supervisor", supervisor_notes or (
+                    "اعتمد المشرف التسليم." if supervisor_approved else "رفض المشرف التسليم."
+                ),
+            )
+        approved = (
+            manager_approved and supervisor_approved
+            and not critical_required and passed
+        )
         human_gate_pending = critical_required and manager_approved and passed
         if critical_required and not passed:
             critical_gate_status = "blocked_by_qa"
@@ -2995,6 +3027,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 "agents_used": list(models.keys()),
             },
             "manager": {"approved": manager_approved, "notes": str(verdict.get("notes", ""))},
+            "supervisor": {"approved": supervisor_approved, "notes": supervisor_notes},
             "approved": approved,
             "reference_gate": reference_gate,
             "critical_gate": {
@@ -3043,14 +3076,22 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 )
         with db() as conn:
             conn.execute(
-                """UPDATE tasks SET result=?, result_json=?, result_model=?, status='done', progress=100,
+                """UPDATE tasks SET result=?, result_json=?, result_model=?,
+                   status=CASE WHEN ? THEN 'working' WHEN ? THEN 'done' ELSE 'new' END,
+                   progress=CASE WHEN ? THEN 94 WHEN ? THEN 100 ELSE 0 END,
                    stage=?, published_at=?, approved=? WHERE id=?""",
                 (
                     markdown, json.dumps(structured, ensure_ascii=False), models.get("executor"),
+                    1 if human_gate_pending else 0, 1 if approved else 0,
+                    1 if human_gate_pending else 0, 1 if approved else 0,
                     "awaiting_human_approval" if human_gate_pending else (
-                        "published" if approved else ("qa_failed" if not passed else "manager_rejected")
+                        "published" if approved else (
+                            "supervisor_rejected" if not supervisor_approved else (
+                                "qa_failed" if not passed else "manager_rejected"
+                            )
+                        )
                     ),
-                    None if human_gate_pending else now,
+                    None if human_gate_pending or not approved else now,
                     None if human_gate_pending else (1 if approved else 0), task_id,
                 ),
             )

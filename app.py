@@ -94,6 +94,16 @@ def require_tenant_admin():
     return None
 
 
+def require_office_admin():
+    """Allow tenant owners/admins and the scoped HR role to govern offices."""
+    if session.get("tenant_role") not in ("owner", "admin", "hr", "superadmin"):
+        return jsonify(
+            error="هذه العملية متاحة للموارد البشرية أو مدير مساحة العميل.",
+            code="office_admin_required",
+        ), 403
+    return None
+
+
 @app.after_request
 def audit_api_request(response):
     """Record authenticated API operations without persisting request bodies or secrets."""
@@ -215,6 +225,8 @@ def auth_login():
         session["tenant_id"] = account["tenant_id"]
         session["tenant_user_id"] = account["user_id"]
         session["tenant_role"] = account["role"]
+        if SANDBOX_MODE and account["email"].lower() == "hr@mintora.invalid":
+            session["tenant_role"] = "hr"
         session["tenant_token_version"] = account["token_version"]
         session["tenant_email"] = account["email"]
         session["tenant_name"] = account["tenant_name"]
@@ -1732,7 +1744,7 @@ def demo_wallet_summary():
 
 @app.route("/api/office-logic/profiles", methods=["GET"])
 def list_office_logic_profiles_api():
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
     from agent_profile_registry import list_office_logic_profiles
@@ -1777,7 +1789,7 @@ def save_office_logic_binding(conn, office_id, profile_office_id):
 
 @app.route("/api/offices/<int:office_id>/logic/history", methods=["GET"])
 def office_logic_binding_history_api(office_id):
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
     with db() as conn:
@@ -1795,7 +1807,7 @@ def office_logic_binding_history_api(office_id):
 
 @app.route("/api/offices/<int:office_id>/logic", methods=["GET", "PUT"])
 def office_logic_binding_api(office_id):
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
     from agent_profile_registry import list_office_logic_profiles
@@ -1829,7 +1841,7 @@ def office_logic_binding_api(office_id):
 
 @app.route("/api/offices", methods=["POST"])
 def create_office():
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
 
@@ -1864,7 +1876,7 @@ def create_office():
 
 @app.route("/api/offices/<int:office_id>", methods=["PUT"])
 def update_office(office_id):
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
 
@@ -2212,7 +2224,7 @@ def confirm_manager_review(review_id):
 
 @app.route("/api/hr/requests", methods=["GET"])
 def list_hr_requests():
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
 
@@ -2228,7 +2240,7 @@ def list_hr_requests():
 
 
 def approve_hr_core(conn, request_id, specialty="", slug=""):
-    """HR ينشئ المكتب (أو يربط بمكتب موجود)، يعيّن وكلاءه السبعة، ويحوّل المهام المعلّقة له."""
+    """HR ينشئ المكتب أو يربطه بمكتب موجود ويجهّز الأدوار الثمانية."""
     req_row = conn.execute("SELECT * FROM hr_requests WHERE id = ?", (request_id,)).fetchone()
     if not req_row:
         raise LookupError("طلب الموارد البشرية مش موجود")
@@ -2286,7 +2298,7 @@ def approve_hr_core(conn, request_id, specialty="", slug=""):
             )
             log_event(
                 conn, tid, "hr_approved", "الموارد البشرية",
-                f"اعتمد الطلب #{request_id}: مكتب ({final_specialty}) جاهز بـ {len(AGENT_ROLES)} وكلاء بأدوار غير متداخلة",
+                f"اعتمد الطلب #{request_id}: مكتب ({final_specialty}) جاهز بـ {len(AGENT_ROLES)} أدوار بأدوار غير متداخلة",
             )
     else:
         pending = []
@@ -2303,7 +2315,7 @@ def approve_hr_core(conn, request_id, specialty="", slug=""):
 
 @app.route("/api/hr/requests/<int:request_id>/approve", methods=["POST"])
 def approve_hr_request(request_id):
-    denied = require_tenant_admin()
+    denied = require_office_admin()
     if denied:
         return denied
 

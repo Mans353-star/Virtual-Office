@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false};
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, platformUsageData = null;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -48,12 +48,15 @@ function notify(msg){
 let csrfToken = "";
 const isTenantAdmin = () => ["owner", "admin", "superadmin"].includes(currentRole);
 const isHR = () => currentRole === "hr";
+const isPlatformAdmin = () => currentRole === "superadmin";
 const isOfficeAdmin = () => isTenantAdmin() || isHR();
 const canApproveSensitive = () => ["owner", "superadmin"].includes(currentRole);
 function applyRoleUi(){
   const admin = isTenantAdmin();
   const officeAdmin = isOfficeAdmin();
   const owner = canApproveSensitive();
+  const usageButton = $("platformUsageNav");
+  if(usageButton) usageButton.classList.toggle("hidden", !isPlatformAdmin());
   const reviewsButton = document.querySelector("[data-page='reviews']");
   if(reviewsButton) reviewsButton.classList.toggle("hidden", !admin);
   const hrButton = document.querySelector("[data-page='hr']");
@@ -138,7 +141,10 @@ async function loadAll(){
   try{
     const adminAccess = isTenantAdmin();
     const officeAdminAccess = isOfficeAdmin();
-    const [o, t, rv, hr, lp, wallet, m, lg, tl, fl, sk] = await Promise.all([
+    const platformAdminAccess = isPlatformAdmin();
+    if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
+    const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
+    const [o, t, rv, hr, lp, wallet, m, lg, tl, fl, sk, usage] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -150,6 +156,7 @@ async function loadAll(){
       api("/api/tools"),
       api("/api/files"),
       api("/api/skills"),
+      platformAdminAccess ? api("/api/admin/usage/summary?month=" + encodeURIComponent(usageMonth)) : Promise.resolve(null),
     ]);
     offices = o.offices;
     tasks = t.tasks;
@@ -162,6 +169,7 @@ async function loadAll(){
     toolsBy = tl.tools;
     files = fl;
     skills = sk.skills;
+    platformUsageData = usage;
   }catch(e){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
   }
@@ -196,9 +204,34 @@ function renderWallet(){
   $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات التواصل لم تُضبط بعد؛ تواصل مع مسؤول الحساب.</span>';
 }
 
+function renderPlatformUsage(){
+  const panel = $("platformUsageSummary");
+  if(!panel || !isPlatformAdmin()) return;
+  const month = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
+  const link = $("usageArchiveLink");
+  if(link) link.href = "/api/admin/usage/monthly-export?month=" + encodeURIComponent(month);
+  const rows = platformUsageData?.records || [];
+  if(!platformUsageData || platformUsageData.month !== month){
+    panel.innerHTML = '<div class="empty">اضغط تحديث لعرض بيانات الشهر المحدد.</div>';
+    return;
+  }
+  if(!rows.length){
+    panel.innerHTML = '<div class="empty">لا توجد أحداث استهلاك مسجلة لهذا الشهر. لا يعني ذلك أن استهلاك المزود يساوي صفراً.</div>';
+    return;
+  }
+  const total = rows.reduce((sum, row) => sum + Number(row.total_units || 0), 0);
+  panel.innerHTML = `
+    <div class="usage-total"><span>إجمالي الوحدات المسجلة في السجل</span><strong>${total.toLocaleString("en-US")}</strong></div>
+    <div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>المزوّد</th><th>الموديل</th><th>الإدخال</th><th>الإخراج</th><th>الإجمالي</th><th>عدد الطلبات</th></tr></thead><tbody>
+      ${rows.map(row => `<tr><td dir="ltr">${esc(row.tenant_id)}</td><td>${esc(row.provider)}</td><td dir="ltr">${esc(row.model)}</td><td>${Number(row.input_units || 0).toLocaleString("en-US")}</td><td>${Number(row.output_units || 0).toLocaleString("en-US")}</td><td><strong>${Number(row.total_units || 0).toLocaleString("en-US")}</strong></td><td>${Number(row.call_count || 0)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint">هذا إجمالي الأحداث المسجلة فقط. المقارنة النهائية مع كشف المزود الرسمي تتم في مركز الامتثال المحلي. صفوف sandbox محاكاة ولا تدخل في الأرشيف الرسمي.</p>`;
+}
+
 function renderAll(){
   renderStats();
   renderWallet();
+  renderPlatformUsage();
   renderOffices();
   renderTasks();
   renderResults();
@@ -612,6 +645,8 @@ function switchPage(name){
 
 document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
+if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/summary?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
+if($("usageMonth")) $("usageMonth").addEventListener("change", () => { if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + encodeURIComponent($("usageMonth").value); });
 $("refreshBtn").addEventListener("click", loadAll);
 
 $("loginForm").addEventListener("submit", async e => {

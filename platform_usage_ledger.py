@@ -159,7 +159,7 @@ def create_month_archive(path, month):
               "cached_units","total_units","call_count"]
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows({key: row.get(key) for key in fields} for row in rows)
     usage_csv = output.getvalue().encode("utf-8")
     manifest = {
         "schema_version": 1,

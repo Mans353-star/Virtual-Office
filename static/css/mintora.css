@@ -168,3 +168,5 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .usage-table th,.usage-table td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 .usage-table th{color:var(--muted);font-size:12px;font-weight:700}
 .usage-table td{font-size:13px}
+
+.usage-tenant-id{font-size:10px;color:var(--muted);margin-top:3px}

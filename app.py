@@ -1043,9 +1043,6 @@ def init_db(db_path=None):
                     "INSERT INTO offices (slug, specialty, provider, model, created_at) VALUES (?, ?, ?, ?, ?)",
                     ("platform_compliance", "مركز الامتثال ومطابقة الاستهلاك", provider, model, now),
                 )
-            internal = check_office_exists(conn, specialty="platform_compliance")
-            if internal:
-                ensure_agents(conn, internal["id"])
 
         # مكاتب قديمة من غير موديل: نديها الموديل المناسب لتخصصها (مرة واحدة)
         for row in conn.execute(

@@ -1566,13 +1566,13 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         schema = system[schema_start + len(schema_marker):].strip().splitlines()[0] if schema_start >= 0 else system
         if "routing_confidence" in schema or "complexity" in schema or agent_role == "manager":
             raw = {"type": "analytical", "complexity": "simple", "routing_confidence": 0.95, "min_score": 80, "brief": {role: "تعليمة اختبارية آمنة للدور " + role for role in ("analyst", "research", "executor", "monitor", "reporter", "communicator")}}
-        elif "sections" in schema:
+        elif "sections" in schema or agent_role == "reporter":
             raw = {"title": "نتيجة تجريبية", "summary": "مخرج آلي تجريبي داخل بيئة العزل.", "sections": [{"heading": "المخرج", "body": "تم تنفيذ المهمة تجريبياً دون الاتصال بمزود خارجي."}]}
-        elif "headline" in schema:
+        elif "headline" in schema or agent_role == "communicator":
             raw = {"headline": "اكتملت المراجعة التجريبية", "message": "تم تجهيز النتيجة داخل بيئة الاختبار."}
-        elif "passed" in schema or "score" in schema:
+        elif "passed" in schema or "score" in schema or agent_role == "monitor":
             raw = {"passed": True, "score": 96, "issues": "", "root_cause": ""}
-        elif "approved" in schema:
+        elif "approved" in schema or agent_role == "supervisor":
             raw = {"approved": True, "notes": "اعتماد تجريبي من وكيل الاختبار."}
         elif '"tools"' in schema:
             raw = {"tools": []}

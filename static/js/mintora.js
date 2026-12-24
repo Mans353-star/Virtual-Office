@@ -225,6 +225,11 @@ function renderWallet(){
   $("walletTopupLabel").textContent = walletData?.enabled ? "إجمالي شحن تجريبي" : "وحدات Mintora المسجلة";
   $("walletSpentLabel").textContent = walletData?.enabled ? "استهلاك تجريبي" : "توكنز المزود المسجلة";
   const records = walletSummaryData?.records || [];
+  const customerTopups = walletSummaryData?.topup_requests || [];
+  const providerReported = records.filter(item => item.usage_source === "provider_reported");
+  const providerModelCount = new Set(providerReported.map(item => String(item.provider || "") + "::" + String(item.model || ""))).size;
+  const pendingTopupCount = customerTopups.filter(item => item.status === "pending").length;
+  const pendingReservationCount = (walletSummaryData?.wallet_reservations || []).length;
   const rows = records.map(item => `<tr>
     <td>${format(item.usage_rank)}</td>
     <td>${esc(item.usage_classification || "")}</td>
@@ -247,11 +252,24 @@ function renderWallet(){
       <th>الترتيب</th><th>التصنيف</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال</th><th>إخراج</th><th>الإجمالي</th><th>وحدات Mintora</th><th>تكلفة المزود</th><th>التسعير</th>
     </tr></thead><tbody>${rows || '<tr><td colspan="11">لا يوجد استهلاك مسجل لهذا الشهر.</td></tr>'}</tbody></table></div>
     <div class="wallet-demo-label">${esc(financialText)}</div>`;
-  const customerTopups = walletSummaryData?.topup_requests || [];
   $("walletTopupRequests").innerHTML = customerTopups.length ? customerTopups.map(item =>
     `<div class="wallet-topup-row"><b>${esc(item.status)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — مرجع: ${esc(item.receipt_ref)}</div>`
   ).join("") : '<div class="wallet-demo-label">لا توجد طلبات شحن مسجلة.</div>';
   const recommendations = walletSummaryData?.recommendations || [];
+  const walletOfficeOverview = $("walletOfficeOverview");
+  const walletOfficeStatus = $("walletOfficeStatus");
+  if(walletOfficeOverview && walletOfficeStatus){
+    const hasProviderData = providerReported.length > 0;
+    walletOfficeStatus.textContent = hasProviderData ? "مراجعة على بيانات مزود مسجلة" : "لا توجد بيانات مزود فعلية كافية";
+    walletOfficeOverview.innerHTML = `
+      <div class="wallet-office-metrics">
+        <div><small>مزود/موديل تمت مراجعته</small><strong>${format(providerModelCount)}</strong></div>
+        <div><small>توصيات للمراجعة</small><strong>${format(recommendations.length + (walletSummaryData?.quota_recommendation ? 1 : 0))}</strong></div>
+        <div><small>حجوزات معلقة</small><strong>${format(pendingReservationCount)}</strong></div>
+        <div><small>طلبات شحن معلقة</small><strong>${format(pendingTopupCount)}</strong></div>
+      </div>
+      <div class="hint">${hasProviderData ? "يعتمد تحليل الاستهلاك والتوصيات على سجلات المزود الفعلية؛ وتظل السجلات المحاكاة معروضة منفصلة." : "لا يصدر المكتب توصية تغيير موديل أو خطة اعتماداً على المحاكاة وحدها أو عند غياب بيانات مزود فعلية."}</div>`;
+  }
   $("walletRecommendations").innerHTML = recommendations.length
     ? `<h4>مراجعة الاستخدام والتوصيات</h4>` + recommendations.map(item =>
         `<div class="wallet-topup-row"><b>${esc(item.model)}</b> — ${format(item.calls)} استدعاء — ${format(item.tokens)} توكنز — ${Number(item.cost_usd || 0).toFixed(6)} USD

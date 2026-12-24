@@ -122,7 +122,19 @@
     <section id="wallet" class="page">
       <div id="walletPanel" class="wallet-panel hidden" aria-live="polite">
         <h3>محفظة Mintora والاستهلاك</h3>
-        <div class="wallet-demo-label">وحدة داخل صفحة المحفظة فقط — بيانات العميل الحالي</div>
+        <section id="walletOffice" class="wallet-office panel" aria-labelledby="walletOfficeTitle">
+          <div class="toolbar toolbar--responsive">
+            <div>
+              <h3 id="walletOfficeTitle" class="heading-reset">مكتب إدارة ومراجعة المحفظة</h3>
+              <p class="hint">وحدة إدارية متخصصة داخل صفحة المحفظة فقط، وليست مكتباً تشغيلياً ضمن المكاتب الـ18.</p>
+            </div>
+            <span id="walletOfficeStatus" class="wallet-demo-label">مراجعة وقراءة فقط</span>
+          </div>
+          <p class="hint">مسؤوليات المكتب: تحليل استهلاك التوكنز حسب المزود والموديل، مراجعة وحدات Mintora المحجوزة والمخصومة والمسواة، متابعة الشحن والأرصدة والسجل، وإعداد توصيات مستقبلية للحصص وخطط الدفع والموديلات المدفوعة.</p>
+          <div id="walletOfficeOverview" class="wallet-office-overview" aria-live="polite">بانتظار بيانات المحفظة.</div>
+          <p class="hint">صلاحيات المكتب استشارية: لا يغيّر موديل المهمة أو الخطة، ولا ينفّذ شحناً أو خصماً أو استرداداً. أي تغيير يتطلب موافقة المدير العام، ويظل اختيار الموديل لكل مهمة بيد العميل دون تبديل تلقائي.</p>
+        </section>
+        <div class="wallet-demo-label">بيانات المحفظة تخص العميل الحالي فقط.</div>
         <div class="wallet-stats">
           <div class="wallet-stat"><small id="walletBalanceLabel">المتاح من حصة التوكنز اليوم</small><strong id="walletBalance">—</strong></div>
           <div class="wallet-stat"><small id="walletTopupLabel">وحدات Mintora المسجلة</small><strong id="walletTopup">—</strong></div>
@@ -161,7 +173,7 @@
           <div id="walletReconciliation" class="wallet-topup-requests"></div>
         </div>
         <div id="walletContacts" class="wallet-contacts"></div>
-        <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. الشحن والتحويلات المالية غير مفعّلة، ولا ينفذ هذا العرض أي معاملة مالية.</div>
+        <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. طلبات الشحن والتحويل إلى وحدات Mintora يدوية وتخضع لمراجعة الإيصال وتمويل حساب المنصة واعتماد المدير العام؛ لا توجد بوابة دفع أو تحويل تلقائي.</div>
       </div>
     </section>
     <section id="platform-usage" class="page">

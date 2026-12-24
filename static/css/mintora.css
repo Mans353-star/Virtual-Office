@@ -173,3 +173,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 .usage-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px}
 .usage-totals .usage-total{margin-bottom:0}
+
+
+.wallet-office{margin:0 0 18px;border-inline-start:4px solid var(--accent,#b99a55)}
+.wallet-office-overview{margin:12px 0}
+.wallet-office-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.wallet-office-metrics>div{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid var(--border,#ddd);border-radius:10px}
+.wallet-office-metrics small{color:var(--muted,#777)}
+.wallet-office-metrics strong{font-size:1.25rem}

@@ -20,3 +20,17 @@ def test_frontend_is_split_into_connected_html_css_and_javascript_assets():
     assert not re.search(r"\sstyle\s*=", js_text, flags=re.IGNORECASE)
     assert css.read_text(encoding="utf-8").strip()
     assert js.read_text(encoding="utf-8").strip()
+
+
+def test_wallet_management_office_is_embedded_and_not_a_general_office():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    wallet_page = html.split('<section id="wallet"', 1)[1].split('<section id="platform-usage"', 1)[0]
+    nav = html.split('<nav class="nav">', 1)[1].split('</nav>', 1)[0]
+    assert 'id="walletOffice"' in wallet_page
+    assert "مكتب إدارة ومراجعة المحفظة" in wallet_page
+    assert "ليست مكتباً تشغيلياً ضمن المكاتب الـ18" in wallet_page
+    assert 'data-page="walletOffice"' not in nav
+    assert "الشحن والتحويلات المالية غير مفعّلة" not in wallet_page
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    assert "walletOfficeOverview" in js
+    assert "providerModelCount" in js

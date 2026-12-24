@@ -53,6 +53,8 @@ def configure_sandbox_environment(environ=None) -> str | None:
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for directory in ("tenants", "uploads", "outputs", "backups", "restore-staging", "local-storage", "compliance-exports"):
+        (root / directory).mkdir(mode=0o700, exist_ok=True)
     paths = {
         "MINTORA_SANDBOX_ROOT": str(root),
         "MINTORA_TENANT_DATA_DIR": str(root / "tenants"),
@@ -80,7 +82,7 @@ def seed_sandbox_workspace(registry_path, data_dir, initialize_tenant_db, enviro
         return []
     if _SANDBOX_TENANT_ID:
         return list(_SANDBOX_ACCOUNTS)
-    from mintora_tenants import create_tenant_user, provision_tenant
+    from mintora_tenants import create_tenant_user, init_registry, provision_tenant
 
     manager_email = "manager@mintora.invalid"
     hr_email = "hr@mintora.invalid"
@@ -88,6 +90,7 @@ def seed_sandbox_workspace(registry_path, data_dir, initialize_tenant_db, enviro
     manager_password = env.get("MINTORA_SANDBOX_MANAGER_PASSWORD", "MintoraSandbox-Admin-2026!")
     hr_password = env.get("MINTORA_SANDBOX_HR_PASSWORD", "MintoraSandbox-HR-2026!")
     client_password = env.get("MINTORA_SANDBOX_CLIENT_PASSWORD", "MintoraSandbox-Client-2026!")
+    init_registry(registry_path)
     tenant = provision_tenant(
         registry_path, data_dir, "Mintora Ephemeral Sandbox",
         manager_email, manager_password,

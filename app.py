@@ -2184,7 +2184,8 @@ def agent_system(role, office, job, schema):
         references = "تعذر تحميل سجل المراجع؛ لا تخترع مراجع أو تدّعِ مراجعتها."
     return (
         f"أنت {ROLE_AR[role]} (AI) في مكتب ({office['specialty']}). {job}\n"
-        f"{agent_profile}\\n"\n        f"{references}\n"
+        f"{agent_profile}\n"
+        f"{references}\n"
         f"رد بـ JSON فقط بالشكل: {schema}\n"
         "إذا استخدمت مراجع معتمدة فأضف references_used بقائمة reference_id عند توافق ذلك مع بنية المخرج. "
         "لا تذكر إلا المراجع التي راجعتها فعلياً.\n"

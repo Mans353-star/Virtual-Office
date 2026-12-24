@@ -338,9 +338,9 @@ def test_policy_file_is_restored_when_approval_database_commit_fails(
     "previous_policy,crash_after_publish",
     [
         (None, True),
-        (b'{"version":4,"policy_version_id":"wallet-policy-v4"}\\n', True),
+        (b'{"version":4,"policy_version_id":"wallet-policy-v4"}\n', True),
         (None, False),
-        (b'{"version":4,"policy_version_id":"wallet-policy-v4"}\\n', False),
+        (b'{"version":4,"policy_version_id":"wallet-policy-v4"}\n', False),
     ],
 )
 def test_durable_publication_journal_recovers_after_process_crash(

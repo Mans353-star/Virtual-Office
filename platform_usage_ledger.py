@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import sqlite3
+import threading
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -27,9 +28,16 @@ def _connect(path):
     return conn
 
 
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_PATHS = set()
+
+
 def init_usage_db(path):
-    with _connect(path) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+    key = str(Path(path).resolve())
+    with _INIT_LOCK:
+        if key in _INITIALIZED_PATHS and Path(key).is_file():
+            return
+        with _connect(key) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS provider_usage_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

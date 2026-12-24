@@ -1961,6 +1961,38 @@ def customer_wallet_summary():
             else "بقية الاستخدام"
         )
 
+    catalog_by_key = {
+        (item.get("provider"), item.get("model")): item
+        for item in model_catalog()
+    }
+    model_usage = {}
+    for item in records:
+        key = (item.get("provider"), item.get("model"))
+        aggregate = model_usage.setdefault(
+            key, {"provider": key[0], "model": key[1], "calls": 0, "tokens": 0, "cost_usd": 0.0},
+        )
+        aggregate["calls"] += int(item.get("call_count") or 0)
+        aggregate["tokens"] += int(item.get("total_units") or 0)
+        aggregate["cost_usd"] += float(item.get("estimated_cost") or 0)
+    recommendations = []
+    for key, usage in model_usage.items():
+        catalog_item = catalog_by_key.get(key)
+        if catalog_item and not catalog_item.get("free") and usage["calls"] <= 2 and usage["cost_usd"] > 0:
+            recommendations.append({
+                "type": "review_low_usage_paid_model",
+                **usage,
+                "message": "استخدام هذا الموديل المدفوع محدود؛ راجع الحاجة إليه وتكلفته قبل التجديد أو تغيير الخطة.",
+                "requires_general_manager_approval": True,
+            })
+    if model_usage:
+        most_used = max(model_usage.values(), key=lambda item: item["tokens"])
+        recommendations.append({
+            "type": "most_used_model",
+            **most_used,
+            "message": "هذا الموديل الأعلى استهلاكاً في الفترة؛ قارن الجودة والتكلفة قبل أي تعديل.",
+            "requires_general_manager_approval": True,
+        })
+
     totals = {
         "provider_reported_tokens": 0,
         "provider_reported_mintora_units": 0,
@@ -1988,6 +2020,8 @@ def customer_wallet_summary():
         month=month,
         records=records,
         totals=totals,
+        recommendations=recommendations,
+        model_changes_require_general_manager_approval=True,
         token_quota={
             "daily_limit": daily_limit,
             "reserved_or_submitted_today": used_tokens,

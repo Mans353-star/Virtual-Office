@@ -166,3 +166,19 @@ def test_unconfigured_and_non_customer_policies_do_not_require_acceptance(tmp_pa
     assert status["acceptance_required"] is False
     with pytest.raises(ValueError):
         accept_tenant_policy("tenant-a", 2, "owner", file_path=tmp_path / "missing.json", db_path=db)
+
+
+
+def test_approved_policy_has_immutable_version_identifier(tmp_path):
+    db = tmp_path / "policy.sqlite3"
+    file = tmp_path / "openrouter_policy.json"
+    proposal = create_policy_proposal({
+        "title": "Tariff revision", "summary": "Review only",
+        "affected_models": ["vendor/model"],
+    }, "tenant-a:owner", db_path=db)
+    result = decide_policy_proposal(
+        proposal, "platform-gm", approve=True, file_path=file, db_path=db,
+    )
+    policy = load_active_policy(file)
+    assert result["policy_version"] == 1
+    assert policy["policy_version_id"].startswith("wallet-policy-v1-")

@@ -227,7 +227,7 @@ def test_selected_model_failure_does_not_trigger_automatic_switch(budget_client,
 
     monkeypatch.setitem(mintora_app.PROVIDERS, "budget_test", provider)
     mintora_app.COOLDOWNS.clear()
-    with pytest.raises(mintora_app.AIError, match="كل الموديلات فشلت"):
+    with pytest.raises(mintora_app.AIError, match="الموديل المحدد فشل"):
         mintora_app.call_with_fallback(
             "budget_test", "first-model", "system", "user",
             chain=["first-model", "second-model"], task_id=22, agent_role="analyst",

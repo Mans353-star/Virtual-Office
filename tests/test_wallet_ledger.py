@@ -13,6 +13,7 @@ from wallet_ledger import (
     reserve_wallet_units,
     tenant_wallet_balance,
     transition_wallet_reservation,
+    wallet_reconciliation_summary,
 )
 
 
@@ -174,3 +175,33 @@ def test_platform_funding_idempotency_rejects_different_receipt_values(tmp_path)
             amount_units=200, amount_minor=5000, currency="EGP",
             receipt_ref="different-receipt", actor_user_id="platform-owner",
         )
+
+
+
+def test_wallet_reconciliation_separates_provider_reported_estimated_and_pending(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 1000)
+    create_topup_request(
+        path, request_id="request-recon", tenant_id="tenant-recon",
+        amount_minor=1000, currency="EGP", receipt_ref="receipt-recon",
+        requested_by="owner-recon",
+    )
+    approve_topup_request(
+        path, request_id="request-recon", amount_units=800,
+        idempotency_key="credit-recon", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(path, "tenant-recon", "recon-actual", 100)
+    transition_wallet_reservation(path, "recon-actual", "submitted")
+    transition_wallet_reservation(
+        path, "recon-actual", "settled", actual_units=90,
+        usage_source="provider_reported",
+    )
+    reserve_wallet_units(path, "tenant-recon", "recon-pending", 50)
+    summary = wallet_reconciliation_summary(
+        path, __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m"),
+    )
+    row = next(item for item in summary if item["tenant_id"] == "tenant-recon")
+    assert row["wallet_provider_reported_units"] == 90
+    assert row["wallet_provider_reported_calls"] == 1
+    assert row["pending_reserved_units"] == 50
+    assert row["pending_reservations"] == 1

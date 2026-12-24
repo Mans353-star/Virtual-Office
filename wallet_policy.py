@@ -141,6 +141,7 @@ def _validate_payload(payload):
         "automatic_model_switch": False,
         "automatic_financial_action": False,
         "requires_customer_acceptance": True,
+        "pricing_application_enabled": False,
     }
 
 

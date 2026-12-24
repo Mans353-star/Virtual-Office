@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -198,7 +199,7 @@ def test_wallet_reconciliation_separates_provider_reported_estimated_and_pending
     )
     reserve_wallet_units(path, "tenant-recon", "recon-pending", 50)
     summary = wallet_reconciliation_summary(
-        path, __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m"),
+        path, datetime.now(timezone.utc).strftime("%Y-%m"),
     )
     row = next(item for item in summary if item["tenant_id"] == "tenant-recon")
     assert row["wallet_provider_reported_units"] == 90

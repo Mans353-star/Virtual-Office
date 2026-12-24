@@ -17,9 +17,10 @@ MAX_LEDGER_AMOUNT = 10**15
 
 
 def _strict_int(value, field_name):
-    if isinstance(value, bool) or not re.fullmatch(r"[0-9]+", str(value or "").strip()):
-        raise ValueError(f"{field_name} must be a whole positive integer")
-    return int(value)
+    raw = "" if value is None else str(value).strip()
+    if isinstance(value, bool) or not re.fullmatch(r"[0-9]+", raw):
+        raise ValueError(f"{field_name} must be a whole integer")
+    return int(raw)
 
 
 class WalletInsufficientBalance(ValueError):

@@ -1548,11 +1548,15 @@ def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
     )
     usage = getattr(resp, "usage", None)
     if usage is not None:
+        base_input = int(getattr(usage, "input_tokens", 0) or 0)
+        cached_input = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+        cache_created = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+        output_input = int(getattr(usage, "output_tokens", 0) or 0)
         capture_provider_usage(provider="claude", model=model or CLAUDE_MODEL,
-            input_units=int(getattr(usage, "input_tokens", 0) or 0),
-            output_units=int(getattr(usage, "output_tokens", 0) or 0),
-            total_units=int(getattr(usage, "input_tokens", 0) or 0) + int(getattr(usage, "output_tokens", 0) or 0),
-            cached_units=int(getattr(usage, "cache_read_input_tokens", 0) or 0),
+            input_units=base_input + cached_input + cache_created,
+            output_units=output_input,
+            total_units=base_input + cached_input + cache_created + output_input,
+            cached_units=cached_input,
             provider_request_id=getattr(resp, "id", None))
     return resp.content[0].text
 

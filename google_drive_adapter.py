@@ -136,6 +136,65 @@ class GoogleDriveAdapter:
             connection.close()
 
 
+    def upload_file(
+        self, source_path: str | Path, *, filename: str,
+        mime_type: str = "application/octet-stream", folder_id: str | None = None,
+    ) -> dict:
+        """Create a Drive file with the user's explicitly connected drive.file scope."""
+        raw_source = Path(source_path)
+        if raw_source.is_symlink():
+            raise ValueError("Source must not be a symlink")
+        source = raw_source.resolve(strict=True)
+        if not source.is_file() or source.stat().st_size > self.max_bytes:
+            raise ValueError("Drive upload source is missing or exceeds the configured size limit")
+        safe_name = Path(str(filename)).name[:180]
+        if not safe_name or safe_name in {".", ".."}:
+            raise ValueError("Invalid Drive filename")
+        if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,120}", str(mime_type)):
+            raise ValueError("Invalid MIME type")
+        metadata = {"name": safe_name}
+        if folder_id:
+            metadata["parents"] = [self._validate_file_id(folder_id)]
+        boundary = "mintora-" + __import__("hashlib").sha256(os.urandom(32)).hexdigest()
+        content = source.read_bytes()
+        body = (
+            f"--{boundary}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n".encode()
+            + json.dumps(metadata, ensure_ascii=False).encode("utf-8")
+            + f"\\r\\n--{boundary}\\r\\nContent-Type: {mime_type}\\r\\n\\r\\n".encode()
+            + content
+            + f"\\r\\n--{boundary}--\\r\\n".encode()
+        )
+        target = "/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink"
+        url = f"https://{GOOGLE_API_HOST}{target}"
+        validated = validate_signed_url(url, {GOOGLE_API_HOST})
+        connection = _PinnedHTTPSConnection(
+            validated["host"], validated["addresses"][0], self.timeout,
+        )
+        try:
+            connection.request(
+                "POST", validated["target"], body=body,
+                headers={
+                    "Host": GOOGLE_API_HOST,
+                    "Authorization": f"Bearer {self.access_token}",
+                    "Content-Type": f"multipart/related; boundary={boundary}",
+                    "Content-Length": str(len(body)),
+                    "Accept-Encoding": "identity",
+                },
+            )
+            response = connection.getresponse()
+            payload = response.read(1024 * 1024 + 1)
+            if len(payload) > 1024 * 1024:
+                raise ValueError("Google Drive upload response is too large")
+            if response.status not in (200, 201):
+                raise PermissionError(f"Google Drive upload failed: HTTP {response.status}")
+            result = json.loads(payload.decode("utf-8"))
+            if not result.get("id"):
+                raise ValueError("Google Drive upload response omitted file identity")
+            return result
+        finally:
+            connection.close()
+
+
 def build_google_drive_resolver(token_provider, grant_validator, temp_root: str | Path):
     """Create a MediaWorker resolver that validates a read grant before OAuth use."""
     def resolve(source_ref: dict, _tenant_root: str | Path, job: dict | None = None) -> Path:

@@ -602,7 +602,33 @@ $("tasksGrid").addEventListener("click", async e => {
   if(run){
     run.disabled = true;
     try{
-      await api(`/api/tasks/${run.dataset.runTask}/run`, {method:"POST", body: JSON.stringify({})});
+      const existingTask = tasks.find(item => Number(item.id) === Number(run.dataset.runTask));
+      if(!existingTask) throw new Error("المهمة غير موجودة في القائمة الحالية.");
+      const preflight = await api("/api/wallet/preflight", {
+        method:"POST",
+        body:JSON.stringify({description:existingTask.description, desk_id:existingTask.desk_id}),
+      });
+      let walletQuoteId = null;
+      if(preflight.enabled){
+        const estimate = preflight.estimate || {};
+        const summary = "تقدير المحفظة قبل إعادة التشغيل:\n"
+          + "الموديل: " + estimate.provider + " / " + estimate.model + "\n"
+          + "الاستهلاك المتوقع: " + Number(estimate.mintora_total_units || 0).toLocaleString("en-US") + " وحدة Mintora\n"
+          + "التكلفة التقديرية: " + (estimate.provider_total_cost_usd == null ? "غير متاحة" : Number(estimate.provider_total_cost_usd).toFixed(8) + " USD") + "\n"
+          + "الرصيد التجريبي: " + Number(preflight.balance || 0).toLocaleString("en-US") + "\n"
+          + "المتبقي المتوقع: " + (preflight.remaining_after_estimate == null ? "غير متاح" : Number(preflight.remaining_after_estimate).toLocaleString("en-US")) + "\n"
+          + (estimate.estimate_disclaimer || "تقدير غير نهائي.");
+        if(!preflight.can_start) throw new Error("الرصيد التجريبي لا يكفي أو أن سعر الموديل غير متاح. لم تبدأ إعادة التشغيل.");
+        if(!window.confirm(summary + "\n\nهل توافق على إعادة تشغيل المهمة؟")){
+          await api("/api/wallet/preflight/confirm", {method:"POST",body:JSON.stringify({quote_id:preflight.quote_id,accepted:false})}).catch(() => {});
+          return;
+        }
+        await api("/api/wallet/preflight/confirm", {method:"POST",body:JSON.stringify({quote_id:preflight.quote_id,accepted:true})});
+        walletQuoteId = preflight.quote_id;
+      }
+      await api(`/api/tasks/${run.dataset.runTask}/run`, {
+        method:"POST", body: JSON.stringify({wallet_quote_id:walletQuoteId}),
+      });
       notify("فريق المكتب بدأ الشغل، تابع التقدم من هنا أو من سجل التشغيل.");
     }catch(err){ notify(err.message); }
     loadAll();

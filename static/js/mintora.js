@@ -1009,7 +1009,7 @@ document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click"
 
 
 if($("walletPolicySubmitBtn")) $("walletPolicySubmitBtn").addEventListener("click", async () => {
-  if(!isPlatformAdmin()) return;
+  if(!(isPlatformAdmin() || ["owner", "admin"].includes(currentRole))) return;
   const title = $("walletPolicyTitleInput").value.trim();
   const summary = $("walletPolicySummaryInput").value.trim();
   const affectedModels = $("walletPolicyModelsInput").value.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);

@@ -240,6 +240,14 @@ function renderWallet(){
         </div>`
       ).join("")
     : '<div class="wallet-demo-label">لا توجد توصيات تغيير بناءً على بيانات هذه الفترة.</div>';
+  const quotaRecommendation = walletSummaryData?.quota_recommendation;
+  if(quotaRecommendation){
+    $("walletRecommendations").insertAdjacentHTML("beforeend",
+      `<div class="wallet-topup-row"><b>مراجعة الحصة اليومية (${format(quotaRecommendation.usage_percent)}%)</b>
+        <div class="hint">${esc(quotaRecommendation.message)}</div>
+        <div class="hint">التغيير لا يتم تلقائياً ويتطلب موافقة المدير العام.</div>
+      </div>`);
+  }
   const pendingReservations = walletSummaryData?.wallet_reservations || [];
   $("walletPendingReservations").innerHTML = pendingReservations.length ? `<h4>حجوزات قيد المراجعة</h4>` + pendingReservations.map(item =>
     `<div class="wallet-topup-row">${format(item.reserved_units)} وحدة Mintora — ${esc(item.state)} — ${esc(item.model || "")}</div>`

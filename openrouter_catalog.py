@@ -32,7 +32,7 @@ def normalize_model(item):
     outputs = architecture.get("output_modalities") or []
     inputs = architecture.get("input_modalities") or []
     # This integration currently supports text-generation requests only.
-    if outputs and "text" not in outputs:
+    if "text" not in outputs:
         return None
     pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
     prompt = _number(pricing.get("prompt"))

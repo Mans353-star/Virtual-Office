@@ -159,7 +159,7 @@ def transition_daily_free_request(tenant_id, request_id, state, *, quota_day=Non
         if not row:
             conn.rollback()
             return False
-        if row["state"] in ("consumed", "released", "submitted"):
+        if row["state"] in ("consumed", "released"):
             conn.commit()
             return row["state"] == state
         if state == "submitted" and row["state"] != "reserved":

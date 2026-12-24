@@ -35,20 +35,9 @@
       <button data-page="log">📜 سجل التشغيل</button>
       <button data-page="reviews">🧭 مراجعة المدير</button>
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
+      <button data-page="wallet" id="walletNav">💰 المحفظة</button>
       <button data-page="platform-usage" id="platformUsageNav" class="hidden">📊 استهلاك المنصة</button>
     </nav>
-    <section id="walletPanel" class="wallet-panel hidden" aria-live="polite">
-      <h3>محفظة Mintora والاستهلاك</h3>
-      <div class="wallet-demo-label">وحدة داخل صفحة المحفظة فقط — بيانات العميل الحالي</div>
-      <div class="wallet-stats">
-        <div class="wallet-stat"><small>المتاح من حصة التوكنز اليوم</small><strong id="walletBalance">—</strong></div>
-        <div class="wallet-stat"><small>وحدات Mintora المسجلة</small><strong id="walletTopup">—</strong></div>
-        <div class="wallet-stat"><small>توكنز المزود المسجلة</small><strong id="walletSpent">—</strong></div>
-      </div>
-      <div id="walletUsageSummary" class="wallet-usage-summary"></div>
-      <div id="walletContacts" class="wallet-contacts"></div>
-      <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. الشحن والتحويلات المالية غير مفعّلة، ولا ينفذ هذا العرض أي معاملة مالية.</div>
-    </section>
     <div class="side-actions">
       <button class="primary" id="newTaskBtn">+ مهمة جديدة</button>
       <button class="secondary" id="addOfficeBtn">+ إضافة مكتب</button>
@@ -130,6 +119,20 @@
     <section id="log" class="page"><div class="toolbar"><select id="logTask" class="select-control"></select></div><div class="panel" id="logList"></div></section>
     <section id="reviews" class="page"><div id="reviewsList"></div></section>
     <section id="hr" class="page"><div id="hrList"></div></section>
+    <section id="wallet" class="page">
+      <div id="walletPanel" class="wallet-panel hidden" aria-live="polite">
+        <h3>محفظة Mintora والاستهلاك</h3>
+        <div class="wallet-demo-label">وحدة داخل صفحة المحفظة فقط — بيانات العميل الحالي</div>
+        <div class="wallet-stats">
+          <div class="wallet-stat"><small>المتاح من حصة التوكنز اليوم</small><strong id="walletBalance">—</strong></div>
+          <div class="wallet-stat"><small>وحدات Mintora المسجلة</small><strong id="walletTopup">—</strong></div>
+          <div class="wallet-stat"><small>توكنز المزود المسجلة</small><strong id="walletSpent">—</strong></div>
+        </div>
+        <div id="walletUsageSummary" class="wallet-usage-summary"></div>
+        <div id="walletContacts" class="wallet-contacts"></div>
+        <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. الشحن والتحويلات المالية غير مفعّلة، ولا ينفذ هذا العرض أي معاملة مالية.</div>
+      </div>
+    </section>
     <section id="platform-usage" class="page">
       <div class="panel">
         <div class="toolbar toolbar--responsive">

@@ -209,3 +209,30 @@ def test_conversion_rate_requires_positive_finite_gm_proposal_value(tmp_path):
     assert policy["usd_to_mintora_units_rate"] == 1250.5
     assert policy["service_margin_percent"] == 55
     assert policy["pricing_application_enabled"] is False
+
+
+
+def test_policy_audit_log_and_customer_acceptance_are_append_only(tmp_path):
+    db = tmp_path / "policy-audit.sqlite3"
+    file = tmp_path / "policy.json"
+    proposal = create_policy_proposal({
+        "title": "Audit policy", "summary": "Audit test",
+        "affected_models": ["vendor/model"],
+    }, "tenant-a:owner", db_path=db)
+    decide_policy_proposal(proposal, "platform-gm", approve=True, file_path=file, db_path=db)
+    policy = load_active_policy(file)
+    accept_tenant_policy("tenant-a", policy["version"], "tenant-a:owner", file_path=file, db_path=db)
+    import sqlite3
+    with sqlite3.connect(db) as conn:
+        events = conn.execute(
+            "SELECT event_type FROM wallet_policy_audit_events ORDER BY event_id",
+        ).fetchall()
+        assert [row[0] for row in events] == [
+            "proposal_created", "proposal_approved", "customer_policy_accepted",
+        ]
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE wallet_policy_audit_events SET details_json='{}' WHERE event_id=1")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM wallet_policy_audit_events WHERE event_id=1")
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute("DELETE FROM wallet_policy_acceptances WHERE tenant_id='tenant-a'")

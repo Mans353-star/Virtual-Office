@@ -309,10 +309,14 @@ def record_platform_funding(path, *, transaction_id, idempotency_key, amount_uni
     currency = str(currency or "").strip().upper()
     idempotency_key = str(idempotency_key or "").strip()
     receipt_ref = str(receipt_ref or "").strip()
-    if amount_units <= 0 or amount_minor <= 0:
-        raise ValueError("funding amounts must be positive")
-    if len(currency) != 3 or not currency.isalpha() or not receipt_ref or not idempotency_key:
-        raise ValueError("currency, receipt_ref and idempotency_key are required")
+    if not (0 < amount_units <= MAX_LEDGER_AMOUNT and 0 < amount_minor <= MAX_LEDGER_AMOUNT):
+        raise ValueError("funding amounts are outside the supported positive range")
+    if (
+        len(currency) != 3 or not currency.isalpha()
+        or not receipt_ref or len(receipt_ref) > 200
+        or not idempotency_key or len(idempotency_key) > 120
+    ):
+        raise ValueError("currency, receipt_ref and idempotency_key are required and length-limited")
     init_wallet_ledger(path)
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -399,8 +403,8 @@ def list_topup_requests(path, *, tenant_id=None, status=None, limit=100):
 def approve_topup_request(path, *, request_id, amount_units, idempotency_key, actor_user_id):
     amount_units = int(amount_units)
     idempotency_key = str(idempotency_key or "").strip()
-    if amount_units <= 0 or not idempotency_key:
-        raise ValueError("amount_units and idempotency_key are required")
+    if not (0 < amount_units <= MAX_LEDGER_AMOUNT) or not idempotency_key or len(idempotency_key) > 120:
+        raise ValueError("amount_units and idempotency_key are required and length-limited")
     init_wallet_ledger(path)
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")

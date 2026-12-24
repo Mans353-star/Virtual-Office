@@ -313,6 +313,21 @@ function notify(msg){
 }
 
 let csrfToken = "";
+const isTenantAdmin = () => ["owner", "admin", "superadmin"].includes(currentRole);
+const canApproveSensitive = () => ["owner", "superadmin"].includes(currentRole);
+function applyRoleUi(){
+  const admin = isTenantAdmin();
+  const owner = canApproveSensitive();
+  ["reviews", "hr"].forEach(name => {
+    const button = document.querySelector("[data-page='" + name + "']");
+    if(button) button.hidden = !admin;
+  });
+  const approvalsButton = document.querySelector("[data-page='approvals']");
+  if(approvalsButton) approvalsButton.hidden = !owner;
+  $("addOfficeBtn").hidden = !admin;
+  $("saveVoiceBtn").hidden = !admin;
+  $("voiceText").readOnly = !admin;
+}
 
 async function api(path, options = {}){
   const method = String(options.method || "GET").toUpperCase();

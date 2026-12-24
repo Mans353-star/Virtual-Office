@@ -1566,6 +1566,44 @@ def list_models():
     return jsonify(models=model_catalog())
 
 
+@app.route("/api/wallet/demo", methods=["GET"])
+def demo_wallet_summary():
+    """Expose a read-only demo wallet only to its explicitly configured demo tenant."""
+    environment = os.environ.get("MINTORA_ENV", "development").strip().lower()
+    demo_enabled = os.environ.get("MINTORA_DEMO_MODE", "false").strip().lower() == "true"
+    demo_tenant_id = os.environ.get("MINTORA_DEMO_TENANT_ID", "").strip()
+    if (
+        environment not in ("development", "test", "testing")
+        or not demo_enabled
+        or not demo_tenant_id
+        or session.get("tenant_id") != demo_tenant_id
+    ):
+        return jsonify(enabled=False, mode="disabled")
+    try:
+        balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+        topup = int(os.environ.get("MINTORA_DEMO_WALLET_TOPUP", "0"))
+        spent = int(os.environ.get("MINTORA_DEMO_WALLET_SPENT", "0"))
+    except (TypeError, ValueError):
+        return jsonify(error="إعدادات المحفظة التجريبية غير صالحة."), 503
+    if min(balance, topup, spent) < 0:
+        return jsonify(error="قيم المحفظة التجريبية لا يمكن أن تكون سالبة."), 503
+    payload = {
+        "enabled": True,
+        "mode": "demo_read_only",
+        "balance": balance,
+        "total_topup": topup,
+        "total_spent": spent,
+        "support_email": os.environ.get("MINTORA_SUPPORT_EMAIL", "").strip(),
+        "support_whatsapp": os.environ.get("MINTORA_SUPPORT_WHATSAPP", "").strip(),
+        "support_url": os.environ.get("MINTORA_SUPPORT_URL", "").strip(),
+    }
+    app.logger.info(
+        "DEMO_WALLET_VISIBLE tenant=%s balance=%s topup=%s spent=%s",
+        demo_tenant_id, balance, topup, spent,
+    )
+    return jsonify(payload)
+
+
 @app.route("/api/office-logic/profiles", methods=["GET"])
 def list_office_logic_profiles_api():
     denied = require_tenant_admin()

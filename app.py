@@ -21,10 +21,7 @@ import hmac
 import hashlib
 from secrets import token_hex, token_urlsafe
 import mintora_env
-from sandbox_runtime import configure_sandbox_environment, seed_sandbox_workspace, sandbox_status
-
-SANDBOX_ROOT = configure_sandbox_environment()
-SANDBOX_MODE = bool(SANDBOX_ROOT)
+from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -52,6 +49,9 @@ from gmail_oauth import (
     exchange_authorization_code, fetch_google_identity, encrypt_refresh_token,
     decrypt_refresh_token, refresh_access_token, revoke_google_token,
 )
+
+SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
+SANDBOX_MODE = bool(SANDBOX_ROOT)
 
 app = Flask(__name__)
 install_security(app)

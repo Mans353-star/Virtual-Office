@@ -290,7 +290,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 "use strict";
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
-let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
+let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
 let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "";
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", published:"اتنشرت", failed:"فشلت"};
@@ -401,11 +401,12 @@ async function loadGmailAccounts(){
 async function loadAll(){
   try{
     const adminAccess = isTenantAdmin();
-    const [o, t, rv, hr, m, lg, tl, fl, sk] = await Promise.all([
+    const [o, t, rv, hr, lp, m, lg, tl, fl, sk] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
       adminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
+      adminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
       api("/api/models"),
       api("/api/log?limit=300"),
       api("/api/tools"),
@@ -416,6 +417,7 @@ async function loadAll(){
     tasks = t.tasks;
     reviews = rv.reviews;
     hrRequests = hr.requests;
+    officeLogicProfiles = lp.profiles || [];
     catalog = m.models;
     logs = lg.events;
     toolsBy = tl.tools;
@@ -569,12 +571,17 @@ function renderReviews(){
 }
 
 function renderHr(){
+  const logicOptions = '<option value="">منطق عام آمن (ملف افتراضي)</option>' + officeLogicProfiles.map(profile =>
+    '<option value="' + esc(profile.profile_office_id) + '">' + esc(profile.office_title) + '</option>'
+  ).join("");
   $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard" style="margin-bottom:12px">
       <h3>${esc(h.requested_specialty)}</h3>
       <div class="tt" style="font-size:13px">${esc(h.task_title)}</div>
       <div class="hint">${esc(h.reason)}</div>
+      <div class="field"><label for="hrLogic-${h.id}">ملف منطق الوكلاء</label><select id="hrLogic-${h.id}">${logicOptions}</select></div>
+      <div class="hint">اختار منطق المكتب الأقرب للتخصص؛ الاختيار يُسجل بإصدار مستقل داخل مساحة الحساب.</div>
       <div class="actions" style="margin-top:10px">
-        <button class="primary" data-approve-hr="${h.id}">اعتماد وإنشاء المكتب</button>
+        <button class="primary" data-approve-hr="${h.id}">اعتماد وربط منطق المكتب</button>
       </div>
     </article>`).join("") || `<div class="empty">مفيش طلبات مستنية الموارد البشرية.</div>`;
 }
@@ -780,8 +787,12 @@ $("hrList").addEventListener("click", async e => {
   const btn = e.target.closest("[data-approve-hr]");
   if(!btn) return;
   try{
-    await api(`/api/hr/requests/${btn.dataset.approveHr}/approve`, {method:"POST", body: JSON.stringify({})});
-    notify("اتعتمد المكتب وتحولت المهمة ليه.");
+    const selectedLogic = $("hrLogic-" + btn.dataset.approveHr);
+    const profile_office_id = selectedLogic ? selectedLogic.value : "";
+    await api(`/api/hr/requests/${btn.dataset.approveHr}/approve`, {
+      method:"POST", body: JSON.stringify({profile_office_id}),
+    });
+    notify(profile_office_id ? "اتعتمد المكتب واتربط بملف المنطق المختار." : "اتعتمد المكتب بالمنطق العام الآمن.");
   }catch(err){ notify(err.message); }
   loadAll();
 });

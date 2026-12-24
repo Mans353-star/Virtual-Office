@@ -30,7 +30,7 @@ from wallet_ledger import (
     WalletInsufficientBalance, tenant_wallet_balance, reserve_wallet_units,
     transition_wallet_reservation, record_platform_funding, create_topup_request,
     list_topup_requests, approve_topup_request, reject_topup_request,
-    tenant_wallet_transactions,
+    tenant_wallet_transactions, list_wallet_reservations, admin_release_wallet_reservation,
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 
@@ -1938,6 +1938,9 @@ def customer_wallet_summary():
         wallet_transactions = tenant_wallet_transactions(
             WALLET_DB_PATH, tenant_id, limit=50,
         )
+        wallet_reservations = list_wallet_reservations(
+            WALLET_DB_PATH, tenant_id=tenant_id, states=("pending", "submitted"), limit=50,
+        )
     except Exception:
         app.logger.exception("Customer wallet ledger read failed for tenant %s", tenant_id)
         return jsonify(error="تعذر تحميل دفتر المحفظة."), 503
@@ -1982,6 +1985,7 @@ def customer_wallet_summary():
         },
         topup_requests=topups,
         wallet_transactions=wallet_transactions,
+        wallet_reservations=wallet_reservations,
         financial_ledger={
             "enabled": True,
             "balance": None,
@@ -2096,6 +2100,34 @@ def wallet_admin_reject_topup(request_id):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(ok=True, status="rejected"), 200
+
+
+@app.route("/api/wallet/admin/reservations", methods=["GET"])
+def wallet_admin_list_reservations():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    return jsonify(reservations=list_wallet_reservations(
+        WALLET_DB_PATH, states=("pending", "submitted"), limit=200,
+    ))
+
+
+@app.route("/api/wallet/admin/reservations/<path:reservation_id>/release", methods=["POST"])
+def wallet_admin_release_reservation(reservation_id):
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        admin_release_wallet_reservation(
+            WALLET_DB_PATH, reservation_id=reservation_id,
+            actor_user_id=str(session.get("tenant_user_id") or "platform-gm"),
+            reason=data.get("reason", ""),
+            confirmed_no_charge=data.get("confirmed_no_charge"),
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, status="released"), 200
 
 
 @app.route("/api/wallet/demo", methods=["GET"])

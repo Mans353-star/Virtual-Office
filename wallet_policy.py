@@ -55,6 +55,27 @@ def _connect(path=None):
             accepted_at TEXT NOT NULL,
             PRIMARY KEY(tenant_id, policy_version)
         );
+        CREATE TABLE IF NOT EXISTS wallet_policy_audit_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            proposal_id TEXT,
+            tenant_id TEXT,
+            event_type TEXT NOT NULL,
+            actor_user_id TEXT NOT NULL,
+            details_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS wallet_policy_audit_no_update
+            BEFORE UPDATE ON wallet_policy_audit_events
+            BEGIN SELECT RAISE(ABORT, 'wallet policy audit log is append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS wallet_policy_audit_no_delete
+            BEFORE DELETE ON wallet_policy_audit_events
+            BEGIN SELECT RAISE(ABORT, 'wallet policy audit log is append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS wallet_policy_acceptance_no_update
+            BEFORE UPDATE ON wallet_policy_acceptances
+            BEGIN SELECT RAISE(ABORT, 'wallet policy acceptance is immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS wallet_policy_acceptance_no_delete
+            BEFORE DELETE ON wallet_policy_acceptances
+            BEGIN SELECT RAISE(ABORT, 'wallet policy acceptance is immutable'); END;
     """)
     return conn
 
@@ -164,6 +185,13 @@ def create_policy_proposal(payload, actor_user_id, *, db_path=None):
             "INSERT INTO wallet_policy_proposals(proposal_id,payload_json,status,created_by,created_at) VALUES(?,?,?,?,?)",
             (proposal_id, json.dumps(clean, ensure_ascii=False, sort_keys=True), "pending_gm", actor, _now()),
         )
+        conn.execute(
+            """INSERT INTO wallet_policy_audit_events
+               (proposal_id,tenant_id,event_type,actor_user_id,details_json,created_at)
+               VALUES(?,?,'proposal_created',?,?,?)""",
+            (proposal_id, actor.split(":", 1)[0] if ":" in actor else None,
+             actor, json.dumps({"title": clean["title"], "affected_models": clean["affected_models"]}, sort_keys=True), _now()),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -234,9 +262,18 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
                 except FileNotFoundError:
                     pass
         status = "approved" if approve else "rejected"
+        decided_at = _now()
         conn.execute(
             "UPDATE wallet_policy_proposals SET status=?,decided_by=?,decided_at=?,policy_version=? WHERE proposal_id=?",
-            (status, actor, _now(), version, str(proposal_id)),
+            (status, actor, decided_at, version, str(proposal_id)),
+        )
+        conn.execute(
+            """INSERT INTO wallet_policy_audit_events
+               (proposal_id,event_type,actor_user_id,details_json,created_at)
+               VALUES(?, 'proposal_' || ?, ?, ?, ?)""",
+            (str(proposal_id), status, actor,
+             json.dumps({"policy_version": version, "policy_version_id": policy.get("policy_version_id") if approve else None}, sort_keys=True),
+             decided_at),
         )
         conn.commit()
         return {"proposal_id": str(proposal_id), "status": status, "policy_version": version}
@@ -276,10 +313,21 @@ def accept_tenant_policy(tenant_id, policy_version, actor_user_id, *, file_path=
         raise ValueError("إصدار السياسة تغيّر؛ حدّث الصفحة وراجع السياسة الحالية.")
     conn = _connect(db_path)
     try:
-        conn.execute(
+        accepted_at = _now()
+        cursor = conn.execute(
             "INSERT OR IGNORE INTO wallet_policy_acceptances(tenant_id,policy_version,accepted_by,accepted_at) VALUES(?,?,?,?)",
-            (tenant, int(policy["version"]), actor, _now()),
+            (tenant, int(policy["version"]), actor, accepted_at),
         )
+        if cursor.rowcount:
+            conn.execute(
+                """INSERT INTO wallet_policy_audit_events
+                   (tenant_id,event_type,actor_user_id,details_json,created_at)
+                   VALUES(?,'customer_policy_accepted',?,?,?)""",
+                (tenant, actor, json.dumps({
+                    "policy_version": int(policy["version"]),
+                    "policy_version_id": policy.get("policy_version_id"),
+                }, sort_keys=True), accepted_at),
+            )
         conn.commit()
     finally:
         conn.close()

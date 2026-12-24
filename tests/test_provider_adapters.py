@@ -63,10 +63,17 @@ def test_omniroute_mock_request_uses_only_configured_loopback_endpoint(monkeypat
         captured["url"] = request.full_url
         captured["model"] = json.loads(request.data.decode("utf-8"))["model"]
         return FakeResponse(_success("gemini-test"))
+    clear_provider_usage()
     assert ask_omniroute("system", "user", "gemini-test", opener=opener) == "{\"ok\":true}"
+    usage = consume_provider_usage()
     assert captured == {
         "url": "http://127.0.0.1:20128/v1/chat/completions",
         "model": "gemini-test",
+    }
+    assert usage == {
+        "provider": "omniroute", "model": "gemini-test",
+        "input_units": 11, "output_units": 7, "total_units": 18,
+        "provider_request_id": "req-mock-001",
     }
 
 

@@ -2613,6 +2613,13 @@ def wallet_preflight():
                 policy_summary=active_policy.get("summary"),
                 affected_model=model,
             ), 409
+        if model in affected_models and active_policy.get("pricing_application_enabled") is not True:
+            return jsonify(
+                error="تم اعتماد التحديث، لكن ربط التعريفة الجديدة بمحرك التسعير لم يكتمل بعد؛ أوقفنا المهمة لمنع الخصم بسعر قديم.",
+                code="wallet_policy_pricing_not_integrated",
+                policy_version=active_policy.get("version"),
+                affected_model=model,
+            ), 409
         output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
         estimated_calls = _token_limit("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", 12)
         if estimated_calls < 1 or estimated_calls > 30:
@@ -2712,6 +2719,8 @@ def confirm_wallet_preflight():
         return jsonify(error="تم تحديث السياسة التجارية بعد عرض التقدير؛ أعد مراجعة السعر قبل الموافقة.", code="wallet_policy_changed"), 409
     if current_policy_status.get("acceptance_required") and quote.get("model") in (current_policy.get("affected_models") or []):
         return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل تأكيد المهمة.", code="wallet_policy_acceptance_required"), 409
+    if quote.get("model") in (current_policy.get("affected_models") or []) and current_policy.get("pricing_application_enabled") is not True:
+        return jsonify(error="محرك التسعير لم يطبق التعريفة المعتمدة بعد؛ لم يتم تأكيد المهمة.", code="wallet_policy_pricing_not_integrated"), 409
     if quote.get("expires_at", 0) < time.time():
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="انتهت صلاحية تقدير المحفظة؛ أعد حسابه قبل البدء."), 409
@@ -2779,6 +2788,9 @@ def _consume_wallet_preflight(data, description, provider, model):
     if current_policy_status.get("acceptance_required") and model in (current_policy.get("affected_models") or []):
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل التنفيذ.", code="wallet_policy_acceptance_required"), 409
+    if model in (current_policy.get("affected_models") or []) and current_policy.get("pricing_application_enabled") is not True:
+        session.pop("wallet_preflight_quote", None)
+        return jsonify(error="محرك التسعير لم يطبق التعريفة المعتمدة بعد؛ أوقفنا المهمة قبل الاتصال بالمزود.", code="wallet_policy_pricing_not_integrated"), 409
     if not quote.get("can_start"):
         code = "insufficient_tokens" if not quote.get("token_affordable") else "insufficient_wallet_balance"
         return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان لبدء المهمة.", code=code), 402

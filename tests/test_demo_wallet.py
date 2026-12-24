@@ -420,6 +420,7 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert payload["totals"]["provider_reported_mintora_units"] == 580
     assert payload["financial_ledger"]["enabled"] is True
     assert payload["financial_ledger"]["balance"] is None
+    assert payload["financial_ledger"]["money_balance_enabled"] is False
 
 
 

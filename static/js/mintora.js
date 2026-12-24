@@ -479,7 +479,8 @@ function renderTaskModelOptions(preferredModel = ""){
   if(preferredModel && options.some(item => item.model === preferredModel)){
     $("modelSelect").value = preferredModel;
   }else if(options.length){
-    $("modelSelect").value = options[0].model;
+    const defaultModel = options.find(item => item.default);
+    $("modelSelect").value = defaultModel ? defaultModel.model : options[0].model;
   }
 }
 

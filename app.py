@@ -1564,7 +1564,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         schema_marker = "رد بـ JSON فقط بالشكل:"
         schema_start = system.rfind(schema_marker)
         schema = system[schema_start + len(schema_marker):].strip().splitlines()[0] if schema_start >= 0 else "{}"
-        if "routing_confidence" in schema or "complexity" in schema:
+        if "routing_confidence" in schema or "complexity" in schema or agent_role == "manager":
             raw = {"type": "analytical", "complexity": "simple", "routing_confidence": 0.95, "min_score": 80, "brief": {}}
         elif "sections" in schema:
             raw = {"title": "نتيجة تجريبية", "summary": "مخرج آلي تجريبي داخل بيئة العزل.", "sections": [{"heading": "المخرج", "body": "تم تنفيذ المهمة تجريبياً دون الاتصال بمزود خارجي."}]}

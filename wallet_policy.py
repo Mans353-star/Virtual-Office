@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import json
 import os
+import fcntl
 import re
 import sqlite3
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -55,6 +57,15 @@ def _connect(path=None):
             accepted_at TEXT NOT NULL,
             PRIMARY KEY(tenant_id, policy_version)
         );
+        CREATE TABLE IF NOT EXISTS wallet_policy_publication_journal (
+            publication_id TEXT PRIMARY KEY,
+            proposal_id TEXT NOT NULL UNIQUE,
+            target_path TEXT NOT NULL UNIQUE,
+            previous_policy_bytes BLOB,
+            previous_policy_mode INTEGER NOT NULL DEFAULT 384,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(proposal_id) REFERENCES wallet_policy_proposals(proposal_id)
+        );
         CREATE TABLE IF NOT EXISTS wallet_policy_audit_events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             proposal_id TEXT,
@@ -80,18 +91,90 @@ def _connect(path=None):
     return conn
 
 
-def load_active_policy(path=None):
-    target = Path(path) if path else policy_path()
+@contextmanager
+def _publication_lock(db_path=None):
+    target = Path(str(db_path) if db_path else state_path())
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = str(target) + ".publication.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        os.chmod(lock_path, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _read_policy_file(target):
+    target = Path(target)
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {"configured": False, "version": 0, "status": "not_configured"}
     except (OSError, ValueError) as exc:
         raise ValueError("ملف السياسة التجارية الخارجي غير صالح أو غير قابل للقراءة.") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("version"), int):
+    if not isinstance(data, dict) or isinstance(data.get("version"), bool) or not isinstance(data.get("version"), int):
         raise ValueError("بنية ملف السياسة التجارية غير صالحة.")
     data.setdefault("policy_version_id", f"wallet-policy-v{data['version']}")
     return {"configured": True, **data, "status": "active"}
+
+
+def _recover_pending_policy_publications_locked(file_path=None, db_path=None):
+    target = Path(file_path) if file_path else policy_path()
+    canonical_target = str(target.resolve())
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            """SELECT j.*, p.status AS proposal_status
+               FROM wallet_policy_publication_journal AS j
+               JOIN wallet_policy_proposals AS p ON p.proposal_id=j.proposal_id
+               WHERE j.target_path=? ORDER BY j.created_at""",
+            (canonical_target,),
+        ).fetchall()
+    finally:
+        conn.close()
+    for row in rows:
+        if row["proposal_status"] != "pending_gm":
+            raise RuntimeError(
+                "سجل نشر سياسة غير متسق مع حالة الطلب؛ تم إيقاف قراءة السياسة ويلزم فحص يدوي."
+            )
+        try:
+            previous = row["previous_policy_bytes"]
+            if previous is not None:
+                previous = bytes(previous)
+            _restore_policy_file(target, previous, int(row["previous_policy_mode"]))
+            conn = _connect(db_path)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute(
+                    "SELECT proposal_id FROM wallet_policy_publication_journal WHERE publication_id=?",
+                    (row["publication_id"],),
+                ).fetchone()
+                if current:
+                    conn.execute(
+                        "DELETE FROM wallet_policy_publication_journal WHERE publication_id=?",
+                        (row["publication_id"],),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as exc:
+            raise RuntimeError(
+                "تعذرت استعادة ملف السياسة من سجل الاسترداد؛ تم إيقاف استخدام السياسة قبل أي تنفيذ مالي."
+            ) from exc
+    return len(rows)
+
+
+def recover_pending_policy_publications(file_path=None, *, db_path=None):
+    with _publication_lock(db_path):
+        return _recover_pending_policy_publications_locked(file_path, db_path)
+
+
+def load_active_policy(path=None, *, db_path=None):
+    with _publication_lock(db_path):
+        _recover_pending_policy_publications_locked(path, db_path)
+        return _read_policy_file(Path(path) if path else policy_path())
 
 
 def _validate_payload(payload):
@@ -279,98 +362,117 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
     actor = str(actor_user_id or "").strip()
     if not actor or not isinstance(approve, bool):
         raise ValueError("هوية المدير العام وقرار الاعتماد مطلوبان.")
-    conn = _connect(db_path)
-    published_target = None
-    previous_policy_bytes = None
-    previous_policy_mode = 0o600
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT * FROM wallet_policy_proposals WHERE proposal_id=?",
-            (str(proposal_id),),
-        ).fetchone()
-        if not row or row["status"] != "pending_gm":
-            raise ValueError("طلب السياسة غير موجود أو سبق اتخاذ قرار بشأنه.")
-        version = None
-        policy = None
-        if approve:
-            target = Path(file_path) if file_path else policy_path()
-            active = load_active_policy(target)
-            version = int(active.get("version") or 0) + 1
-            payload = json.loads(row["payload_json"])
-            priced_models = {
-                str(item.get("model") or "")
-                for item in (payload.get("model_price_snapshot") or [])
-                if isinstance(item, dict)
-            }
-            openrouter_models = {
-                str(model) for model in (payload.get("affected_models") or [])
-                if "/" in str(model)
-            }
-            tariff_complete = (
-                payload.get("usd_to_mintora_units_rate") is not None
-                and payload.get("service_margin_percent") is not None
-                and openrouter_models.issubset(priced_models)
-            )
-            policy = {
-                **payload,
-                "pricing_application_enabled": bool(tariff_complete),
-                "version": version,
-                "policy_version_id": f"wallet-policy-v{version}-{uuid4().hex[:12]}",
-                "approved_by": actor,
-                "approved_at": _now(),
-                "source": "general_manager_approval",
-            }
-            try:
-                previous_policy_bytes = target.read_bytes()
-                previous_policy_mode = target.stat().st_mode & 0o777
-            except FileNotFoundError:
-                previous_policy_bytes = None
-            serialized_policy = json.dumps(
-                policy, ensure_ascii=False, indent=2, sort_keys=True,
-            ) + "\n"
-            published_target = target
-            _atomic_write_policy(target, serialized_policy, 0o600)
-
-        status = "approved" if approve else "rejected"
-        decided_at = _now()
-        cursor = conn.execute(
-            """UPDATE wallet_policy_proposals
-               SET status=?,decided_by=?,decided_at=?,policy_version=?
-               WHERE proposal_id=? AND status='pending_gm'""",
-            (status, actor, decided_at, version, str(proposal_id)),
-        )
-        if cursor.rowcount != 1:
-            raise RuntimeError("تعذر تثبيت قرار السياسة؛ لم يعد الطلب معلقًا.")
-        conn.execute(
-            """INSERT INTO wallet_policy_audit_events
-               (proposal_id,event_type,actor_user_id,details_json,created_at)
-               VALUES(?, 'proposal_' || ?, ?, ?, ?)""",
-            (
-                str(proposal_id), status, actor,
-                json.dumps({
-                    "policy_version": version,
-                    "policy_version_id": policy.get("policy_version_id") if approve else None,
-                }, sort_keys=True),
-                decided_at,
-            ),
-        )
-        conn.commit()
-        return {"proposal_id": str(proposal_id), "status": status, "policy_version": version}
-    except Exception:
-        conn.rollback()
-        if published_target is not None:
-            try:
-                _restore_policy_file(
-                    published_target, previous_policy_bytes, previous_policy_mode,
+    target = Path(file_path) if file_path else policy_path()
+    with _publication_lock(db_path):
+        _recover_pending_policy_publications_locked(target, db_path)
+        conn = _connect(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM wallet_policy_proposals WHERE proposal_id=?",
+                (str(proposal_id),),
+            ).fetchone()
+            if not row or row["status"] != "pending_gm":
+                raise ValueError("طلب السياسة غير موجود أو سبق اتخاذ قرار بشأنه.")
+            version = None
+            policy = None
+            previous_policy_bytes = None
+            previous_policy_mode = 0o600
+            if approve:
+                active = _read_policy_file(target)
+                version = int(active.get("version") or 0) + 1
+                payload = json.loads(row["payload_json"])
+                priced_models = {
+                    str(item.get("model") or "")
+                    for item in (payload.get("model_price_snapshot") or [])
+                    if isinstance(item, dict)
+                }
+                openrouter_models = {
+                    str(model) for model in (payload.get("affected_models") or [])
+                    if "/" in str(model)
+                }
+                tariff_complete = (
+                    payload.get("usd_to_mintora_units_rate") is not None
+                    and payload.get("service_margin_percent") is not None
+                    and openrouter_models.issubset(priced_models)
                 )
-            except Exception as restore_error:
+                policy = {
+                    **payload,
+                    "pricing_application_enabled": bool(tariff_complete),
+                    "version": version,
+                    "policy_version_id": f"wallet-policy-v{version}-{uuid4().hex[:12]}",
+                    "approved_by": actor,
+                    "approved_at": _now(),
+                    "source": "general_manager_approval",
+                }
+                try:
+                    previous_policy_bytes = target.read_bytes()
+                    previous_policy_mode = target.stat().st_mode & 0o777
+                except FileNotFoundError:
+                    previous_policy_bytes = None
+                serialized_policy = json.dumps(
+                    policy, ensure_ascii=False, indent=2, sort_keys=True,
+                ) + "\n"
+                conn.execute(
+                    """INSERT INTO wallet_policy_publication_journal
+                       (publication_id,proposal_id,target_path,previous_policy_bytes,previous_policy_mode,created_at)
+                       VALUES(?,?,?,?,?,?)""",
+                    (
+                        uuid4().hex, str(proposal_id), str(target.resolve()),
+                        previous_policy_bytes, previous_policy_mode, _now(),
+                    ),
+                )
+                conn.commit()
+                # The durable journal is committed before the external file is replaced.
+                _atomic_write_policy(target, serialized_policy, 0o600)
+
+            status = "approved" if approve else "rejected"
+            decided_at = _now()
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """UPDATE wallet_policy_proposals
+                   SET status=?,decided_by=?,decided_at=?,policy_version=?
+                   WHERE proposal_id=? AND status='pending_gm'""",
+                (status, actor, decided_at, version, str(proposal_id)),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("تعذر تثبيت قرار السياسة؛ لم يعد الطلب معلقًا.")
+            conn.execute(
+                """INSERT INTO wallet_policy_audit_events
+                   (proposal_id,event_type,actor_user_id,details_json,created_at)
+                   VALUES(?, 'proposal_' || ?, ?, ?, ?)""",
+                (
+                    str(proposal_id), status, actor,
+                    json.dumps({
+                        "policy_version": version,
+                        "policy_version_id": policy.get("policy_version_id") if approve else None,
+                    }, sort_keys=True),
+                    decided_at,
+                ),
+            )
+            if approve:
+                conn.execute(
+                    "DELETE FROM wallet_policy_publication_journal WHERE proposal_id=?",
+                    (str(proposal_id),),
+                )
+            conn.commit()
+            return {"proposal_id": str(proposal_id), "status": status, "policy_version": version}
+        except BaseException:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            # A committed journal is the recovery authority. If final approval did not
+            # atomically remove it, recovery restores the prior file and leaves the proposal pending.
+            try:
+                _recover_pending_policy_publications_locked(target, db_path)
+            except Exception as recovery_error:
                 raise RuntimeError(
-                    "فشل تثبيت قرار السياسة وتعذرت استعادة الملف السابق؛ يلزم فحص يدوي قبل أي تنفيذ مالي."
-                ) from restore_error
-        raise
-    finally:
-        conn.close()
+                    "تعذر استرداد نشر السياسة؛ تم إيقاف استخدامها ويلزم فحص يدوي قبل أي تنفيذ مالي."
+                ) from recovery_error
+            raise
+        finally:
+            conn.close()
 
 
 def tenant_policy_status(tenant_id, *, file_path=None, db_path=None):

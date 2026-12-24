@@ -559,7 +559,7 @@ function renderResults(){
           <div class="actions"><a class="btn secondary" href="${src}" target="_blank" rel="noopener">↗ عرض</a><a class="btn primary" href="${src}?download=1" download>⬇ تنزيل ${esc(f.ext.toUpperCase())}</a></div></div>`;
       }).join("");
       return `<div class="row">
-        <div class="tt"><strong>${esc(r.title || t.title)}</strong>${t.approved === 0 ? ` <span class="pill">اعتُمد بملاحظات</span>` : ""}</div>
+        <div class="tt"><strong>${esc(r.title || t.title)}</strong>${Number(t.approved) === 0 ? ` <span class="pill">غير معتمد للتسليم</span>` : ""}</div>
         ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
         <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span><span class="pill">${sup.approved ? "اعتماد Supervisor: ناجح" : "اعتماد Supervisor: غير مكتمل"}</span></div>
         <details><summary class="pct" style="cursor:pointer">👁 معاينة النتيجة</summary>

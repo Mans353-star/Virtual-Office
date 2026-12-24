@@ -111,3 +111,27 @@ def test_monthly_export_refuses_destination_inside_tenant_storage(tmp_path):
 def test_monthly_export_rejects_invalid_month(tmp_path):
     with pytest.raises(ValueError, match="YYYY-MM"):
         export_month(tmp_path / "registry.sqlite3", tmp_path / "tenants", tmp_path / "out", "2026-13")
+
+
+def test_monthly_export_includes_legacy_platform_audit_when_configured(tmp_path, monkeypatch):
+    registry, tenants, _tenant_db, _tenant_id = _tenant_fixture(tmp_path)
+    legacy = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(legacy) as conn:
+        init_audit_schema(conn)
+        append_request_event(
+            conn, tenant_id="legacy", actor_user_id=None,
+            actor_email="platform-admin@mintora.invalid", actor_role="superadmin",
+            method="POST", path="/api/admin/tenants", status_code=201,
+            request_id="legacy-1", occurred_at="2026-12-24T02:00:00+00:00",
+        )
+    monkeypatch.setenv("MINTORA_LEGACY_DB_PATH", str(legacy))
+
+    result = export_month(
+        registry, tenants, tmp_path / "compliance-center", "2026-12",
+    )
+
+    assert result["tenant_count"] == 2
+    assert result["record_count"] == 6
+    with zipfile.ZipFile(result["path"]) as archive:
+        legacy_events = archive.read("tenants/legacy/audit-events.jsonl").decode("utf-8")
+        assert "platform-admin@mintora.invalid" in legacy_events

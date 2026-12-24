@@ -220,3 +220,77 @@ def test_provider_error_keeps_submitted_wallet_hold_for_manual_reconciliation(mo
     balance = tenant_wallet_balance(wallet_path, "tenant-wallet")
     assert balance["reserved_units"] > 0
     assert balance["available_units"] < balance["balance_units"]
+
+
+
+def test_openrouter_wallet_reservation_uses_pinned_commercial_tariff(monkeypatch, tmp_path):
+    wallet_path, _usage_path = _configure_live_wallet(monkeypatch, tmp_path)
+    _fund_tenant(wallet_path, "tenant-wallet", 500_000)
+    policy = {
+        "configured": True, "status": "active", "version": 9,
+        "policy_version_id": "wallet-policy-v9-openrouter-test",
+        "pricing_application_enabled": True,
+        "affected_models": ["vendor/model"],
+        "usd_to_mintora_units_rate": 100,
+        "service_margin_percent": 20,
+        "model_price_snapshot": [{
+            "model": "vendor/model",
+            "prompt_usd_per_million": 1,
+            "completion_usd_per_million": 2,
+        }],
+    }
+    monkeypatch.setattr(mintora_app, "load_active_policy", lambda: policy)
+    monkeypatch.setattr(
+        mintora_app, "tenant_policy_status",
+        lambda _tenant: {"policy": policy, "accepted": True, "acceptance_required": False},
+    )
+    monkeypatch.setattr(
+        mintora_app, "fetch_openrouter_models",
+        lambda: [{"model": "vendor/model", "free": False}],
+    )
+
+    def provider(_system, _user, model=None, max_output_tokens=None):
+        mintora_app.capture_provider_usage(
+            provider="openrouter", model=model,
+            input_units=1_000, output_units=500, total_units=1_500,
+            provider_request_id="openrouter-pinned-tariff-001",
+        )
+        return '{"ok": true}'
+
+    monkeypatch.setitem(mintora_app.PROVIDERS, "openrouter", provider)
+    mintora_app.COOLDOWNS.clear()
+    task_id = 810003
+    with pytest.raises(mintora_app.AIError, match="تنتظر موافقة المدير العام"):
+        mintora_app.call_with_fallback(
+            "openrouter", "vendor/model", "system", "user",
+            chain=["vendor/model"], task_id=task_id, agent_role="executor",
+        )
+    pending = [
+        item for item in list_spend_approvals(
+            statuses=("pending_gm",),
+            db_path=str(tmp_path / "wallet-policy.sqlite3"),
+        ) if item["task_id"] == task_id
+    ]
+    assert len(pending) == 1
+    decide_spend_approval(
+        pending[0]["approval_id"], "platform-test-gm",
+        approve=True, confirmed=True,
+        db_path=str(tmp_path / "wallet-policy.sqlite3"),
+    )
+
+    result, model, attempts = mintora_app.call_with_fallback(
+        "openrouter", "vendor/model", "system", "user",
+        chain=["vendor/model"], task_id=task_id, agent_role="executor",
+    )
+    assert result == '{"ok": true}'
+    assert model == "vendor/model"
+    assert attempts == []
+    balance = tenant_wallet_balance(wallet_path, "tenant-wallet")
+    assert balance["reserved_units"] == 0
+    assert balance["balance_units"] < 1_000_000
+    with sqlite3.connect(wallet_path) as conn:
+        charged = conn.execute(
+            """SELECT amount_units FROM wallet_transactions
+               WHERE transaction_type='provider_usage' AND tenant_id='tenant-wallet'""",
+        ).fetchone()
+    assert charged == (2,)

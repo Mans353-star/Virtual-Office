@@ -251,6 +251,11 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
                 (transaction_id, account_id, units, now),
             )
             conn.execute(
+                """INSERT OR IGNORE INTO wallet_entries(transaction_id,account_id,direction,amount_units,created_at)
+                   VALUES(?, 'external:funding','credit',?,?)""",
+                (transaction_id, units, now),
+            )
+            conn.execute(
                 "UPDATE wallet_reservations SET state='settled',actual_units=?,usage_source=?,updated_at=? WHERE reservation_id=?",
                 (units, str(usage_source), now, str(reservation_id)),
             )

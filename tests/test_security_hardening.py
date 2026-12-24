@@ -252,7 +252,7 @@ def test_upload_enforces_per_file_size_limit_before_storage(secured_client, monk
         content_type="multipart/form-data",
     )
     assert response.status_code == 400
-    assert "حجم الملف" in response.get_json()["errors"][0]
+    assert "حجم الملف" in response.get_json()["error"]
     with mintora_app.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0] == 0
 

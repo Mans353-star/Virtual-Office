@@ -1671,6 +1671,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         WALLET_DB_PATH, usage_tenant, wallet_reservation_id,
                         wallet_reserved_units, task_id=task_id,
                         agent_role=agent_role, model=m,
+                        policy_version_id=policy_version_id,
                     )
             kw = {"model": m}
             if files:

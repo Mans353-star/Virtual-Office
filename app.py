@@ -2152,6 +2152,8 @@ def approve_hr_request(request_id):
         desk_id=info["desk_id"],
         specialty=info["specialty"],
         task_id=info["task_id"],
+        profile_office_id=info.get("profile_office_id"),
+        logic_version=info.get("logic_version"),
         auto_run_errors=errors,
     )
 

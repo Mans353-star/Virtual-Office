@@ -539,7 +539,8 @@ function renderResults(){
     const rows = mine.map(t => {
       let r = {};
       try{ r = JSON.parse(t.result_json || "{}"); }catch(_){}
-      const q = r.quality || {}, mg = r.manager || {};
+      const q = r.quality || {}, mg = r.manager || {}, sup = r.supervisor || {};
+      const approvedForStorage = t.stage === "published" && Number(t.approved) === 1;
       const secs = (r.sections || []).map(x => `<h4 style="margin:12px 0 4px">${esc(x.heading)}</h4><div class="tt" style="white-space:pre-wrap">${esc(x.body)}</div>`).join("")
         || `<div class="tt" style="white-space:pre-wrap">${esc(t.result)}</div>`;
       const models = Object.entries(r.models || {}).map(([k, v]) => `<span class="pill" dir="ltr">${esc(ROLE_AR[k] || k)}: ${esc(v)}</span>`).join("");
@@ -556,10 +557,11 @@ function renderResults(){
       return `<div class="row">
         <div class="tt"><strong>${esc(r.title || t.title)}</strong>${t.approved === 0 ? ` <span class="pill">اعتُمد بملاحظات</span>` : ""}</div>
         ${r.summary ? `<div class="tt">${esc(r.summary)}</div>` : ""}
-        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span></div>
+        <div class="meta">${q.score != null ? `<span class="pill on">الجودة ${esc(q.score)}/100</span>` : ""}<span class="pill" dir="ltr">${esc(t.published_at || "")}</span><span class="pill">${sup.approved ? "اعتماد Supervisor: ناجح" : "اعتماد Supervisor: غير مكتمل"}</span></div>
         <details><summary class="pct" style="cursor:pointer">👁 معاينة النتيجة</summary>
           ${secs}
           ${mg.notes ? `<div class="hint" style="margin-top:8px">ملاحظات مدير المكتب: ${esc(mg.notes)}</div>` : ""}
+          ${sup.notes ? `<div class="hint" style="margin-top:8px">ملاحظات Supervisor: ${esc(sup.notes)}</div>` : ""}
           <div class="meta" style="margin-top:8px">${models}</div>
         </details>
         ${outs}
@@ -570,6 +572,8 @@ function renderResults(){
           <a class="btn secondary" href="${u}?format=json&download=1" download>⬇ JSON</a>
           <a class="btn secondary" href="${u}?format=docx&download=1" download>⬇ Word</a>
           <a class="btn secondary" href="${u}?format=pdf&download=1" download>⬇ PDF</a>
+          ${approvedForStorage ? `<button class="primary" data-result-store="local" data-task-id="${t.id}">حفظ محلياً</button><button class="secondary" data-result-store="google_drive" data-task-id="${t.id}" title="يتطلب ربط Google ومنح صلاحية Drive">مزامنة Google Drive</button><button class="secondary" data-result-store="gcs" data-task-id="${t.id}" title="للمشتركين المفعّلين فقط">أرشفة Google Cloud</button>` : `<span class="hint">خيارات التخزين تتاح بعد اعتماد Supervisor.</span>`}
+          <a class="btn primary" href="${u}?format=md&download=1" download>تنزيل على الهاتف</a>
         </div>
       </div>`;
     }).join("");
@@ -799,6 +803,27 @@ $("tasksGrid").addEventListener("click", async e => {
     notify("اتمسحت المهمة.");
   }catch(err){ notify(err.message); }
   loadAll();
+});
+
+$("resultsGrid").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-result-store]");
+  if(!btn) return;
+  const taskId = btn.dataset.taskId;
+  const action = btn.dataset.resultStore;
+  btn.disabled = true;
+  try{
+    const result = await api(`/api/tasks/${taskId}/storage`, {
+      method:"POST", body: JSON.stringify({action, format:"md"}),
+    });
+    if(action === "local"){
+      notify("تم حفظ النتيجة محلياً داخل مساحة العميل.");
+      await loadAll();
+    }else{
+      notify(action === "google_drive" ? "تمت مزامنة النتيجة مع Google Drive." : "تمت أرشفة النتيجة في Google Cloud Storage.");
+    }
+    if(result.uri) console.info("MINTORA_RESULT_STORAGE", {provider:result.provider, uri:result.uri});
+  }catch(err){ notify(err.message); }
+  finally{ btn.disabled = false; }
 });
 
 // ---------- مراجعة المدير ----------

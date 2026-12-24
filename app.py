@@ -46,7 +46,7 @@ from gmail_api import GmailApiClient
 from gmail_oauth import (
     authorization_url as gmail_authorization_url, new_pkce_pair,
     exchange_authorization_code, fetch_google_identity, encrypt_refresh_token,
-    decrypt_refresh_token, refresh_access_token,
+    decrypt_refresh_token, refresh_access_token, revoke_google_token,
 )
 
 app = Flask(__name__)
@@ -677,12 +677,29 @@ def gmail_revoke_account(connection_id):
     if session.get("tenant_id") in (None, "legacy") or not user_id:
         return jsonify(error="غير مصرح بفصل حساب Gmail."), 403
     with db() as conn:
+        ciphertext = get_connection_ciphertext(
+            conn, connection_id=connection_id, user_id=user_id,
+        )
+        owned = conn.execute(
+            "SELECT 1 FROM gmail_connections WHERE id=? AND owner_user_id=? AND status='active'",
+            (connection_id, user_id),
+        ).fetchone()
+    if not owned:
+        return jsonify(error="الحساب غير موجود أو لا تملكه."), 404
+    external_revoked = False
+    if ciphertext:
+        try:
+            revoke_google_token(decrypt_refresh_token(ciphertext))
+            external_revoked = True
+        except Exception as exc:
+            app.logger.warning("Google token revocation deferred: %s", type(exc).__name__)
+    with db() as conn:
         changed = revoke_gmail_connection(conn, connection_id=connection_id, actor_user_id=user_id)
     if not changed:
-        return jsonify(error="الحساب غير موجود أو لا تملكه."), 404
+        return jsonify(error="تعذر فصل حساب Gmail."), 409
     if session.get("active_gmail_connection_id") == connection_id:
         session.pop("active_gmail_connection_id", None)
-    return jsonify(ok=True, disconnected=True)
+    return jsonify(ok=True, disconnected=True, provider_revocation_confirmed=external_revoked)
 
 
 def init_db(db_path=None):

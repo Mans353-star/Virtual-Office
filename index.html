@@ -129,6 +129,31 @@
           <div class="wallet-stat"><small>توكنز المزود المسجلة</small><strong id="walletSpent">—</strong></div>
         </div>
         <div id="walletUsageSummary" class="wallet-usage-summary"></div>
+        <div id="walletTopupRequestPanel" class="panel">
+          <h4>طلب شحن يدوي</h4>
+          <p class="hint">سجّل قيمة التحويل ومرجع الإيصال. لن يُضاف أي رصيد قبل مراجعة الإيصال وتمويل حساب المنصة واعتماد المدير العام.</p>
+          <div class="form-grid">
+            <div class="field"><label for="walletTopupAmount">المبلغ المحوّل (بالقروش/أصغر وحدة للعملة)</label><input id="walletTopupAmount" type="number" min="1" step="1" inputmode="numeric"></div>
+            <div class="field"><label for="walletTopupCurrency">العملة</label><select id="walletTopupCurrency"><option value="EGP">EGP</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+            <div class="field"><label for="walletReceiptRef">مرجع الإيصال / رقم التحويل</label><input id="walletReceiptRef" maxlength="200" placeholder="أدخل مرجع الإيصال"></div>
+          </div>
+          <button class="primary" id="walletRequestTopupBtn" type="button">إرسال طلب الشحن للمراجعة</button>
+          <div id="walletTopupRequests" class="wallet-topup-requests"></div>
+        </div>
+        <div id="walletAdminPanel" class="panel hidden">
+          <h4>إدارة رصيد المنصة وطلبات العملاء</h4>
+          <p class="hint">التمويل والتحويل يدويان. يجب التحقق من الإيصال أولاً، ثم تمويل حساب المنصة، ثم اعتماد تحويل وحدات Mintora للعميل.</p>
+          <div class="form-grid">
+            <div class="field"><label for="walletPlatformFundAmount">مبلغ الإيداع (أصغر وحدة للعملة)</label><input id="walletPlatformFundAmount" type="number" min="1" step="1"></div>
+            <div class="field"><label for="walletPlatformFundUnits">وحدات Mintora المضافة لحساب المنصة</label><input id="walletPlatformFundUnits" type="number" min="1" step="1"></div>
+            <div class="field"><label for="walletPlatformFundCurrency">العملة</label><select id="walletPlatformFundCurrency"><option value="EGP">EGP</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+            <div class="field"><label for="walletPlatformFundReceipt">مرجع إيصال إيداع المنصة</label><input id="walletPlatformFundReceipt" maxlength="200"></div>
+            <div class="field"><label for="walletPlatformFundKey">مفتاح منع التكرار</label><input id="walletPlatformFundKey" maxlength="120"></div>
+          </div>
+          <button class="primary" id="walletPlatformFundBtn" type="button">تسجيل تمويل حساب المنصة</button>
+          <div id="walletAdminTopupRequests" class="wallet-topup-requests"></div>
+          <div id="walletAdminReservations" class="wallet-topup-requests"></div>
+        </div>
         <div id="walletContacts" class="wallet-contacts"></div>
         <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. الشحن والتحويلات المالية غير مفعّلة، ولا ينفذ هذا العرض أي معاملة مالية.</div>
       </div>

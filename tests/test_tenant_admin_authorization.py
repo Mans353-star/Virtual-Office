@@ -231,3 +231,22 @@ def test_hr_role_can_manage_offices_without_general_admin_privileges(api_client)
     assert api_client.delete(
         "/api/tasks/1", headers=headers,
     ).status_code == 403
+
+
+def test_failed_login_is_audited_without_plaintext_username_or_password(api_client):
+    username = "unknown-user@mintora.invalid"
+    response = api_client.post(
+        "/api/auth/login",
+        json={"username": username, "password": "not-a-real-password"},
+        headers={"Host": "127.0.0.1"},
+    )
+    assert response.status_code == 401
+    with mintora_app.db() as conn:
+        row = conn.execute(
+            """SELECT actor_email,status_code FROM audit_events
+               WHERE path='/api/auth/login' ORDER BY id DESC LIMIT 1"""
+        ).fetchone()
+    assert row is not None
+    assert row["actor_email"].startswith("sha256:")
+    assert username not in row["actor_email"]
+    assert row["status_code"] == 401

@@ -3733,8 +3733,16 @@ def create_task_for_office():
 
 @app.route("/api/tasks/<int:task_id>/status", methods=["POST"])
 def set_status(task_id):
+    denied = require_tenant_admin()
+    if denied:
+        return denied
     data = request.get_json(silent=True) or {}
     status = data.get("status")
+    if status == "done":
+        return jsonify(
+            error="اكتمال المهمة لا يتم إلا عبر مسار التنفيذ واجتياز بوابة الجودة.",
+            code="pipeline_owned_status",
+        ), 403
     if status not in STATUSES:
         return jsonify(error="حالة غير صحيحة"), 400
     progress = PROGRESS_BY_STATUS[status]

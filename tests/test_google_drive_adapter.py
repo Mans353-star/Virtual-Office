@@ -150,3 +150,56 @@ def test_google_drive_worker_resolver_requires_validated_read_grant(tmp_path, mo
     assert calls["file_id"] == "file-123"
     with pytest.raises(PermissionError):
         resolver({**ref, "grant_id": None}, tmp_path, job)
+
+
+def test_google_drive_upload_uses_authenticated_multipart_and_validates_response(tmp_path, monkeypatch):
+    source = tmp_path / "result.md"
+    source.write_text("# Approved result", encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        drive, "validate_signed_url",
+        lambda url, _hosts: {
+            "host": "www.googleapis.com", "addresses": ["142.250.72.196"],
+            "target": urlsplit(url).path + (("?" + urlsplit(url).query) if urlsplit(url).query else ""),
+        },
+    )
+    class UploadConnection:
+        def __init__(self, *_args):
+            pass
+        def request(self, method, target, body=None, headers=None):
+            calls.append((method, target, body, headers))
+        def getresponse(self):
+            return FakeResponse(status=201, body=b'{"id":"drive-file-1","name":"result.md"}')
+        def close(self):
+            pass
+    monkeypatch.setattr(drive, "_PinnedHTTPSConnection", UploadConnection)
+    adapter = drive.GoogleDriveAdapter(
+        access_token="x" * 24, temp_root=tmp_path, max_bytes=1024,
+    )
+
+    result = adapter.upload_file(
+        source, filename="result.md", mime_type="text/markdown",
+    )
+
+    assert result["id"] == "drive-file-1"
+    method, target, body, headers = calls[0]
+    assert method == "POST"
+    assert "uploadType=multipart" in target
+    assert headers["Authorization"] == "Bearer " + "x" * 24
+    assert b"# Approved result" in body
+    assert b"result.md" in body
+
+
+def test_google_drive_upload_rejects_invalid_mime_and_oversized_files(tmp_path):
+    source = tmp_path / "result.md"
+    source.write_text("too large", encoding="utf-8")
+    adapter = drive.GoogleDriveAdapter(
+        access_token="x" * 24, temp_root=tmp_path, max_bytes=2,
+    )
+    with pytest.raises(ValueError, match="size limit"):
+        adapter.upload_file(source, filename="result.md", mime_type="text/markdown")
+    adapter = drive.GoogleDriveAdapter(
+        access_token="x" * 24, temp_root=tmp_path, max_bytes=1024,
+    )
+    with pytest.raises(ValueError, match="MIME"):
+        adapter.upload_file(source, filename="result.md", mime_type="invalid")

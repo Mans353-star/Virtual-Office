@@ -130,7 +130,7 @@ def month_summary(path, month, *, include_simulated=False):
     if parsed_month.strftime("%Y-%m") != str(month):
         raise ValueError("month must use a valid YYYY-MM value")
     init_usage_db(path)
-    query = """SELECT tenant_id,provider,model,usage_unit,
+    query = """SELECT tenant_id,provider,model,usage_unit,usage_source,
                       SUM(input_units) AS input_units,
                       SUM(output_units) AS output_units,
                       SUM(cached_units) AS cached_units,
@@ -141,7 +141,7 @@ def month_summary(path, month, *, include_simulated=False):
     params = [month + "-01T00:00:00", _next_month(month) + "-01T00:00:00"]
     if not include_simulated:
         query += " AND usage_source='provider_reported'"
-    query += " GROUP BY tenant_id,provider,model,usage_unit ORDER BY provider,model,tenant_id"
+    query += " GROUP BY tenant_id,provider,model,usage_unit,usage_source ORDER BY provider,model,tenant_id,usage_source"
     with _connect(path) as conn:
         rows = [dict(row) for row in conn.execute(query, params).fetchall()]
     return rows

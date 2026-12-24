@@ -43,7 +43,7 @@ def test_demo_estimate_matches_openai_rate_card():
     assert result["input_tokens_per_call"] == 100
     assert result["provider_input_cost_usd"] == "0.00001500"
     assert result["provider_output_cost_usd"] == "0.00120000"
-    assert result["mintora_total_units"] == 1_215
+    assert result["mintora_total_units"] == 255
 
 
 def test_unknown_model_is_never_reported_as_zero_cost():

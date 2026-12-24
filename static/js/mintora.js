@@ -224,8 +224,8 @@ function renderPlatformUsage(){
   const total = rows.reduce((sum, row) => sum + Number(row.total_units || 0), 0);
   panel.innerHTML = `
     <div class="usage-total"><span>إجمالي الوحدات المسجلة في السجل</span><strong>${total.toLocaleString("en-US")}</strong></div>
-    <div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>المزوّد</th><th>الموديل</th><th>الإدخال</th><th>الإخراج</th><th>الإجمالي</th><th>عدد الطلبات</th></tr></thead><tbody>
-      ${rows.map(row => `<tr><td dir="ltr">${esc(row.tenant_id)}</td><td>${esc(row.provider)}</td><td dir="ltr">${esc(row.model)}</td><td>${Number(row.input_units || 0).toLocaleString("en-US")}</td><td>${Number(row.output_units || 0).toLocaleString("en-US")}</td><td><strong>${Number(row.total_units || 0).toLocaleString("en-US")}</strong></td><td>${Number(row.call_count || 0)}</td></tr>`).join("")}
+    <div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>الإدخال</th><th>الإخراج</th><th>الإجمالي</th><th>عدد الطلبات</th></tr></thead><tbody>
+      ${rows.map(row => `<tr><td dir="ltr">${esc(row.tenant_id)}</td><td>${row.usage_source === "simulated" ? "محاكاة" : "فعلي من المزود"}</td><td>${esc(row.provider)}</td><td dir="ltr">${esc(row.model)}</td><td>${Number(row.input_units || 0).toLocaleString("en-US")}</td><td>${Number(row.output_units || 0).toLocaleString("en-US")}</td><td><strong>${Number(row.total_units || 0).toLocaleString("en-US")}</strong></td><td>${Number(row.call_count || 0)}</td></tr>`).join("")}
     </tbody></table></div>
     <p class="hint">هذا إجمالي الأحداث المسجلة فقط. المقارنة النهائية مع كشف المزود الرسمي تتم في مركز الامتثال المحلي. صفوف sandbox محاكاة ولا تدخل في الأرشيف الرسمي.</p>`;
 }

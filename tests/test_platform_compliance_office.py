@@ -64,3 +64,31 @@ def test_customer_cannot_create_task_in_internal_compliance_office(tmp_path, mon
             headers={"X-CSRF-Token":"test-csrf"},
         )
         assert response.status_code == 403
+
+def test_combined_monthly_compliance_archive_contains_operations_and_usage(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from mintora_tenants import init_registry
+
+    registry = tmp_path / "registry.sqlite3"
+    tenant_root = tmp_path / "tenants"
+    init_registry(str(registry), str(tenant_root))
+    monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(registry))
+    monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tenant_root))
+    monkeypatch.setattr(mintora_app, "DB_PATH", str(tmp_path / "legacy.sqlite3"))
+    monkeypatch.setattr(mintora_app, "OFFICES_CONFIG", str(tmp_path / "offices.json"))
+    monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(tmp_path / "platform-usage.sqlite3"))
+    mintora_app.init_db()
+    with mintora_app.app.test_client() as client:
+        _login_as(client, "superadmin")
+        client.get("/api/admin/usage/summary?month=2026-12")
+        response = client.get("/api/admin/compliance/monthly-export?month=2026-12")
+        assert response.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            assert {"operations.zip","usage.zip","bundle-manifest.json"}.issubset(set(archive.namelist()))
+            manifest = json.loads(archive.read("bundle-manifest.json"))
+            assert manifest["month"] == "2026-12"
+            assert manifest["privacy"].startswith("No task prompts")
+            with zipfile.ZipFile(io.BytesIO(archive.read("usage.zip"))) as usage_archive:
+                assert "usage.csv" in usage_archive.namelist()

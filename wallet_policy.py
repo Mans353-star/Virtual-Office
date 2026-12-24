@@ -94,7 +94,7 @@ def _connect(path=None):
 
 @contextmanager
 def _publication_lock(db_path=None):
-    target = Path(str(db_path) if db_path else state_path())
+    target = Path(str(db_path) if db_path else state_path()).resolve()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock_path = str(target) + ".publication.lock"
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -129,7 +129,7 @@ def _recover_pending_policy_publications_locked(file_path=None, db_path=None):
         rows = conn.execute(
             """SELECT j.*, p.status AS proposal_status
                FROM wallet_policy_publication_journal AS j
-               JOIN wallet_policy_proposals AS p ON p.proposal_id=j.proposal_id
+               LEFT JOIN wallet_policy_proposals AS p ON p.proposal_id=j.proposal_id
                WHERE j.target_path=? ORDER BY j.created_at""",
             (canonical_target,),
         ).fetchall()

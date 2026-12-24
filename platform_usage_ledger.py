@@ -85,7 +85,7 @@ def record_usage(
     total = input_units + output_units if total_units is None else total_units
     if isinstance(total, bool) or not isinstance(total, int) or total < 0:
         raise ValueError("total_units must be a non-negative integer")
-    if total < max(input_units, output_units) or total > input_units + output_units:
+    if total < max(input_units, output_units):
         raise ValueError("total_units is inconsistent with input/output units")
     if cached_units > input_units:
         raise ValueError("cached_units cannot exceed input_units")

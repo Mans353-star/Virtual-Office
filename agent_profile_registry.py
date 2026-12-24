@@ -5,7 +5,9 @@ agent_profiles.json remains readable for backward compatibility and migration.
 """
 from __future__ import annotations
 
+import copy
 import json
+from functools import lru_cache
 from pathlib import Path
 
 DEFAULT_PROFILES = Path(__file__).with_name("office_logic")
@@ -47,7 +49,7 @@ def _validate_profiles(data: dict) -> dict:
     }
 
 
-def load_profiles(path: str | Path = DEFAULT_PROFILES) -> dict:
+def _load_profiles_uncached(path: str | Path) -> dict:
     source = Path(path)
     if source.is_dir():
         profiles = []
@@ -83,13 +85,46 @@ def load_profiles(path: str | Path = DEFAULT_PROFILES) -> dict:
     return validated
 
 
+
+def _profile_source_signature(source: Path) -> tuple:
+    """Build a cheap cache key that changes whenever an office profile file changes."""
+    if source.is_dir():
+        files = sorted(source.glob("*.json"))
+        if not files:
+            raise FileNotFoundError(f"No office logic files found in: {source}")
+        return (
+            "directory",
+            tuple(
+                (item.name, item.stat().st_mtime_ns, item.stat().st_size)
+                for item in files
+            ),
+        )
+    stat = source.stat()
+    return ("file", stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=32)
+def _load_profiles_cached(source_path: str, signature: tuple) -> dict:
+    # signature is part of the cache key so edits invalidate the parsed registry.
+    return _load_profiles_uncached(Path(source_path))
+
+
+def load_profiles(path: str | Path = DEFAULT_PROFILES) -> dict:
+    source = Path(path).resolve()
+    signature = _profile_source_signature(source)
+    return copy.deepcopy(_load_profiles_cached(str(source), signature))
+
+
 def get_agent_profile(office_id: str, agent_role: str, path: str | Path = DEFAULT_PROFILES) -> dict | None:
-    data = load_profiles(path)
-    return next(
-        (profile for profile in data["profiles"]
-         if profile["office_id"] == office_id and profile["agent_role"] == agent_role),
+    source = Path(path).resolve()
+    signature = _profile_source_signature(source)
+    data = _load_profiles_cached(str(source), signature)
+    profile = next(
+        (item for item in data["profiles"]
+         if item["office_id"] == office_id and item["agent_role"] == agent_role),
         None,
     )
+    return dict(profile) if profile else None
 
 
 def build_agent_profile_prompt(

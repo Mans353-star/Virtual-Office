@@ -238,3 +238,39 @@ def test_upload_rejects_and_removes_file_when_malware_scanner_flags_it(secured_c
     assert not list(upload_dir.glob("*")) if upload_dir.exists() else True
     with mintora_app.db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0] == 0
+
+
+def test_upload_enforces_per_file_size_limit_before_storage(secured_client, monkeypatch):
+    client, headers = secured_client
+    monkeypatch.setenv("MINTORA_MAX_UPLOAD_FILE_BYTES", "8")
+    monkeypatch.setenv("MINTORA_MAX_UPLOAD_TOTAL_BYTES", "100")
+    monkeypatch.setenv("MINTORA_UPLOAD_SCAN_MODE", "off")
+    response = client.post(
+        "/api/upload",
+        data={"files": (io.BytesIO(b"%PDF-1.7 larger-than-limit"), "large.pdf")},
+        headers=headers,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "حجم الملف" in response.get_json()["errors"][0]
+    with mintora_app.db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0] == 0
+
+
+def test_upload_enforces_aggregate_size_limit_before_saving_any_file(secured_client, monkeypatch):
+    client, headers = secured_client
+    monkeypatch.setenv("MINTORA_MAX_UPLOAD_FILE_BYTES", "100")
+    monkeypatch.setenv("MINTORA_MAX_UPLOAD_TOTAL_BYTES", "20")
+    monkeypatch.setenv("MINTORA_UPLOAD_SCAN_MODE", "off")
+    response = client.post(
+        "/api/upload",
+        data={"files": [
+            (io.BytesIO(b"%PDF-1.7 first"), "first.pdf"),
+            (io.BytesIO(b"%PDF-1.7 second"), "second.pdf"),
+        ]},
+        headers=headers,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 413
+    with mintora_app.db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0] == 0

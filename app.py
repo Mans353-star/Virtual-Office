@@ -37,7 +37,7 @@ from mintora_tenants import (
 )
 from upload_scanner import scan_uploaded_file
 from mintora_security import (
-    install_security, upload_content_problem, login_is_blocked,
+    install_security, upload_content_problem, upload_limit_bytes, upload_size_bytes, login_is_blocked,
     record_login_failure, clear_login_failures,
 )
 from gmail_account_access import (
@@ -4434,8 +4434,25 @@ def upload_files():
     upload_dir = tenant_storage_path("uploads")
     os.makedirs(upload_dir, exist_ok=True)
     saved, errors = [], []
-    for f in request.files.getlist("files"):
+    files = request.files.getlist("files")
+    max_file_bytes = upload_limit_bytes("MINTORA_MAX_UPLOAD_FILE_BYTES", 500 * 1024 * 1024)
+    max_total_bytes = upload_limit_bytes("MINTORA_MAX_UPLOAD_TOTAL_BYTES", 500 * 1024 * 1024)
+    measured_sizes = []
+    aggregate_bytes = 0
+    for uploaded in files:
+        try:
+            size = upload_size_bytes(uploaded)
+        except ValueError as size_error:
+            return jsonify(error=str(size_error)), 400
+        measured_sizes.append(size)
+        aggregate_bytes += size
+    if aggregate_bytes > max_total_bytes:
+        return jsonify(error="إجمالي حجم الملفات أكبر من الحد المسموح."), 413
+    for f, file_size in zip(files, measured_sizes):
         name = os.path.basename(f.filename or "")
+        if file_size > max_file_bytes:
+            errors.append(f"{name or 'ملف'}: حجم الملف أكبر من الحد المسموح.")
+            continue
         ext = file_ext(name)
         kind = file_kind(ext)
         if not name or not kind:

@@ -341,3 +341,27 @@ def install_security(app):
         return jsonify(error="مدخل غير صالح."), 400
 
     return app
+
+
+def upload_limit_bytes(env_name, default_bytes):
+    """Read a positive upload limit without allowing malformed env values to disable limits."""
+    try:
+        value = int(os.environ.get(env_name, str(default_bytes)))
+    except (TypeError, ValueError):
+        return int(default_bytes)
+    return value if value > 0 else int(default_bytes)
+
+
+def upload_size_bytes(upload):
+    """Measure a spooled upload without loading its contents into memory."""
+    stream = upload.stream
+    try:
+        position = stream.tell()
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(position)
+    except (AttributeError, OSError):
+        raise ValueError("تعذر تحديد حجم الملف.")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise ValueError("حجم الملف غير صالح.")
+    return size

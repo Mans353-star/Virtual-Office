@@ -19,3 +19,7 @@ MINTORA_UPLOAD_SCAN_MODE=required
 Development defaults to optional scanning. If ClamAV is not installed, the upload is marked unscanned and signature validation still applies. To test scanner integration, install ClamAV or set `MINTORA_CLAMSCAN_BIN` to a test-compatible scanner executable. Do not disable scanning in production.
 
 The scanner is invoked with an argument array (no shell), a 30-second timeout, and a fail-closed response for scanner errors. Rejected files are removed before any attachment database row is created.
+
+## Upload size limits
+
+The route applies independent per-file and aggregate byte limits before saving any file. Defaults are 500 MiB per file and 500 MiB across all files; configure `MINTORA_MAX_UPLOAD_FILE_BYTES` and `MINTORA_MAX_UPLOAD_TOTAL_BYTES` in bytes for a smaller workflow-specific limit. Malformed or non-positive settings fall back to the safe defaults.

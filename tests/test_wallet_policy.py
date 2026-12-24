@@ -212,6 +212,37 @@ def test_conversion_rate_requires_positive_finite_gm_proposal_value(tmp_path):
 
 
 
+def test_tariff_activation_requires_conversion_margin_and_openrouter_price_snapshot(tmp_path):
+    db = tmp_path / "policy.sqlite3"
+    policy_file = tmp_path / "active-policy.json"
+    base = {
+        "title": "OpenRouter approved tariff",
+        "summary": "Explicit GM conversion and margin approval.",
+        "affected_models": ["vendor/model"],
+        "usd_to_mintora_units_rate": "1250.5",
+        "service_margin_percent": "15",
+        "model_price_snapshot": [{
+            "model": "vendor/model",
+            "prompt_usd_per_million": "0.2",
+            "completion_usd_per_million": "0.8",
+        }],
+    }
+    proposal = create_policy_proposal(base, "tenant-a:owner", db_path=db)
+    decide_policy_proposal(proposal, "platform-gm", approve=True, file_path=policy_file, db_path=db)
+    active = load_active_policy(policy_file)
+    assert active["pricing_application_enabled"] is True
+    assert active["usd_to_mintora_units_rate"] == 1250.5
+    assert active["service_margin_percent"] == 15.0
+
+    incomplete = create_policy_proposal(
+        {**base, "model_price_snapshot": []},
+        "tenant-a:owner", db_path=db,
+    )
+    next_file = tmp_path / "incomplete-policy.json"
+    decide_policy_proposal(incomplete, "platform-gm", approve=True, file_path=next_file, db_path=db)
+    assert load_active_policy(next_file)["pricing_application_enabled"] is False
+
+
 def test_policy_audit_log_and_customer_acceptance_are_append_only(tmp_path):
     db = tmp_path / "policy-audit.sqlite3"
     file = tmp_path / "policy.json"

@@ -140,7 +140,7 @@ def test_existing_ledger_schema_is_migrated_without_replacing_rows(tmp_path):
 
 
 
-def test_gemini_lite_fallback_models_have_verified_rates():
+def test_gemini_lite_priced_models_have_verified_rates():
     card = load_rate_card()
     cases = [
         ("gemini-3.1-flash-lite", "0.25000000", "1.50000000"),
@@ -156,9 +156,9 @@ def test_gemini_lite_fallback_models_have_verified_rates():
         assert result["provider_output_cost_usd"] == expected_output
 
 
-def test_all_gemini_fallback_models_have_a_rate_card_entry():
-    from app import FALLBACK_ORDER
+def test_all_gemini_priced_models_have_a_rate_card_entry():
+    from app import GEMINI_PRICED_MODELS
 
     card = load_rate_card()
-    assert FALLBACK_ORDER
-    assert all(model in card["providers"]["gemini"] for model in FALLBACK_ORDER)
+    assert GEMINI_PRICED_MODELS
+    assert all(model in card["providers"]["gemini"] for model in GEMINI_PRICED_MODELS)

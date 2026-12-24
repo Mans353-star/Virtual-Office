@@ -177,6 +177,9 @@ def load_active_policy(path=None, *, db_path=None):
     # Production callers use the configured default paths or pass db_path explicitly.
     if path is not None and db_path is None:
         return _read_policy_file(Path(path))
+    if db_path is None and not state_path().exists() and not policy_path().exists():
+        # An entirely unconfigured installation has no journal to recover.
+        return _read_policy_file(policy_path())
     with _publication_lock(db_path):
         _recover_pending_policy_publications_locked(path, db_path)
         return _read_policy_file(Path(path) if path else policy_path())

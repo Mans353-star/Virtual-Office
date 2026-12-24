@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -34,6 +35,9 @@ def configure_sandbox_environment(environ=None) -> str | None:
     workers = str(env.get("WEB_CONCURRENCY", env.get("GUNICORN_WORKERS", "1"))).strip()
     if workers not in {"", "1"}:
         raise RuntimeError("Ephemeral sandbox supports one application process only.")
+    launcher = Path(sys.argv[0]).name.lower()
+    if launcher in {"gunicorn", "uwsgi", "hypercorn", "waitress-serve", "flask"}:
+        raise RuntimeError("Run the disposable sandbox only with `python app.py`, never through a WSGI server or Flask reloader.")
     configured_root = str(env.get("MINTORA_SANDBOX_ROOT", "")).strip()
     root = Path(configured_root or (Path(tempfile.gettempdir()) / "mintora-sandbox")).expanduser()
     if root.is_symlink():

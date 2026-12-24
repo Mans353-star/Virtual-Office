@@ -22,7 +22,7 @@ import hashlib
 from secrets import token_hex, token_urlsafe
 import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
-from platform_usage_ledger import record_usage as record_platform_usage
+from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_month_summary
 from platform_usage_routes import create_platform_usage_blueprint
 from platform_token_pricing import calculate_usage_pricing, load_rate_card
 from wallet_preflight import estimate_task_preflight
@@ -1851,6 +1851,67 @@ def list_offices():
 @app.route("/api/models", methods=["GET"])
 def list_models():
     return jsonify(models=model_catalog())
+
+
+@app.route("/api/wallet/summary", methods=["GET"])
+def customer_wallet_summary():
+    """Return only the authenticated tenant's provider usage and token-quota snapshot."""
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    if not tenant_id:
+        return jsonify(error="يلزم تسجيل الدخول لعرض ملخص المحفظة."), 401
+    month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+    try:
+        records = platform_month_summary(
+            PLATFORM_USAGE_DB_PATH, month,
+            include_simulated=True, tenant_id=tenant_id,
+        )
+        daily_limit, used_tokens, available_tokens = _wallet_daily_token_snapshot()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Customer wallet usage summary failed for tenant %s", tenant_id)
+        return jsonify(error="تعذر تحميل ملخص استهلاك المحفظة."), 503
+
+    totals = {
+        "provider_reported_tokens": 0,
+        "provider_reported_mintora_units": 0,
+        "provider_reported_cost_usd": 0.0,
+        "simulated_tokens": 0,
+        "simulated_mintora_units": 0,
+        "provider_calls": 0,
+        "unpriced_groups": 0,
+    }
+    for item in records:
+        source = item.get("usage_source")
+        if source == "simulated":
+            totals["simulated_tokens"] += int(item.get("total_units") or 0)
+            totals["simulated_mintora_units"] += int(item.get("mintora_total_units") or 0)
+        elif source == "provider_reported":
+            totals["provider_reported_tokens"] += int(item.get("total_units") or 0)
+            totals["provider_reported_mintora_units"] += int(item.get("mintora_total_units") or 0)
+            totals["provider_reported_cost_usd"] += float(item.get("estimated_cost") or 0)
+        totals["provider_calls"] += int(item.get("call_count") or 0)
+        if source == "provider_reported" and item.get("pricing_status") != "priced":
+            totals["unpriced_groups"] += 1
+
+    return jsonify(
+        tenant_id=tenant_id,
+        month=month,
+        records=records,
+        totals=totals,
+        token_quota={
+            "daily_limit": daily_limit,
+            "reserved_or_submitted_today": used_tokens,
+            "available_today": available_tokens,
+            "unit": "tokens",
+        },
+        financial_ledger={
+            "enabled": False,
+            "balance": None,
+            "currency": None,
+            "message": "الرصيد النقدي والشحن والتحويلات المالية غير مفعّلة؛ وحدات Mintora والتوكنز ليست رصيداً نقدياً.",
+        },
+    )
 
 
 @app.route("/api/wallet/demo", methods=["GET"])

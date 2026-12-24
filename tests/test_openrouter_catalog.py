@@ -16,6 +16,8 @@ def test_normalize_openrouter_model_preserves_separate_live_input_output_prices(
     })
     assert model["provider"] == "openrouter"
     assert model["free"] is True
+    assert model["request_mode"] == "text_only"
+    assert model["supports_file_upload"] is False
     assert model["pricing"]["prompt_usd_per_million"] == 0
     assert model["pricing"]["completion_usd_per_million"] == 0
     assert model["pricing_source"] == "openrouter_live_catalog"

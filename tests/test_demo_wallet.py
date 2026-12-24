@@ -338,3 +338,50 @@ def test_production_task_cannot_start_without_customer_preflight_confirmation(
     assert response.status_code == 428
     assert response.get_json()["code"] == "wallet_preflight_required"
     assert called == []
+
+
+
+def test_customer_wallet_summary_exposes_only_current_tenant_usage(
+    api_client, monkeypatch, tmp_path,
+):
+    from platform_usage_ledger import record_usage
+
+    usage_db = tmp_path / "platform-usage.sqlite3"
+    monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(usage_db))
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    record_usage(
+        usage_db, tenant_id="legacy", task_id=41, agent_role="executor",
+        provider="openai", model="gpt-4o-mini", input_units=120,
+        output_units=30, total_units=150, usage_source="provider_reported",
+        estimated_cost=0.0012, mintora_total_units=180,
+        pricing_status="priced", occurred_at="2026-12-24T10:00:00+00:00",
+        event_id="wallet-legacy-event",
+    )
+    record_usage(
+        usage_db, tenant_id="other-tenant", task_id=41, agent_role="executor",
+        provider="gemini", model="gemini-3.8-flash", input_units=900,
+        output_units=200, total_units=1100, usage_source="provider_reported",
+        mintora_total_units=1100, pricing_status="priced",
+        occurred_at="2026-12-24T10:00:00+00:00",
+        event_id="wallet-other-event",
+    )
+    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["mintora_authenticated"] = True
+        current["tenant_id"] = "legacy"
+        current["tenant_user_id"] = "platform-admin"
+        current["tenant_token_version"] = 0
+        current["tenant_role"] = "superadmin"
+        current["mintora_csrf"] = "wallet-test-csrf"
+
+    response = api_client.get(
+        "/api/wallet/summary?month=2026-12",
+        headers={"Host": "127.0.0.1"},
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["tenant_id"] == "legacy"
+    assert len(payload["records"]) == 1
+    assert payload["records"][0]["provider"] == "openai"
+    assert payload["totals"]["provider_reported_tokens"] == 150
+    assert payload["totals"]["provider_reported_mintora_units"] == 180
+    assert payload["financial_ledger"]["enabled"] is False

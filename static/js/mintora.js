@@ -424,6 +424,7 @@ function renderWalletPolicy(){
     action.innerHTML = "";
   }
   adminPanel.classList.toggle("hidden", !data.can_submit);
+  if(proposalsPanel) proposalsPanel.classList.toggle("hidden", !data.can_manage);
   if(data.can_manage && proposalsPanel){
     const proposals = data.proposals || [];
     proposalsPanel.innerHTML = proposals.map(item => {

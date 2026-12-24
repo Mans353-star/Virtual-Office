@@ -245,6 +245,7 @@ def test_simple_high_confidence_task_bypasses_seven_agent_pipeline(tmp_path, mon
     assert rendered["routing"]["direct_bypass"] is True
     assert rendered["routing"]["sampled_qa"] is False
     assert rendered["quality"]["passed"] is True
+    assert rendered["quality"]["detection_status"] == "not_sampled"
 
 
 def test_simple_task_uses_sampled_light_qa_for_fifteen_percent_bucket(tmp_path, monkeypatch):
@@ -265,6 +266,8 @@ def test_simple_task_uses_sampled_light_qa_for_fifteen_percent_bucket(tmp_path, 
     assert [role for role, _stage in roles] == ["manager", "executor", "monitor", "supervisor"]
     assert rendered["routing"]["sampled_qa"] is True
     assert rendered["quality"]["score"] == 90
+    assert rendered["quality"]["detection_status"] == "evaluated"
+    assert rendered["quality"]["evidence"] == "تمت مراجعة المخرج التجريبي."
 
 
 def test_medium_task_requires_full_qa_minimum_score_before_approval(tmp_path, monkeypatch):

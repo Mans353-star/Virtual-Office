@@ -14,6 +14,8 @@ if ROOT not in sys.path:
 import app as mintora_app  # noqa: E402
 import mintora_tenants  # noqa: E402
 import mintora_security  # noqa: E402
+from platform_usage_ledger import init_usage_db  # noqa: E402
+from wallet_ledger import create_topup_request, list_topup_requests  # noqa: E402
 
 
 @pytest.fixture
@@ -507,3 +509,52 @@ def test_gmail_oauth_routes_bind_state_and_persist_private_connection(
         headers={"Host": "127.0.0.1"},
     )
     assert replay.status_code == 400
+
+
+def test_wallet_topups_are_bound_to_authenticated_tenant(tenant_environment, tmp_path, monkeypatch):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant_a = _create_tenant(admin, admin_headers, "Wallet A", "wallet-a@example.test", "Wallet-A-password-1")
+    tenant_b = _create_tenant(admin, admin_headers, "Wallet B", "wallet-b@example.test", "Wallet-B-password-1")
+
+    wallet_path = tmp_path / "wallet.sqlite3"
+    usage_path = tmp_path / "usage.sqlite3"
+    monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_path))
+    monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(usage_path))
+    init_usage_db(usage_path)
+    create_topup_request(
+        wallet_path, request_id="wallet-a-existing", tenant_id=tenant_a["tenant_id"],
+        amount_minor=500, currency="EGP", receipt_ref="wallet-a-receipt", requested_by="owner-a",
+    )
+    create_topup_request(
+        wallet_path, request_id="wallet-b-existing", tenant_id=tenant_b["tenant_id"],
+        amount_minor=700, currency="EGP", receipt_ref="wallet-b-receipt", requested_by="owner-b",
+    )
+
+    client_a = mintora_app.app.test_client()
+    headers_a = _login(client_a, "wallet-a@example.test", "Wallet-A-password-1")
+    client_b = mintora_app.app.test_client()
+    headers_b = _login(client_b, "wallet-b@example.test", "Wallet-B-password-1")
+
+    rows_a = client_a.get("/api/wallet/topup-requests", headers=headers_a).get_json()["requests"]
+    rows_b = client_b.get("/api/wallet/topup-requests", headers=headers_b).get_json()["requests"]
+    assert {row["request_id"] for row in rows_a} == {"wallet-a-existing"}
+    assert {row["request_id"] for row in rows_b} == {"wallet-b-existing"}
+
+    spoofed = client_a.post(
+        "/api/wallet/topup-requests",
+        json={
+            "tenant_id": tenant_b["tenant_id"], "amount_minor": 250,
+            "currency": "EGP", "receipt_ref": "wallet-a-new-receipt",
+        },
+        headers=headers_a,
+    )
+    assert spoofed.status_code == 201, spoofed.get_json()
+    tenant_a_rows = list_topup_requests(wallet_path, tenant_id=tenant_a["tenant_id"])
+    tenant_b_rows = list_topup_requests(wallet_path, tenant_id=tenant_b["tenant_id"])
+    assert len(tenant_a_rows) == 2
+    assert len(tenant_b_rows) == 1
+    assert all(row["tenant_id"] == tenant_a["tenant_id"] for row in tenant_a_rows)
+    assert all(row["tenant_id"] == tenant_b["tenant_id"] for row in tenant_b_rows)
+    refreshed_b = client_b.get("/api/wallet/topup-requests", headers=headers_b).get_json()["requests"]
+    assert {row["request_id"] for row in refreshed_b} == {"wallet-b-existing"}

@@ -3027,7 +3027,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 with db() as reference_conn:
                     reference_gate = evaluate_reference_gate(
                         reference_conn, task_id=task_id, office_id=office["id"],
-                        office_slug=office["slug"], complexity=profile.get("complexity", ""),
+                        office_slug=office["slug"], complexity=complexity_value,
                     )
             except Exception as reference_error:
                 app.logger.exception("Reference QA gate failed for task %s", task_id)

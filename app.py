@@ -5175,7 +5175,7 @@ def extract_thumbs(task_id, a, stem):
 
 
 def run_tests():
-    """اختبار: التوجيه، الوكلاء السبعة، التصعيد للـ HR، اختيار الموديل، التبديل التلقائي، السجل، والتصدير."""
+    """اختبار التوجيه والوكلاء الثمانية، بما فيها مراجعة Supervisor النهائية."""
     global DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR
     original = (DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR)
     budget_env = {
@@ -5232,7 +5232,7 @@ def run_tests():
         # --- المكاتب والوكلاء والموديلات ---
         offices = client.get("/api/offices").get_json()["offices"]
         assert len(offices) == 14
-        assert all(len(o["agents"]) == 7 for o in offices)
+        assert all(len(o["agents"]) == 8 for o in offices)
         assert {a["role"] for a in offices[0]["agents"]} == {r for r, _, _ in AGENT_ROLES}
         by_slug = {o["slug"]: o for o in offices}
         assert by_slug["software_engineering"]["model"] == "gemini-3.8-flash"
@@ -5242,7 +5242,7 @@ def run_tests():
         with db() as conn:
             ensure_agents(conn, 1)
             ensure_agents(conn, 1)
-            assert conn.execute("SELECT COUNT(*) FROM agents WHERE office_id=1").fetchone()[0] == 7
+            assert conn.execute("SELECT COUNT(*) FROM agents WHERE office_id=1").fetchone()[0] == 8
 
         # --- اختيار الموديل حسب نوع المهمة وتعقيدها ---
         assert heuristic_profile("بناء واجهة API بنظام بايثون")["type"] == "coding"
@@ -5271,14 +5271,14 @@ def run_tests():
         assert get_task(esc_task)["stage"] == "awaiting_hr" and get_task(esc_task)["desk_id"] is None
         assert len(client.get("/api/hr/requests?status=pending_creation").get_json()["requests"]) == 1
 
-        # --- اعتماد HR: مكتب جديد بـ 7 وكلاء + المهمة تتحول ليه + منع التكرار ---
+        # --- اعتماد HR: مكتب جديد بـ 8 أدوار + المهمة تتحول ليه + منع التكرار ---
         a1 = client.post(f"/api/hr/requests/{hr_id}/approve", json={"specialty": "الطاقة المتجددة"}).get_json()
         new_desk = a1["desk_id"]
         assert a1["task_id"] == esc_task and get_task(esc_task)["desk_id"] == new_desk
         a2 = client.post(f"/api/hr/requests/{hr_id}/approve", json={"specialty": "الطاقه المتجدده"}).get_json()
         assert a2["desk_id"] == new_desk
         offices = client.get("/api/offices").get_json()["offices"]
-        assert len(offices) == 15 and len(next(o for o in offices if o["id"] == new_desk)["agents"]) == 7
+        assert len(offices) == 15 and len(next(o for o in offices if o["id"] == new_desk)["agents"]) == 8
 
         # --- تشغيل فريق المكتب بالكامل ---
         PROVIDERS["gemini"] = fake_all
@@ -5293,7 +5293,7 @@ def run_tests():
         log = client.get(f"/api/tasks/{first_task}/log").get_json()["events"]
         names = [e["event"] for e in log]
         assert "plan" in names and names[-1] == "published"
-        assert len({e["actor"] for e in log if e["event"] == "agent_finished"}) == 7
+        assert len({e["actor"] for e in log if e["event"] == "agent_finished"}) == 8
         assert len(set(used_models)) >= 2  # موديلات مختلفة حسب الدور
 
         # --- العرض والتنزيل ---

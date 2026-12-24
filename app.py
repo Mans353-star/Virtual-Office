@@ -2648,6 +2648,7 @@ def wallet_preflight():
         "description_sha256": hashlib.sha256(description.encode("utf-8")).hexdigest(),
         "provider": provider,
         "model": model,
+        "commercial_policy_version": int(active_policy.get("version") or 0),
         "estimated_total_tokens": estimated_tokens,
         "mintora_total_units": units,
         "balance_mode": "demo" if demo_mode else "ledger" if ledger_mode else "token_quota",
@@ -2692,6 +2693,17 @@ def confirm_wallet_preflight():
         or quote.get("user_id") != str(session.get("tenant_user_id") or "")
     ):
         return jsonify(error="تقدير المحفظة غير موجود أو انتهت صلاحيته."), 409
+    try:
+        current_policy_status = tenant_policy_status(str(session.get("tenant_id") or ""))
+        current_policy = current_policy_status.get("policy") or {}
+    except Exception:
+        app.logger.exception("Wallet policy recheck before task confirmation failed")
+        return jsonify(error="تعذر التحقق من آخر تعريفة معتمدة؛ لم تبدأ المهمة."), 503
+    if int(current_policy.get("version") or 0) != int(quote.get("commercial_policy_version") or 0):
+        session.pop("wallet_preflight_quote", None)
+        return jsonify(error="تم تحديث السياسة التجارية بعد عرض التقدير؛ أعد مراجعة السعر قبل الموافقة.", code="wallet_policy_changed"), 409
+    if current_policy_status.get("acceptance_required") and quote.get("model") in (current_policy.get("affected_models") or []):
+        return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل تأكيد المهمة.", code="wallet_policy_acceptance_required"), 409
     if quote.get("expires_at", 0) < time.time():
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="انتهت صلاحية تقدير المحفظة؛ أعد حسابه قبل البدء."), 409
@@ -2747,6 +2759,18 @@ def _consume_wallet_preflight(data, description, provider, model):
             error="اعرض تقدير الرصيد ووافق عليه قبل بدء المهمة.",
             code="wallet_preflight_required",
         ), 428
+    try:
+        current_policy_status = tenant_policy_status(str(session.get("tenant_id") or ""))
+        current_policy = current_policy_status.get("policy") or {}
+    except Exception:
+        app.logger.exception("Wallet policy admission recheck failed")
+        return jsonify(error="تعذر التحقق من آخر تعريفة معتمدة؛ أوقفنا المهمة قبل الاتصال بالمزود."), 503
+    if int(current_policy.get("version") or 0) != int(quote.get("commercial_policy_version") or 0):
+        session.pop("wallet_preflight_quote", None)
+        return jsonify(error="تغيرت السياسة التجارية بعد تأكيد المهمة؛ أعد مراجعة التقدير.", code="wallet_policy_changed"), 409
+    if current_policy_status.get("acceptance_required") and model in (current_policy.get("affected_models") or []):
+        session.pop("wallet_preflight_quote", None)
+        return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل التنفيذ.", code="wallet_policy_acceptance_required"), 409
     if not quote.get("can_start"):
         code = "insufficient_tokens" if not quote.get("token_affordable") else "insufficient_wallet_balance"
         return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان لبدء المهمة.", code=code), 402

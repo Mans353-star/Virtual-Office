@@ -5556,7 +5556,15 @@ def create_task_for_office():
         wallet_model = str(data.get("model") or office.get("model") or _wallet_default_model(wallet_provider) or "")
         if wallet_provider not in VALID_PROVIDERS:
             return jsonify(error="المزوّد المختار غير معتمد."), 400
-        allowed_models = {item["model"] for item in model_catalog() if item["provider"] == wallet_provider}
+        if wallet_provider == "openrouter":
+            allowed_models = {item["model"] for item in fetch_openrouter_models()}
+        elif wallet_provider == "omniroute":
+            allowed_models = {
+                item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
+                if item.strip() and MODEL_ID_RE.fullmatch(item.strip())
+            }
+        else:
+            allowed_models = {item["model"] for item in model_catalog() if item["provider"] == wallet_provider}
         if wallet_model not in allowed_models:
             return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
         wallet_denial = _consume_wallet_preflight(
@@ -5573,6 +5581,15 @@ def create_task_for_office():
         if skill:
             conn.execute("UPDATE tasks SET skill=? WHERE id=?", (skill, task_id))
             log_event(conn, task_id, "skill", "مدير النظام", "المهارة: " + SKILLS[skill]["title"])
+    pending_policy_snapshot = session.pop("wallet_policy_snapshot_pending", None)
+    if pending_policy_snapshot:
+        try:
+            _bind_wallet_policy_snapshot(
+                task_id, pending_policy_snapshot["policy"], pending_policy_snapshot["rate_card"],
+            )
+        except Exception:
+            app.logger.exception("Unable to bind policy snapshot to direct task %s", task_id)
+            return jsonify(error="تعذر تثبيت إصدار السياسة للمهمة؛ لم يبدأ أي استدعاء للمزود."), 503
     started, start_error = start_pipeline_with_result(task_id) if AUTO_RUN else (False, None)
     return jsonify(
         ok=True, task_id=task_id, desk_id=desk_id, auto_run=started,

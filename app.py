@@ -43,6 +43,7 @@ from wallet_policy import (
 )
 from openrouter_catalog import fetch_openrouter_models
 from provider_adapters import ask_openrouter, ask_omniroute
+from openrouter_quota import reserve_daily_free_request, transition_daily_free_request
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
@@ -1661,6 +1662,8 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
         reservation_id, ai_submitted, provider_called = None, False, False
         wallet_reservation_id, wallet_reserved_units = None, None
         wallet_actual_units = None
+        free_quota_request_id, free_quota_capacity = None, 0
+        free_quota_day = datetime.now(timezone.utc).date().isoformat()
         try:
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
             if pre_reserved_id is not None:
@@ -1671,6 +1674,25 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             task_policy_snapshot = _wallet_policy_snapshot_for_task(task_id)
             policy_version_id = task_policy_snapshot["policy_version_id"]
             pinned_rate_card = task_policy_snapshot["rate_card"]
+            if provider == "openrouter" and m.endswith(":free"):
+                if not os.environ.get("OPENROUTER_API_KEY", "").strip():
+                    raise AIError("مفتاح OpenRouter غير مضبوط؛ لم نحجز الحصة المجانية.")
+                try:
+                    free_quota_capacity = int(os.environ.get("OPENROUTER_SHARED_FREE_DAILY_CAPACITY", "0"))
+                except ValueError as exc:
+                    raise AIError("سعة OpenRouter المجانية اليومية غير صالحة.") from exc
+                if free_quota_capacity <= 0:
+                    raise AIError("الحصة المجانية المشتركة غير مهيأة من مسؤول المنصة؛ لم يبدأ الطلب.")
+                free_quota_request_id = f"task-{task_id or 'unbound'}:{agent_role}:{m}"[:200]
+                quota = reserve_daily_free_request(
+                    usage_tenant, free_quota_request_id, free_quota_capacity,
+                    quota_day=free_quota_day,
+                )
+                if not quota.get("allocated"):
+                    raise AIError(
+                        "الحصة المجانية المشتركة لهذا اليوم غير متاحة لهذا الحساب "
+                        f"(الحالة: {quota.get('state') or 'pending'}؛ الدور: {quota.get('queue_position') or '—'})."
+                    )
             if _wallet_ledger_enforced_for_tenant(usage_tenant):
                 wallet_reserved_units = _estimate_wallet_units(
                     provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
@@ -1698,9 +1720,20 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     WALLET_DB_PATH, wallet_reservation_id, "submitted",
                 ):
                     raise AIError("تعذر تثبيت حجز وحدات المحفظة؛ أوقفنا استدعاء المزود.")
+            if free_quota_request_id:
+                if not transition_daily_free_request(
+                    usage_tenant, free_quota_request_id, "submitted",
+                    quota_day=free_quota_day, capacity=free_quota_capacity,
+                ):
+                    raise AIError("تعذر تثبيت حجز الحصة المجانية؛ أوقفنا استدعاء OpenRouter.")
             provider_called = True
             clear_provider_usage()
             response_text = provider_fn(system, user, **kw)
+            if free_quota_request_id:
+                transition_daily_free_request(
+                    usage_tenant, free_quota_request_id, "consumed",
+                    quota_day=free_quota_day, capacity=free_quota_capacity,
+                )
             native_usage = consume_provider_usage()
             if native_usage:
                 try:
@@ -1750,6 +1783,12 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 raise ValueError("رد فاضي")
             return value, m, attempts
         except WalletInsufficientBalance as e:
+            if free_quota_request_id:
+                transition_daily_free_request(
+                    usage_tenant, free_quota_request_id,
+                    "consumed" if provider_called else "released",
+                    quota_day=free_quota_day, capacity=free_quota_capacity,
+                )
             if wallet_reservation_id and not provider_called:
                 transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
             if reservation_id is not None:
@@ -1759,6 +1798,12 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 )
             raise AIError(str(e)) from e
         except AIError:
+            if free_quota_request_id:
+                transition_daily_free_request(
+                    usage_tenant, free_quota_request_id,
+                    "consumed" if provider_called else "released",
+                    quota_day=free_quota_day, capacity=free_quota_capacity,
+                )
             if wallet_reservation_id and not provider_called:
                 transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
             elif wallet_reservation_id and wallet_actual_units:
@@ -1771,6 +1816,12 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                                            expected_state="submitted" if ai_submitted else "pending")
             raise
         except Exception as e:
+            if free_quota_request_id:
+                transition_daily_free_request(
+                    usage_tenant, free_quota_request_id,
+                    "consumed" if provider_called else "released",
+                    quota_day=free_quota_day, capacity=free_quota_capacity,
+                )
             if wallet_reservation_id and not provider_called:
                 transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
             elif wallet_reservation_id and wallet_actual_units:

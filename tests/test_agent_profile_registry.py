@@ -25,3 +25,14 @@ def test_agent_registry_rejects_missing_or_duplicate_profiles(tmp_path):
     path.write_text(json.dumps(registry, ensure_ascii=False), encoding="utf-8")
     with pytest.raises(ValueError, match="Exactly 98"):
         load_profiles(path)
+
+
+
+def test_hr_approved_dynamic_office_gets_isolated_role_profile():
+    prompt = build_agent_profile_prompt(
+        "renewable_energy", "executor", "هندسة الطاقة المتجددة",
+    )
+    assert "هندسة الطاقة المتجددة" in prompt
+    assert "مسؤولية الدور" in prompt
+    with pytest.raises(ValueError):
+        build_agent_profile_prompt("unknown", "unknown-role", "مكتب جديد")

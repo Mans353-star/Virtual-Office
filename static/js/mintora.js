@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], platformUsageData = null;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminReconciliationData = null, platformUsageData = null;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -182,6 +182,25 @@ async function loadAll(){
   await loadGmailAccounts();
 }
 
+function renderWalletReconciliation(data){
+  const rows = data?.rows || [];
+  $("walletReconciliation").innerHTML = rows.length ? `
+    <h4>مطابقة استهلاك المزود مع خصم المحفظة — ${esc(data.month)}</h4>
+    <div class="table-scroll"><table class="usage-table"><thead><tr>
+      <th>العميل</th><th>استهلاك المزود (وحدات)</th><th>خصم المحفظة الفعلي</th><th>الفرق</th><th>التقديري</th><th>حجوزات معلقة</th><th>الحالة</th>
+    </tr></thead><tbody>${rows.map(item => `<tr>
+      <td>${esc(item.tenant_id)}</td>
+      <td>${Number(item.provider_reported_units || 0).toLocaleString("en-US")}</td>
+      <td>${Number(item.wallet_provider_reported_units || 0).toLocaleString("en-US")}</td>
+      <td>${Number(item.difference_units || 0).toLocaleString("en-US")}</td>
+      <td>${Number(item.wallet_estimated_units || 0).toLocaleString("en-US")}</td>
+      <td>${Number(item.pending_reserved_units || 0).toLocaleString("en-US")}</td>
+      <td>${esc(item.status)}</td>
+    </tr>`).join("")}</tbody></table></div>
+    <div class="wallet-demo-label">هذه مراجعة قراءة فقط؛ لا تُعدّل الأرصدة أو السجلات تلقائياً.</div>
+  ` : '<div class="wallet-demo-label">لا توجد سجلات للمطابقة في هذه الفترة.</div>';
+}
+
 function renderWallet(){
   const panel = $("walletPanel");
   if(!walletSummaryData && !walletData?.enabled && !walletAdminData){
@@ -281,6 +300,7 @@ function renderWallet(){
         <button class="secondary" type="button" data-wallet-release="${esc(item.reservation_id)}">تحرير الحجز بعد التحقق</button>
       </div>`
     ).join("") : '<div class="wallet-demo-label">لا توجد حجوزات معلقة للمراجعة.</div>';
+    if(walletAdminReconciliationData) renderWalletReconciliation(walletAdminReconciliationData);
   }
   const contacts = [];
   const email = String(walletData?.support_email || "").trim();
@@ -929,6 +949,13 @@ if($("walletAdminTopupRequests")) $("walletAdminTopupRequests").addEventListener
       await loadAll();
     }catch(error){ notify(error.message); }
   }
+});
+
+if($("walletReconcileBtn")) $("walletReconcileBtn").addEventListener("click", async () => {
+  try{
+    walletAdminReconciliationData = await api("/api/wallet/admin/reconciliation");
+    renderWalletReconciliation(walletAdminReconciliationData);
+  }catch(error){ notify(error.message); }
 });
 
 if($("walletAdminReservations")) $("walletAdminReservations").addEventListener("click", async event => {

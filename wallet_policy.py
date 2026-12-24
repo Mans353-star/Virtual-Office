@@ -172,6 +172,10 @@ def recover_pending_policy_publications(file_path=None, *, db_path=None):
 
 
 def load_active_policy(path=None, *, db_path=None):
+    # A caller-supplied standalone file path has no implied state database.
+    # Production callers use the configured default paths or pass db_path explicitly.
+    if path is not None and db_path is None:
+        return _read_policy_file(Path(path))
     with _publication_lock(db_path):
         _recover_pending_policy_publications_locked(path, db_path)
         return _read_policy_file(Path(path) if path else policy_path())

@@ -1,5 +1,4 @@
 """API-level isolation tests for the shared Mintora wallet ledger."""
-import os
 
 import pytest
 from werkzeug.security import generate_password_hash

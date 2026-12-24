@@ -108,8 +108,12 @@ def _month_bounds(month: str) -> tuple[str, str]:
 def _safe_tenant_db(registry_path: Path, data_dir: Path, tenant_id: str) -> Path | None:
     if not _TENANT_ID.fullmatch(str(tenant_id)):
         return None
-    expected = (data_dir / tenant_id / "office.db").resolve()
-    if data_dir.resolve() not in expected.parents or not expected.is_file() or expected.is_symlink():
+    raw_tenant_dir = data_dir / tenant_id
+    raw_database = raw_tenant_dir / "office.db"
+    if raw_tenant_dir.is_symlink() or raw_database.is_symlink():
+        return None
+    expected = raw_database.resolve()
+    if data_dir.resolve() not in expected.parents or not expected.is_file():
         return None
     return expected
 
@@ -177,12 +181,23 @@ def export_month(
                    FROM audit_events WHERE occurred_at>=? AND occurred_at<? ORDER BY id""",
                 (start, end),
             )
-            task_events = _read_rows(
+            raw_task_events = _read_rows(
                 db_path,
-                """SELECT task_id,event,actor,created_at FROM task_log
+                """SELECT task_id,event,actor,detail,created_at FROM task_log
                    WHERE created_at>=? AND created_at<? ORDER BY id""",
                 (start, end),
             )
+            task_events = [
+                {
+                    "task_id": item["task_id"], "event": item["event"],
+                    "actor": item["actor"], "created_at": item["created_at"],
+                    "detail_length": len(str(item.get("detail") or "")),
+                    "detail_sha256": hashlib.sha256(
+                        str(item.get("detail") or "").encode("utf-8")
+                    ).hexdigest(),
+                }
+                for item in raw_task_events
+            ]
             approvals = _read_rows(
                 db_path,
                 """SELECT task_id,scope,status,requester_id,approver_id,approver_role,

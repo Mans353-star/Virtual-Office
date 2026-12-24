@@ -168,7 +168,7 @@ def month_summary(path, month, *, include_simulated=False, tenant_id=None):
                       SUM(output_units) AS output_units,
                       SUM(cached_units) AS cached_units,
                       SUM(total_units) AS total_units,
-                      pricing_status,rate_version,
+                      pricing_status,rate_version,policy_version_id,
                       SUM(estimated_cost) AS estimated_cost,
                       SUM(provider_input_cost_usd) AS provider_input_cost_usd,
                       SUM(provider_output_cost_usd) AS provider_output_cost_usd,
@@ -187,7 +187,7 @@ def month_summary(path, month, *, include_simulated=False, tenant_id=None):
             raise ValueError("tenant_id must be non-empty when supplied")
         query += " AND tenant_id=?"
         params.append(tenant_id)
-    query += " GROUP BY tenant_id,provider,model,usage_unit,usage_source,pricing_status,rate_version ORDER BY provider,model,tenant_id,usage_source"
+    query += " GROUP BY tenant_id,provider,model,usage_unit,usage_source,pricing_status,rate_version,policy_version_id ORDER BY provider,model,tenant_id,usage_source"
     with _connect(path) as conn:
         rows = [dict(row) for row in conn.execute(query, params).fetchall()]
     return rows
@@ -205,7 +205,7 @@ def create_month_archive(path, month, *, tenant_names=None):
     fields = ["tenant_id","tenant_name","provider","model","usage_unit","input_units","output_units",
               "cached_units","total_units","estimated_cost","provider_input_cost_usd",
               "provider_output_cost_usd","mintora_input_units","mintora_output_units",
-              "mintora_total_units","pricing_status","rate_version","call_count"]
+              "mintora_total_units","pricing_status","rate_version","policy_version_id","call_count"]
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
     writer.writerows({key: tenant_names.get(row["tenant_id"], "") if key == "tenant_name" else row.get(key) for key in fields} for row in rows)

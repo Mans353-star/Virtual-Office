@@ -41,3 +41,15 @@ def test_wallet_office_uses_platform_wide_pending_counts_for_superadmin():
     assert "isPlatformAdmin()" in js
     assert "? walletAdminTopups.length" in js
     assert "? walletAdminReservations.length" in js
+
+
+def test_wallet_office_frontend_uses_server_review_and_stays_inside_wallet_page():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    wallet_page = html.split('<section id="wallet"', 1)[1].split('<section id="platform-usage"', 1)[0]
+    nav = html.split('<nav class="nav">', 1)[1].split('</nav>', 1)[0]
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    assert 'id="walletOffice"' in wallet_page
+    assert 'data-page="walletOffice"' not in nav
+    assert "walletSummaryData?.wallet_office_review" in js
+    assert "officeReview.metrics?.provider_tokens" in js
+    assert "automatic_model_switch" not in js

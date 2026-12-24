@@ -102,4 +102,4 @@
       "output_contract": "Return evidence-backed structured JSON; mark missing or incomparable data INCOMPLETE and never invent totals."
     }
   ]
-}\n
+}

@@ -171,12 +171,27 @@ def main(argv=None):
         output = base / output
     threshold_percent = args.threshold_percent if args.threshold_percent is not None else float(rules.get("alert_percentage_difference", 2.0))
     threshold_units = args.threshold_units if args.threshold_units is not None else int(rules.get("alert_absolute_difference", 1000))
-    manifest, customer = read_usage_archive(args.archive)
+    archive_path = Path(args.archive).resolve()
+    manifest, customer = read_usage_archive(archive_path)
     provider = read_provider_statement(args.provider_report, manifest["month"])
+    archive_hash = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    import_rules = config.get("import", {})
+    verified_dir = Path(import_rules.get("move_verified_archives_to", "./data/verified"))
+    if not verified_dir.is_absolute():
+        verified_dir = base / verified_dir
+    if verified_dir.is_symlink():
+        raise ValueError("Verified archive destination must not be a symlink")
+    verified_dir.mkdir(parents=True, exist_ok=True)
+    verified_copy = verified_dir / archive_path.name
+    if verified_copy.exists() and hashlib.sha256(verified_copy.read_bytes()).hexdigest() != archive_hash:
+        verified_copy = verified_dir / f"{archive_path.stem}-{archive_hash[:12]}{archive_path.suffix}"
+    if not verified_copy.exists():
+        shutil.copyfile(archive_path, verified_copy)
     report = reconcile(customer, provider, threshold_percent=threshold_percent,
                        threshold_units=threshold_units)
     report["month"] = manifest["month"]
-    report["source_archive_sha256"] = hashlib.sha256(Path(args.archive).read_bytes()).hexdigest()
+    report["source_archive_sha256"] = archive_hash
+    report["verified_archive_copy"] = str(verified_copy)
     paths = write_reports(report, manifest["month"], output)
     print(json.dumps({"status": report["status"], "reports": paths}, ensure_ascii=False))
     return 0 if report["status"] == "PASS" else 2

@@ -4,7 +4,7 @@
   "storage": {
     "directory": "./data",
     "keep_months": 36,
-    "encrypt_archives": true
+    "encrypt_archives": false
   },
   "import": {
     "monthly_archive_directory": "./incoming",
@@ -29,7 +29,8 @@
       "html"
     ],
     "include_customer_breakdown": true,
-    "include_unattributed_usage": true
+    "include_unattributed_usage": true,
+    "directory": "./reports"
   },
   "privacy": {
     "store_api_keys": false,

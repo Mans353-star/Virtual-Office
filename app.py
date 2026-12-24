@@ -4540,6 +4540,11 @@ def result_storage_api(task_id):
     }
     if action not in ("local", "google_drive", "gcs") or fmt not in formats:
         return jsonify(error="خيار التخزين أو صيغة الملف غير صحيحة."), 400
+    if action in ("google_drive", "gcs") and data.get("confirmed") is not True:
+        return jsonify(
+            error="يلزم تأكيد حفظ هذا المخرج في التخزين السحابي بشكل صريح.",
+            code="human_confirmation_required",
+        ), 409
     with db() as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:

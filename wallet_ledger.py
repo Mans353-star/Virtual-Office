@@ -185,8 +185,14 @@ def platform_wallet_balance(path):
 
 def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model=""):
     units = int(units)
-    if units <= 0:
-        raise ValueError("wallet reservation units must be positive")
+    tenant_id = str(tenant_id or "").strip()
+    reservation_id = str(reservation_id or "").strip()
+    if (
+        not (0 < units <= MAX_LEDGER_AMOUNT)
+        or not tenant_id or len(tenant_id) > 160
+        or not reservation_id or len(reservation_id) > 200
+    ):
+        raise ValueError("wallet reservation fields are invalid or outside supported limits")
     init_wallet_ledger(path)
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -269,9 +275,12 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
                 conn.rollback()
                 return False
             units = int(actual_units if actual_units is not None else row["reserved_units"])
-            if units <= 0:
+            if not (0 <= units <= MAX_LEDGER_AMOUNT):
                 conn.rollback()
-                raise ValueError("actual wallet units must be positive")
+                raise ValueError("actual wallet units are outside the supported range")
+            if usage_source not in ("provider_reported", "estimated", "simulated"):
+                conn.rollback()
+                raise ValueError("usage_source is invalid")
             tenant_id = str(row["tenant_id"])
             account_id = _ensure_tenant_account(conn, tenant_id)
             transaction_id = "usage:" + str(reservation_id)
@@ -368,8 +377,16 @@ def create_topup_request(path, *, request_id, tenant_id, amount_minor, currency,
     amount_minor = int(amount_minor)
     currency = str(currency or "").strip().upper()
     receipt_ref = str(receipt_ref or "").strip()
-    if amount_minor <= 0 or len(currency) != 3 or not currency.isalpha() or not receipt_ref:
-        raise ValueError("amount_minor, 3-letter currency and receipt_ref are required")
+    request_id = str(request_id or "").strip()
+    tenant_id = str(tenant_id or "").strip()
+    if (
+        not (0 < amount_minor <= MAX_LEDGER_AMOUNT)
+        or len(currency) != 3 or not currency.isalpha()
+        or not receipt_ref or len(receipt_ref) > 200
+        or not request_id or len(request_id) > 120
+        or not tenant_id or len(tenant_id) > 160
+    ):
+        raise ValueError("top-up request fields are invalid or outside supported limits")
     init_wallet_ledger(path)
     with _connect(path) as conn:
         now = _now()

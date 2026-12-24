@@ -1627,12 +1627,25 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
     attempts, last_err = [], "غير معروف"
     for m in ready or chain:
         reservation_id, submitted = None, False
+        wallet_reservation_id, wallet_reserved_units = None, None
+        wallet_actual_units, wallet_submitted = None, False
         try:
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
             if pre_reserved_id is not None:
                 reservation_id, pre_reserved_id = pre_reserved_id, None
             else:
                 reservation_id = reserve_ai_tokens(task_id, agent_role, m, system, user, files, output_tokens)
+            usage_tenant = current_search_tenant_id()
+            if _wallet_ledger_enforced_for_tenant(usage_tenant):
+                wallet_reserved_units = _estimate_wallet_units(
+                    provider, m, system, user, output_tokens,
+                )
+                wallet_reservation_id = f"{usage_tenant}:{reservation_id}"
+                reserve_wallet_units(
+                    WALLET_DB_PATH, usage_tenant, wallet_reservation_id,
+                    wallet_reserved_units, task_id=task_id,
+                    agent_role=agent_role, model=m,
+                )
             kw = {"model": m}
             if files:
                 kw["files"] = files
@@ -1643,6 +1656,12 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             if not transition_ai_reservation(reservation_id, "submitted", expected_state="pending"):
                 raise AIError("تعذر تثبيت حجز محاولة المزود؛ أُوقف الطلب لمنع التكرار.")
             submitted = True
+            if wallet_reservation_id:
+                if not transition_wallet_reservation(
+                    WALLET_DB_PATH, wallet_reservation_id, "submitted",
+                ):
+                    raise AIError("تعذر تثبيت حجز وحدات المحفظة؛ أوقفنا استدعاء المزود.")
+                wallet_submitted = True
             clear_provider_usage()
             response_text = provider_fn(system, user, **kw)
             native_usage = consume_provider_usage()
@@ -1661,6 +1680,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         occurred_on=datetime.now(timezone.utc).date().isoformat(),
                         rate_card=load_rate_card(),
                     )
+                    wallet_actual_units = pricing.get("mintora_total_units")
                     record_platform_usage(
                         PLATFORM_USAGE_DB_PATH, tenant_id=usage_tenant, task_id=task_id,
                         agent_role=agent_role, provider=native_usage["provider"],
@@ -1680,17 +1700,43 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 except Exception as ledger_error:
                     app.logger.critical("Provider usage ledger write failed; stopping task %s: %s", task_id, type(ledger_error).__name__)
                     raise AIError("تم استلام استهلاك المزود لكن تعذر تسجيله في سجل المنصة؛ أُوقف المسار لمنع استمرار استهلاك غير موثق.") from ledger_error
+            if wallet_reservation_id:
+                transition_wallet_reservation(
+                    WALLET_DB_PATH, wallet_reservation_id, "settled",
+                    actual_units=wallet_actual_units or wallet_reserved_units,
+                    usage_source="provider_reported" if wallet_actual_units else "estimated",
+                )
             transition_ai_reservation(reservation_id, "charged", expected_state="submitted")
             value = parse(response_text) if parse else response_text
             if not str(value).strip():
                 raise ValueError("رد فاضي")
             return value, m, attempts
+        except WalletInsufficientBalance as e:
+            if wallet_reservation_id and not wallet_submitted:
+                transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
+            if reservation_id is not None and not submitted:
+                transition_ai_reservation(reservation_id, "released", expected_state="pending")
+            raise AIError(str(e)) from e
         except AIError:
+            if wallet_reservation_id and not wallet_submitted:
+                transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
+            elif wallet_reservation_id and wallet_actual_units:
+                transition_wallet_reservation(
+                    WALLET_DB_PATH, wallet_reservation_id, "settled",
+                    actual_units=wallet_actual_units, usage_source="provider_reported",
+                )
             if reservation_id is not None:
                 transition_ai_reservation(reservation_id, "charged" if submitted else "released",
                                            expected_state="submitted" if submitted else "pending")
             raise
         except Exception as e:
+            if wallet_reservation_id and not wallet_submitted:
+                transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
+            elif wallet_reservation_id and wallet_actual_units:
+                transition_wallet_reservation(
+                    WALLET_DB_PATH, wallet_reservation_id, "settled",
+                    actual_units=wallet_actual_units, usage_source="provider_reported",
+                )
             if reservation_id is not None:
                 transition_ai_reservation(reservation_id, "charged" if submitted else "released",
                                            expected_state="submitted" if submitted else "pending")

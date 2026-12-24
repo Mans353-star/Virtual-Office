@@ -35,8 +35,8 @@ def configure_sandbox_environment(environ=None) -> str | None:
     workers = str(env.get("WEB_CONCURRENCY", env.get("GUNICORN_WORKERS", "1"))).strip()
     if workers not in {"", "1"}:
         raise RuntimeError("Ephemeral sandbox supports one application process only.")
-    launcher = Path(sys.argv[0]).name.lower()
-    if launcher in {"gunicorn", "uwsgi", "hypercorn", "waitress-serve", "flask"}:
+    launcher = Path(sys.argv[0]).as_posix().lower()
+    if any(name in launcher for name in ("gunicorn", "uwsgi", "hypercorn", "waitress", "/flask")):
         raise RuntimeError("Run the disposable sandbox only with `python app.py`, never through a WSGI server or Flask reloader.")
     configured_root = str(env.get("MINTORA_SANDBOX_ROOT", "")).strip()
     root = Path(configured_root or (Path(tempfile.gettempdir()) / "mintora-sandbox")).expanduser()

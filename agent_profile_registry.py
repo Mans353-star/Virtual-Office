@@ -127,6 +127,21 @@ def get_agent_profile(office_id: str, agent_role: str, path: str | Path = DEFAUL
     return dict(profile) if profile else None
 
 
+def list_office_logic_profiles(path: str | Path = DEFAULT_PROFILES) -> list[dict]:
+    """List only validated office logic profiles available to HR for binding."""
+    registry = load_profiles(path)
+    titles = {}
+    for profile in registry["profiles"]:
+        titles.setdefault(
+            profile["office_id"],
+            profile.get("office_title") or profile["office_id"],
+        )
+    return [
+        {"profile_office_id": office_id, "office_title": titles[office_id]}
+        for office_id in sorted(titles)
+    ]
+
+
 def build_agent_profile_prompt(
     office_id: str, agent_role: str, office_title: str | None = None,
     path: str | Path = DEFAULT_PROFILES,
@@ -145,8 +160,10 @@ def build_agent_profile_prompt(
             "handoff_contract": "سلّم المدخلات والافتراضات والقيود إلى الدور التالي دون تنفيذ مهمته.",
             "output_contract": "التزم بمخطط JSON الذي يحدده AI Router.",
         }
+    target_title = office_title or profile.get("office_title") or office_id
     return "\n".join((
         f"ملف الوكيل: {profile['title']}",
+        f"المكتب المستهدف: {target_title}",
         f"المسؤولية الحصرية: {profile['responsibility']}",
         profile["domain_focus"],
         f"حدود الدور: {profile['boundary']}",

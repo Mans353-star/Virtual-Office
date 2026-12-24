@@ -570,9 +570,8 @@ def wallet_reconciliation_summary(path, month):
             """SELECT tenant_id,SUM(reserved_units) AS pending_units,
                       COUNT(*) AS pending_calls
                FROM wallet_reservations
-               WHERE state IN ('pending','submitted') AND created_at>=? AND created_at<?
+               WHERE state IN ('pending','submitted')
                GROUP BY tenant_id""",
-            (start, end),
         ).fetchall()
         result = {}
         for row in rows:

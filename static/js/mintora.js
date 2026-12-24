@@ -264,15 +264,18 @@ function renderWallet(){
   const walletOfficeOverview = $("walletOfficeOverview");
   const walletOfficeStatus = $("walletOfficeStatus");
   if(walletOfficeOverview && walletOfficeStatus){
-    walletOfficeStatus.textContent = officeReview.status === "ready" ? "مراجعة على بيانات مزود مسجلة" : "لا توجد بيانات مزود فعلية كافية";
+    walletOfficeStatus.textContent = officeReview.status === "ready" ? "مراجعة سجلات المحفظة" : "لا توجد بيانات كافية للمراجعة";
     walletOfficeOverview.innerHTML = `
       <div class="wallet-office-metrics">
         <div><small>مزود/موديل تمت مراجعته</small><strong>${format(providerModelCount)}</strong></div>
         <div><small>توصيات للمراجعة</small><strong>${format(recommendations.length + (walletSummaryData?.quota_recommendation ? 1 : 0))}</strong></div>
         <div><small>حجوزات معلقة</small><strong>${format(pendingReservationCount)}</strong></div>
         <div><small>طلبات شحن معلقة</small><strong>${format(pendingTopupCount)}</strong></div>
+        <div><small>خصم فعلي من المزود</small><strong>${format(officeReview.ledger_review?.provider_reported_debits_units)}</strong></div>
+        <div><small>خصم تقديري</small><strong>${format(officeReview.ledger_review?.estimated_debits_units)}</strong></div>
+        <div><small>الرصيد المتاح</small><strong>${format(officeReview.ledger_review?.available_units)}</strong></div>
       </div>
-      <div class="hint">${officeReview.status === "ready" ? "راجع المكتب " + format(officeReview.metrics?.provider_calls) + " استدعاء فعلياً بإجمالي " + format(officeReview.metrics?.provider_tokens) + " توكنز؛ وتظل السجلات المحاكاة مستبعدة من التوصيات." : "لا يصدر المكتب توصية تغيير موديل أو خطة اعتماداً على المحاكاة وحدها أو عند غياب بيانات مزود فعلية."}</div>`;
+      <div class="hint">${officeReview.usage_status === "ready" ? "راجع المكتب " + format(officeReview.metrics?.provider_calls) + " استدعاء فعلياً بإجمالي " + format(officeReview.metrics?.provider_tokens) + " توكنز؛ وتظل السجلات المحاكاة مستبعدة من التوصيات." : "لا يصدر المكتب توصية تغيير موديل أو خطة اعتماداً على المحاكاة وحدها أو عند غياب بيانات مزود فعلية."}</div>`;
   }
   $("walletRecommendations").innerHTML = recommendations.length
     ? `<h4>مراجعة الاستخدام والتوصيات</h4>` + recommendations.map(item =>

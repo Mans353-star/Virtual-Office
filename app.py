@@ -2044,6 +2044,8 @@ def wallet_admin_fund_platform():
     if denied:
         return denied
     data = request.get_json(silent=True) or {}
+    if data.get("confirmed") is not True:
+        return jsonify(error="تأكيد المدير العام لتمويل حساب المنصة مطلوب."), 400
     try:
         transaction_id = record_platform_funding(
             WALLET_DB_PATH,
@@ -2092,6 +2094,8 @@ def wallet_admin_reject_topup(request_id):
     if denied:
         return denied
     data = request.get_json(silent=True) or {}
+    if not str(data.get("reason") or "").strip():
+        return jsonify(error="سبب رفض طلب الشحن مطلوب."), 400
     try:
         reject_topup_request(
             WALLET_DB_PATH, request_id=request_id,

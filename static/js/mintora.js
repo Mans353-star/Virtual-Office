@@ -260,11 +260,10 @@ function renderWallet(){
   $("walletTopupRequests").innerHTML = customerTopups.length ? customerTopups.map(item =>
     `<div class="wallet-topup-row"><b>${esc(item.status)}</b> — ${format(item.amount_minor)} ${esc(item.currency)} — مرجع: ${esc(item.receipt_ref)}</div>`
   ).join("") : '<div class="wallet-demo-label">لا توجد طلبات شحن مسجلة.</div>';
-  const recommendations = walletSummaryData?.recommendations || [];
+  const recommendations = officeReview.recommendations || walletSummaryData?.recommendations || [];
   const walletOfficeOverview = $("walletOfficeOverview");
   const walletOfficeStatus = $("walletOfficeStatus");
   if(walletOfficeOverview && walletOfficeStatus){
-    const hasProviderData = providerReported.length > 0;
     walletOfficeStatus.textContent = officeReview.status === "ready" ? "مراجعة على بيانات مزود مسجلة" : "لا توجد بيانات مزود فعلية كافية";
     walletOfficeOverview.innerHTML = `
       <div class="wallet-office-metrics">

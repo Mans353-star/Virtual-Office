@@ -39,6 +39,8 @@ def configure_sandbox_environment(environ=None) -> str | None:
     if root.is_symlink():
         raise RuntimeError("Sandbox root must not be a symlink.")
     root = root.resolve()
+    if root.name != "mintora-sandbox" and not root.name.startswith("mintora-sandbox-"):
+        raise RuntimeError("Sandbox root must use a dedicated mintora-sandbox directory name.")
     if root == Path(root.anchor) or len(root.parts) < 3:
         raise RuntimeError("Unsafe sandbox root.")
     project = Path(__file__).resolve().parent

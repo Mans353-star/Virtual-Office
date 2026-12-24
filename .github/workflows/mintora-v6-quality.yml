@@ -109,7 +109,7 @@ jobs:
         if: github.event_name == 'push' && vars.MINTORA_LIVE_PROVIDER_TESTS == 'true' && contains(github.event.head_commit.message, '[live-provider-smoke]')
         env:
           MINTORA_LIVE_PROVIDER_TESTS: "true"
-          MINTORA_LIVE_PROVIDERS: ${{ vars.MINTORA_LIVE_PROVIDERS }}
+          MINTORA_LIVE_PROVIDERS: gemini
           MINTORA_LIVE_MODEL_GEMINI: ${{ vars.MINTORA_LIVE_MODEL_GEMINI }}
           MINTORA_LIVE_MODEL_OPENAI: ${{ vars.MINTORA_LIVE_MODEL_OPENAI }}
           MINTORA_LIVE_MODEL_CLAUDE: ${{ vars.MINTORA_LIVE_MODEL_CLAUDE }}

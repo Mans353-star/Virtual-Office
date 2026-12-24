@@ -1,22 +1,24 @@
-"""Validate and render the 14 x 7 office-specific agent profile registry."""
+"""Load office-specific agent logic from separate files.
+
+Each office owns one JSON file under office_logic/. The legacy consolidated
+agent_profiles.json remains readable for backward compatibility and migration.
+"""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-DEFAULT_PROFILES = Path(__file__).with_name("agent_profiles.json")
+DEFAULT_PROFILES = Path(__file__).with_name("office_logic")
+LEGACY_PROFILES = Path(__file__).with_name("agent_profiles.json")
 EXPECTED_ROLES = {
     "manager", "analyst", "executor", "monitor", "research", "reporter", "communicator",
 }
 
 
-def load_profiles(path: str | Path = DEFAULT_PROFILES) -> dict:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("schema_version") != "1.0" or data.get("office_count") != 14 or data.get("agent_count") != 98:
-        raise ValueError("Agent profile registry header must declare 14 offices and 98 agents")
+def _validate_profiles(data: dict) -> dict:
     profiles = data.get("profiles")
-    if not isinstance(profiles, list) or len(profiles) != 98:
-        raise ValueError("Exactly 98 agent profiles are required")
+    if not isinstance(profiles, list):
+        raise ValueError("Agent profiles must be a list")
     keys = set()
     office_roles = {}
     for profile in profiles:
@@ -34,9 +36,51 @@ def load_profiles(path: str | Path = DEFAULT_PROFILES) -> dict:
         for field in ("title", "responsibility", "domain_focus", "boundary", "handoff_contract", "output_contract"):
             if not isinstance(profile.get(field), str) or not profile[field].strip():
                 raise ValueError(f"Agent profile field is missing: {field}")
-    if len(office_roles) != 14 or any(roles != EXPECTED_ROLES for roles in office_roles.values()):
-        raise ValueError("Each of the 14 offices must define all 7 non-overlapping roles")
-    return data
+    if any(roles != EXPECTED_ROLES for roles in office_roles.values()):
+        raise ValueError("Each office must define all 7 non-overlapping roles")
+    return {
+        "schema_version": "1.0",
+        "office_count": len(office_roles),
+        "agent_count": len(profiles),
+        "roles_per_office": 7,
+        "profiles": profiles,
+    }
+
+
+def load_profiles(path: str | Path = DEFAULT_PROFILES) -> dict:
+    source = Path(path)
+    if source.is_dir():
+        profiles = []
+        office_ids = set()
+        files = sorted(source.glob("*.json"))
+        if not files:
+            raise FileNotFoundError(f"No office logic files found in: {source}")
+        for file_path in files:
+            office = json.loads(file_path.read_text(encoding="utf-8"))
+            office_id = office.get("office_id")
+            if not isinstance(office_id, str) or not office_id:
+                raise ValueError(f"Invalid office_id in {file_path.name}")
+            if office_id in office_ids:
+                raise ValueError(f"Duplicate office logic: {office_id}")
+            office_ids.add(office_id)
+            office_profiles = office.get("profiles")
+            if not isinstance(office_profiles, list) or len(office_profiles) != 7:
+                raise ValueError(f"{file_path.name} must define exactly 7 agent profiles")
+            if any(item.get("office_id") != office_id for item in office_profiles):
+                raise ValueError(f"Profile office_id mismatch in {file_path.name}")
+            profiles.extend(office_profiles)
+        return _validate_profiles({"profiles": profiles})
+
+    # Backward-compatible loading for tests and older deployments using one file.
+    data = json.loads(source.read_text(encoding="utf-8"))
+    if data.get("schema_version") != "1.0":
+        raise ValueError("Invalid agent profile registry schema")
+    if data.get("office_count") != 14 or data.get("agent_count") != 98:
+        raise ValueError("Legacy agent profile registry must declare 14 offices and 98 agents")
+    validated = _validate_profiles(data)
+    if validated["office_count"] != 14 or validated["agent_count"] != 98:
+        raise ValueError("Legacy agent profile registry must contain 14 offices and 98 profiles")
+    return validated
 
 
 def get_agent_profile(office_id: str, agent_role: str, path: str | Path = DEFAULT_PROFILES) -> dict | None:
@@ -56,8 +100,8 @@ def build_agent_profile_prompt(
     if not profile:
         if agent_role not in EXPECTED_ROLES or not office_id or not office_title:
             raise ValueError("No approved agent profile exists for this office and role")
-        # HR-approved dynamic offices inherit the same strict role boundaries,
-        # while the domain focus is bound to that new office's own title.
+        # HR-approved dynamic offices inherit strict role boundaries and bind
+        # their domain to the approved office title; they need no app.py edit.
         profile = {
             "title": f"{agent_role} — {office_title}",
             "responsibility": "نفّذ مسؤولية الدور المحددة فقط داخل المكتب المعتمد.",

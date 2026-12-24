@@ -30,7 +30,7 @@ def api_client(tmp_path, monkeypatch):
 
 
 def set_role(client, role):
-    with client.session_transaction() as current:
+    with client.session_transaction(base_url="http://127.0.0.1") as current:
         current["mintora_authenticated"] = True
         current["tenant_id"] = "legacy"
         current["tenant_role"] = role

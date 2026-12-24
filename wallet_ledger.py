@@ -217,11 +217,15 @@ def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None
         conn.execute("BEGIN IMMEDIATE")
         account_id = _ensure_tenant_account(conn, tenant_id)
         existing = conn.execute(
-            "SELECT tenant_id,reserved_units,state FROM wallet_reservations WHERE reservation_id=?",
+            "SELECT tenant_id,reserved_units,state,policy_version_id FROM wallet_reservations WHERE reservation_id=?",
             (str(reservation_id),),
         ).fetchone()
         if existing:
-            if existing["tenant_id"] != str(tenant_id) or int(existing["reserved_units"]) != units:
+            if (
+                existing["tenant_id"] != str(tenant_id)
+                or int(existing["reserved_units"]) != units
+                or str(existing["policy_version_id"] or "") != policy_version_id
+            ):
                 raise ValueError("wallet reservation idempotency conflict")
             return str(reservation_id)
         balance = _balance(conn, account_id)

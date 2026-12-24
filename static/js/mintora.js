@@ -909,6 +909,7 @@ if($("walletPlatformFundBtn")) $("walletPlatformFundBtn").addEventListener("clic
     notify("أكمل مبلغ الإيداع ووحدات Mintora ومرجع الإيصال ومفتاح منع التكرار.");
     return;
   }
+  if(!window.confirm("هل راجعت الإيصال وتأكدت أن المبلغ دخل حساب المنصة بالفعل؟")) return;
   try{
     await api("/api/wallet/admin/fund-platform", {
       method: "POST",

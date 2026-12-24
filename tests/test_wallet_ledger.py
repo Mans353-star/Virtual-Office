@@ -235,3 +235,22 @@ def test_zero_unit_settlement_releases_hold_without_zero_value_transaction(tmp_p
             "SELECT COUNT(*) FROM wallet_transactions WHERE transaction_id='usage:zero-hold'",
         ).fetchone()[0]
     assert count == 0
+
+
+
+def test_wallet_rejects_fractional_and_boolean_financial_amounts(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    with pytest.raises(ValueError, match="whole integer"):
+        record_platform_funding(
+            path, transaction_id="fractional-fund", idempotency_key="fractional-key",
+            amount_units=10.5, amount_minor=100, currency="EGP",
+            receipt_ref="fractional-receipt", actor_user_id="platform-gm",
+        )
+    with pytest.raises(ValueError, match="whole integer"):
+        create_topup_request(
+            path, request_id="fractional-request", tenant_id="fractional-tenant",
+            amount_minor=10.5, currency="EGP", receipt_ref="fractional-customer-receipt",
+            requested_by="owner",
+        )
+    with pytest.raises(ValueError, match="whole integer"):
+        reserve_wallet_units(path, "fractional-tenant", "fractional-hold", True)

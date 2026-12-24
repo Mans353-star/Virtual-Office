@@ -1628,7 +1628,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
     for m in ready or chain:
         reservation_id, ai_submitted, provider_called = None, False, False
         wallet_reservation_id, wallet_reserved_units = None, None
-        wallet_actual_units, wallet_submitted = None, False
+        wallet_actual_units = None
         try:
             output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
             if pre_reserved_id is not None:
@@ -1661,7 +1661,6 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     WALLET_DB_PATH, wallet_reservation_id, "submitted",
                 ):
                     raise AIError("تعذر تثبيت حجز وحدات المحفظة؛ أوقفنا استدعاء المزود.")
-                wallet_submitted = True
             provider_called = True
             clear_provider_usage()
             response_text = provider_fn(system, user, **kw)

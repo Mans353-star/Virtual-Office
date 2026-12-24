@@ -511,17 +511,58 @@ $("sendTaskBtn").addEventListener("click", async () => {
       if(u.errors && u.errors.length) notify(u.errors.join(" | "));
       $("taskResult").textContent = "المدير بيحلل المهمة...";
     }
+    const preflightDescription = text || "مهمة على الملفات المرفقة";
+    const preflight = await api("/api/wallet/preflight", {
+      method: "POST",
+      body: JSON.stringify({
+        description: preflightDescription,
+        provider: $("providerSelect").value,
+        desk_id: deskId ? Number(deskId) : null,
+        skill: skill || null,
+      }),
+    });
+    let walletQuoteId = null;
+    if(preflight.enabled){
+      const estimate = preflight.estimate || {};
+      const estimateText = [
+        "تنبيه المحفظة قبل بدء المهمة:",
+        "الموديل: " + estimate.provider + " / " + estimate.model,
+        "عدد الاستدعاءات التقديري: " + Number(estimate.estimated_calls || 0),
+        "توكنز الإدخال التقديرية: " + Number(estimate.estimated_input_tokens || 0).toLocaleString("en-US"),
+        "توكنز الإخراج التقديرية: " + Number(estimate.estimated_output_tokens || 0).toLocaleString("en-US"),
+        "تكلفة المزود التقديرية: " + (estimate.provider_total_cost_usd == null ? "غير متاحة" : Number(estimate.provider_total_cost_usd).toFixed(8) + " USD"),
+        "وحدات Mintora المطلوبة تقديرياً: " + (estimate.mintora_total_units == null ? "غير متاحة" : Number(estimate.mintora_total_units).toLocaleString("en-US")),
+        "الرصيد التجريبي الحالي: " + Number(preflight.balance || 0).toLocaleString("en-US"),
+        "المتبقي بعد التقدير: " + (preflight.remaining_after_estimate == null ? "غير متاح" : Number(preflight.remaining_after_estimate).toLocaleString("en-US")),
+        estimate.estimate_disclaimer || "التقدير غير نهائي.",
+      ].join("\n");
+      $("taskResult").textContent = estimateText;
+      if(!preflight.can_start) throw new Error("الرصيد التجريبي لا يكفي للتقدير أو أن سعر الموديل غير متاح. لم تبدأ المهمة.");
+      if(!window.confirm(estimateText + "\n\nهل توافق على بدء المهمة بهذا التقدير؟")){
+        await api("/api/wallet/preflight/confirm", {
+          method: "POST",
+          body: JSON.stringify({quote_id: preflight.quote_id, accepted: false}),
+        }).catch(() => {});
+        $("taskResult").textContent = "تم إلغاء المهمة قبل بدء أي استدعاء للذكاء الاصطناعي.";
+        return;
+      }
+      await api("/api/wallet/preflight/confirm", {
+        method: "POST",
+        body: JSON.stringify({quote_id: preflight.quote_id, accepted: true}),
+      });
+      walletQuoteId = preflight.quote_id;
+    }
     if(deskId || skill){
       await api("/api/tasks", {
         method: "POST",
-        body: JSON.stringify({description: text, desk_id: deskId ? Number(deskId) : null, attachment_ids, skill: skill || null}),
+        body: JSON.stringify({description: preflightDescription, desk_id: deskId ? Number(deskId) : null, attachment_ids, skill: skill || null, wallet_quote_id: walletQuoteId}),
       });
       $("taskModal").classList.remove("show");
       notify("اتبعتت المهمة للمكتب مباشرة.");
     }else{
       const data = await api("/api/manager/route", {
         method: "POST",
-        body: JSON.stringify({task: text, provider: $("providerSelect").value, attachment_ids}),
+        body: JSON.stringify({task: preflightDescription, provider: $("providerSelect").value, attachment_ids, wallet_quote_id: walletQuoteId}),
       });
       $("taskModal").classList.remove("show");
       if(data.desk_id){

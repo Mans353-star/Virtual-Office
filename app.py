@@ -1641,12 +1641,13 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 wallet_reserved_units = _estimate_wallet_units(
                     provider, m, system, user, output_tokens,
                 )
-                wallet_reservation_id = f"{usage_tenant}:{reservation_id}"
-                reserve_wallet_units(
-                    WALLET_DB_PATH, usage_tenant, wallet_reservation_id,
-                    wallet_reserved_units, task_id=task_id,
-                    agent_role=agent_role, model=m,
-                )
+                if wallet_reserved_units > 0:
+                    wallet_reservation_id = f"{usage_tenant}:{reservation_id}"
+                    reserve_wallet_units(
+                        WALLET_DB_PATH, usage_tenant, wallet_reservation_id,
+                        wallet_reserved_units, task_id=task_id,
+                        agent_role=agent_role, model=m,
+                    )
             kw = {"model": m}
             if files:
                 kw["files"] = files
@@ -2249,10 +2250,10 @@ def _estimate_wallet_units(provider, model, system, user, output_tokens):
         rate_card=load_rate_card(),
     )
     units = pricing.get("mintora_total_units")
-    if pricing.get("pricing_status") != "priced" or not isinstance(units, int) or units <= 0:
+    if pricing.get("pricing_status") != "priced" or not isinstance(units, int) or units < 0:
         raise AIError("لا يوجد تسعير موثق للموديل؛ أوقفنا استدعاء المزود.")
     # Reserve 25% above the token estimate to reduce the risk of a mid-task balance stop.
-    return max(1, (units * 125 + 99) // 100)
+    return (units * 125 + 99) // 100
 
 
 def _wallet_daily_token_snapshot():

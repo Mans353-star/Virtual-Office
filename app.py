@@ -5412,6 +5412,7 @@ def run_tests():
             "title": "تقرير تجريبي", "summary": "ملخص", "sections": [{"heading": "قسم", "body": "محتوى"}],
             "headline": "تم", "message": "رسالة", "approved": True, "notes": "اعتماد",
             "references_used": [ref_id for ref_id in ("ffmpeg-docs", "python-docs", "flask-docs", "pytest-docs", "owasp-asvs", "quality-pytest", "quality-owasp") if f"- {ref_id}:" in system][:1],
+            "tools": [],
             "segments": [{"start": 0, "end": 1.5, "text": "hello world"}],
             "operations": [{"op": "trim", "start": 0, "end": 1}, {"op": "resize", "width": 64}],
         }, ensure_ascii=False)

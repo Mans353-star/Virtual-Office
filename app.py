@@ -5597,7 +5597,7 @@ def run_tests():
         a2 = client.post(f"/api/hr/requests/{hr_id}/approve", json={"specialty": "الطاقه المتجدده"}).get_json()
         assert a2["desk_id"] == new_desk
         offices = client.get("/api/offices").get_json()["offices"]
-        assert len(offices) == 15 and len(next(o for o in offices if o["id"] == new_desk)["agents"]) == 8
+        assert len(offices) == 16 and len(next(o for o in offices if o["id"] == new_desk)["agents"]) == 8
 
         # --- تشغيل فريق المكتب بالكامل ---
         PROVIDERS["gemini"] = fake_all

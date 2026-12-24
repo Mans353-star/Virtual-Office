@@ -1734,7 +1734,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                                            expected_state="submitted" if ai_submitted else "pending")
             raise
         except Exception as e:
-            if wallet_reservation_id and not wallet_submitted:
+            if wallet_reservation_id and not provider_called:
                 transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
             elif wallet_reservation_id and wallet_actual_units:
                 transition_wallet_reservation(
@@ -1742,8 +1742,10 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     actual_units=wallet_actual_units, usage_source="provider_reported",
                 )
             if reservation_id is not None:
-                transition_ai_reservation(reservation_id, "charged" if submitted else "released",
-                                           expected_state="submitted" if submitted else "pending")
+                transition_ai_reservation(
+                    reservation_id, "charged" if provider_called else "released",
+                    expected_state="submitted" if ai_submitted else "pending",
+                )
             last_err = type(e).__name__ + ": " + str(e)[:150]
             attempts.append({"model": m, "error": last_err})
             if not isinstance(e, ValueError):

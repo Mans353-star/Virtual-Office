@@ -80,6 +80,7 @@ def _validate_payload(payload):
     summary = str(payload.get("summary") or "").strip()
     models = payload.get("affected_models")
     margin = payload.get("service_margin_percent")
+    conversion = payload.get("usd_to_mintora_units_rate")
     if not title or len(title) > 160 or not summary or len(summary) > 2000:
         raise ValueError("عنوان التحديث وملخصه مطلوبان وبحدود الطول المسموح.")
     if not isinstance(models, list) or not models or len(models) > 500:
@@ -95,6 +96,10 @@ def _validate_payload(payload):
         if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin <= 100:
             raise ValueError("نسبة هامش الخدمة يجب أن تكون بين صفر و100 أو تترك دون تحديد.")
         margin = float(margin)
+    if conversion is not None:
+        if isinstance(conversion, bool) or not isinstance(conversion, (int, float)) or not 0 < conversion < float("inf"):
+            raise ValueError("معدل تحويل الدولار إلى وحدات Mintora يجب أن يكون رقمًا موجبًا أو يترك دون تحديد.")
+        conversion = float(conversion)
     effective_at = str(payload.get("effective_at") or "").strip()
     if len(effective_at) > 40:
         raise ValueError("تاريخ السريان غير صالح.")
@@ -132,6 +137,7 @@ def _validate_payload(payload):
         "summary": summary,
         "affected_models": clean_models,
         "service_margin_percent": margin,
+        "usd_to_mintora_units_rate": conversion,
         "effective_at": effective_at,
         "pricing_snapshot_at": str(payload.get("pricing_snapshot_at") or "")[:40],
         "model_price_snapshot": clean_snapshot("model_price_snapshot"),

@@ -36,7 +36,7 @@ The template intentionally includes empty values for integrations that are not w
 
 ## Demo values
 
-The `MINTORA_DEMO_*` values in `.env.example` are test-only placeholders for a future isolated wallet fixture. They are not yet consumed by the production app and must not be treated as an actual wallet balance. The wallet ledger and authenticated wallet API/UI must be implemented before these values can be seeded and verified through the website.
+The `MINTORA_DEMO_*` values feed a read-only demo preview through `/api/wallet/demo` only when `MINTORA_ENV` is `development` or `test`, `MINTORA_DEMO_MODE=true`, and the authenticated session tenant exactly matches `MINTORA_DEMO_TENANT_ID`. The sidebar displays the balance/top-up/spent figures and only renders support channels that are explicitly configured. The endpoint logs a non-secret visibility diagnostic. This preview is not a wallet ledger: it does not accept top-ups, reserve/debit tokens, reconcile provider usage, refund, or integrate payments. Never enable it in production.
 
 ## Rotation and incident response
 

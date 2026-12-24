@@ -28,7 +28,7 @@ python app.py
 | HR | `hr@mintora.invalid` | `MintoraSandbox-HR-2026!` |
 | العميل | `client@mintora.invalid` | `MintoraSandbox-Client-2026!` |
 
-الأدوار الفعلية في سجل الهوية هي owner/admin/member على الترتيب. غيّر كلمات المرور عبر متغيرات `MINTORA_SANDBOX_MANAGER_PASSWORD` و`MINTORA_SANDBOX_HR_PASSWORD` و`MINTORA_SANDBOX_CLIENT_PASSWORD` عند الحاجة. لا تستخدم هذه الحسابات خارج الاختبار.
+حساب المدير owner، وحساب العميل member. يُخزَّن حساب HR كهوية admin في سجل الدخول المتوافق، لكن الجلسة التجريبية تمنحه دور `hr` محدوداً بإدارة المكاتب وطلبات HR وربط ملفات منطقها، ولا تمنحه صلاحيات الإدارة العامة أو حذف المهام أو اعتماد الأفعال الحساسة. غيّر كلمات المرور عبر متغيرات `MINTORA_SANDBOX_MANAGER_PASSWORD` و`MINTORA_SANDBOX_HR_PASSWORD` و`MINTORA_SANDBOX_CLIENT_PASSWORD` عند الحاجة. لا تستخدم هذه الحسابات خارج الاختبار.
 
 الحالة متاحة محلياً عبر `GET /api/sandbox/status` ولا تعرض كلمات المرور.
 

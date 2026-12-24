@@ -37,6 +37,14 @@ def _set_demo_session(client, tenant_id):
         current["tenant_token_version"] = 0
         current["tenant_role"] = "member"
         current["mintora_csrf"] = "wallet-test-csrf"
+    tenant_db = mintora_app.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_id,
+    )
+    if tenant_db:
+        from pathlib import Path
+        Path(tenant_db).parent.mkdir(parents=True, exist_ok=True)
+        with mintora_app.tenant_db_context(tenant_db):
+            mintora_app.init_db()
 
 
 def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
@@ -253,8 +261,6 @@ def _prepare_production_wallet_tenant(tmp_path, monkeypatch, client, *, daily_li
     monkeypatch.setattr(
         mintora_app, "resolve_tenant_db_path", lambda *_args: str(tenant_db),
     )
-    with mintora_app.tenant_db_context(str(tenant_db)):
-        mintora_app.init_db()
     _set_demo_session(client, "production-tenant")
     return {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
 

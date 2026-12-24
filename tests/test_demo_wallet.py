@@ -448,6 +448,16 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
     assert request.status_code == 201
     request_id = request.get_json()["request_id"]
     assert api_client.get("/api/wallet/topup-requests", headers=headers).get_json()["requests"][0]["status"] == "pending"
+    denied_funding = api_client.post(
+        "/api/wallet/admin/fund-platform",
+        json={
+            "amount_units": 1000, "amount_minor": 1000, "currency": "EGP",
+            "receipt_ref": "not-authorized", "idempotency_key": "not-authorized",
+            "confirmed": True,
+        },
+        headers=headers,
+    )
+    assert denied_funding.status_code == 403
 
     with api_client.session_transaction(base_url="http://127.0.0.1") as current:
         current["tenant_id"] = "legacy"

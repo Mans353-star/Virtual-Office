@@ -70,3 +70,24 @@ For tenants whose Mintora wallet ledger is enforced, each positive-unit provider
 - After approval, the customer/account owner must re-run the stopped task from the task workflow. The GM decision does not silently execute or switch providers.
 - Zero-unit calls do not create wallet spend approvals; existing shared free-quota controls still apply.
 - Append-only events record request, decision, execution claim, provider submission, and completion. The list endpoint omits internal execution tokens.
+
+
+## Approved Mintora tariff calculation and settlement
+
+For an affected model, the tariff engine uses the provider's input/output USD-per-million prices (from the timestamped OpenRouter catalog snapshot when applicable, otherwise the maintained provider rate card) and the explicit values approved in the active policy:
+
+`Mintora units = ceil(provider USD cost × usd_to_mintora_units_rate × (1 + service_margin_percent / 100))`
+
+Input and output are rounded up separately before being summed. The conversion value means **Mintora units per USD**. A zero-percent margin is valid only when the General Manager explicitly enters and approves zero; omitted conversion or margin is not treated as zero and does not activate the tariff.
+
+- A policy is marked `pricing_application_enabled=true` only after GM approval with both conversion and margin supplied, and with a provider-price snapshot for every affected slash-qualified catalog model.
+- The approved policy and provider rate card are copied into an immutable per-task snapshot. Estimates, GM spend approvals, provider-reported usage, and final settlement all use that pinned snapshot.
+- The estimate reserves a conservative amount; provider-reported native input/output usage is priced again against the same pinned versions at settlement. The unused reservation is released by the ledger.
+- If the provider returns a model without a verified rate, or a tariff is incomplete, the provider call is blocked before submission or the submitted wallet hold remains pending for manual reconciliation. The system does not substitute a guessed rate or silently settle at a different tariff.
+- Existing non-affected models continue using the existing project-token rate card. New OpenRouter models require their own approved price snapshot plus explicit conversion and margin. OmniRoute stays blocked until its model has a verified rate and the same approved tariff inputs.
+
+## Opt-in live provider smoke tests
+
+The quality workflow supports `gemini`, `openai`, `claude`, `openrouter`, and `omniroute`. Live tests run only when a push commit message includes `[live-provider-smoke]`; set repository variable `MINTORA_LIVE_PROVIDERS` to a comma-separated selection and configure the matching server-side API secrets and model variables. OmniRoute additionally requires `OMNIROUTE_BASE_URL`. Each selected provider receives one bounded request with a maximum of 64 output tokens and must return native usage metadata and a provider request ID.
+
+Mock adapter and shared-pool tests run in ordinary CI without credentials. The OpenRouter shared free capacity remains disabled at zero until an operator verifies the provider account's real current daily capacity and sets `OPENROUTER_SHARED_FREE_DAILY_CAPACITY`; the application does not infer or invent that account limit.

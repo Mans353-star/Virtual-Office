@@ -5679,13 +5679,13 @@ def run_tests():
         with db() as conn:
             assert conn.execute("SELECT COUNT(*) FROM agents WHERE office_id=?", (tmp["id"],)).fetchone()[0] == 0
 
-        # --- 14 مكتب + حفظ المكاتب المضافة في ملف الإعدادات ---
+        # --- 15 مكتباً مسجلاً + حفظ المكاتب المضافة في ملف الإعدادات ---
         slugs = {o["slug"] for o in client.get("/api/offices").get_json()["offices"]}
         assert {"devops", "cyber_security", "financial_accountant", "ui_ux"} <= slugs
         cfg = json.load(open(OFFICES_CONFIG, encoding="utf-8"))
         assert any(c["specialty"] == "الطاقة المتجددة" for c in cfg)
         init_db(test_db)  # إعادة التشغيل ما تكرّرش المكاتب
-        assert len(client.get("/api/offices").get_json()["offices"]) == 15
+        assert len(client.get("/api/offices").get_json()["offices"]) == 16
         tools = client.get("/api/tools").get_json()["tools"]
         assert set(tools) >= {"devops", "hr", "editing_design"} and any(x["id"] == "ruff" for x in tools["software_engineering"])
 

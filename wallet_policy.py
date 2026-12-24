@@ -237,8 +237,23 @@ def decide_policy_proposal(proposal_id, actor_user_id, *, approve, file_path=Non
             active = load_active_policy(file_path)
             version = int(active.get("version") or 0) + 1
             payload = json.loads(row["payload_json"])
+            priced_models = {
+                str(item.get("model") or "")
+                for item in (payload.get("model_price_snapshot") or [])
+                if isinstance(item, dict)
+            }
+            openrouter_models = {
+                str(model) for model in (payload.get("affected_models") or [])
+                if "/" in str(model)
+            }
+            tariff_complete = (
+                payload.get("usd_to_mintora_units_rate") is not None
+                and payload.get("service_margin_percent") is not None
+                and openrouter_models.issubset(priced_models)
+            )
             policy = {
                 **payload,
+                "pricing_application_enabled": bool(tariff_complete),
                 "version": version,
                 "policy_version_id": f"wallet-policy-v{version}-{uuid4().hex[:12]}",
                 "approved_by": actor,

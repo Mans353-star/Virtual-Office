@@ -118,6 +118,24 @@ def test_monthly_export_includes_legacy_platform_audit_when_configured(tmp_path,
     legacy = tmp_path / "legacy.sqlite3"
     with sqlite3.connect(legacy) as conn:
         init_audit_schema(conn)
+        conn.executescript(
+            """
+            CREATE TABLE task_log (
+                id INTEGER PRIMARY KEY, task_id INTEGER, event TEXT, actor TEXT, detail TEXT, created_at TEXT
+            );
+            CREATE TABLE human_approvals (
+                id INTEGER PRIMARY KEY, task_id INTEGER, scope TEXT, status TEXT,
+                requester_id TEXT, approver_id TEXT, approver_role TEXT,
+                created_at TEXT, decided_at TEXT
+            );
+            CREATE TABLE quality_evaluations (
+                id INTEGER PRIMARY KEY, task_id INTEGER, office_id INTEGER,
+                task_type TEXT, complexity TEXT, score INTEGER, passed INTEGER,
+                hallucination_flag INTEGER, critical_error INTEGER,
+                revision_count INTEGER, created_at TEXT
+            );
+            """
+        )
         append_request_event(
             conn, tenant_id="legacy", actor_user_id=None,
             actor_email="platform-admin@mintora.invalid", actor_role="superadmin",

@@ -2,6 +2,7 @@
 Description=Export Mintora monthly compliance audit to the mounted local center
 After=network-online.target
 Wants=network-online.target
+RequiresMountsFor=/mnt/local-compliance-center
 
 [Service]
 Type=oneshot

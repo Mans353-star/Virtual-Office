@@ -89,6 +89,8 @@ jobs:
             tests/test_phase7_integration.py tests/test_docx_fallback.py tests/test_demo_wallet.py \
             tests/test_result_storage.py tests/test_sandbox_runtime.py
       - name: Run application integration self-tests
+        env:
+          MINTORA_ENV: test
         run: python app.py --test
       - name: Run Ruff
         run: python -m ruff check --config ruff.toml app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py storage_backend.py sandbox_runtime.py compliance_audit.py supervisor_agent.py wallet_ledger.py platform_usage_ledger.py provider_usage_capture.py platform_usage_routes.py local_compliance_center/reconcile.py tests

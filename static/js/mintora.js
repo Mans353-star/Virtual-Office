@@ -227,7 +227,8 @@ function renderWallet(){
   const records = walletSummaryData?.records || [];
   const customerTopups = walletSummaryData?.topup_requests || [];
   const providerReported = records.filter(item => item.usage_source === "provider_reported");
-  const providerModelCount = new Set(providerReported.map(item => String(item.provider || "") + "::" + String(item.model || ""))).size;
+  const officeReview = walletSummaryData?.wallet_office_review || {};
+  const providerModelCount = Number(officeReview.metrics?.provider_model_count ?? new Set(providerReported.map(item => String(item.provider || "") + "::" + String(item.model || ""))).size);
   const pendingTopupCount = isPlatformAdmin()
     ? walletAdminTopups.length
     : customerTopups.filter(item => item.status === "pending").length;
@@ -264,7 +265,7 @@ function renderWallet(){
   const walletOfficeStatus = $("walletOfficeStatus");
   if(walletOfficeOverview && walletOfficeStatus){
     const hasProviderData = providerReported.length > 0;
-    walletOfficeStatus.textContent = hasProviderData ? "مراجعة على بيانات مزود مسجلة" : "لا توجد بيانات مزود فعلية كافية";
+    walletOfficeStatus.textContent = officeReview.status === "ready" ? "مراجعة على بيانات مزود مسجلة" : "لا توجد بيانات مزود فعلية كافية";
     walletOfficeOverview.innerHTML = `
       <div class="wallet-office-metrics">
         <div><small>مزود/موديل تمت مراجعته</small><strong>${format(providerModelCount)}</strong></div>
@@ -272,7 +273,7 @@ function renderWallet(){
         <div><small>حجوزات معلقة</small><strong>${format(pendingReservationCount)}</strong></div>
         <div><small>طلبات شحن معلقة</small><strong>${format(pendingTopupCount)}</strong></div>
       </div>
-      <div class="hint">${hasProviderData ? "يعتمد تحليل الاستهلاك والتوصيات على سجلات المزود الفعلية؛ وتظل السجلات المحاكاة معروضة منفصلة." : "لا يصدر المكتب توصية تغيير موديل أو خطة اعتماداً على المحاكاة وحدها أو عند غياب بيانات مزود فعلية."}</div>`;
+      <div class="hint">${officeReview.status === "ready" ? "راجع المكتب " + format(officeReview.metrics?.provider_calls) + " استدعاء فعلياً بإجمالي " + format(officeReview.metrics?.provider_tokens) + " توكنز؛ وتظل السجلات المحاكاة مستبعدة من التوصيات." : "لا يصدر المكتب توصية تغيير موديل أو خطة اعتماداً على المحاكاة وحدها أو عند غياب بيانات مزود فعلية."}</div>`;
   }
   $("walletRecommendations").innerHTML = recommendations.length
     ? `<h4>مراجعة الاستخدام والتوصيات</h4>` + recommendations.map(item =>

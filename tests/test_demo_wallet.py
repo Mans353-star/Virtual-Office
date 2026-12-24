@@ -418,6 +418,15 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
     assert payload["records"][1]["usage_rank"] == 2
     assert payload["totals"]["provider_reported_tokens"] == 500
     assert payload["totals"]["provider_reported_mintora_units"] == 580
+    assert payload["model_changes_require_general_manager_approval"] is True
+    assert any(
+        item["type"] == "review_low_usage_paid_model" and item["model"] == "gpt-4o-mini"
+        for item in payload["recommendations"]
+    )
+    assert any(
+        item["type"] == "most_used_model" and item["provider"] == "gemini"
+        for item in payload["recommendations"]
+    )
     csv_response = api_client.get(
         "/api/wallet/export.csv?month=2026-12",
         headers={"Host": "127.0.0.1"},

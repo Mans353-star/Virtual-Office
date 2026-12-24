@@ -1684,7 +1684,9 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             spend_execution_token = None
             if _wallet_ledger_enforced_for_tenant(usage_tenant):
                 estimated_units = _estimate_wallet_units(
-                    provider, m, system, user, output_tokens, rate_card=pinned_rate_card,
+                    provider, m, system, user, output_tokens,
+                    rate_card=pinned_rate_card,
+                    commercial_policy=task_policy_snapshot.get("commercial_policy"),
                 )
                 if estimated_units > 0:
                     wallet_snapshot = tenant_wallet_balance(WALLET_DB_PATH, usage_tenant)
@@ -1822,6 +1824,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                         cached_input_tokens=native_usage.get("cached_units", 0),
                         occurred_on=datetime.now(timezone.utc).date().isoformat(),
                         rate_card=pinned_rate_card,
+                        commercial_policy=task_policy_snapshot.get("commercial_policy"),
                     )
                     wallet_actual_units = pricing.get("mintora_total_units")
                     record_platform_usage(
@@ -1844,6 +1847,8 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 except Exception as ledger_error:
                     app.logger.critical("Provider usage ledger write failed; stopping task %s: %s", task_id, type(ledger_error).__name__)
                     raise AIError("تم استلام استهلاك المزود لكن تعذر تسجيله في سجل المنصة؛ أُوقف المسار لمنع استمرار استهلاك غير موثق.") from ledger_error
+                if pricing.get("pricing_status") != "priced" or not isinstance(wallet_actual_units, int):
+                    raise AIError("وصل استهلاك المزود لكن لا توجد تعريفة Mintora معتمدة لهذا الموديل؛ أبقينا الحجز للمراجعة ولم نخصم تقديرًا بديلًا.")
             if wallet_reservation_id:
                 transition_wallet_reservation(
                     WALLET_DB_PATH, wallet_reservation_id, "settled",
@@ -2743,14 +2748,17 @@ def _bind_wallet_policy_snapshot(task_id, policy, rate_card):
                 policy_sha256 TEXT NOT NULL DEFAULT '',
                 rate_version TEXT NOT NULL,
                 rate_card_json TEXT NOT NULL,
+                commercial_policy_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL
             )"""
         )
         snapshot_columns = {row[1] for row in conn.execute("PRAGMA table_info(task_wallet_policy_snapshots)")}
         if "policy_sha256" not in snapshot_columns:
             conn.execute("ALTER TABLE task_wallet_policy_snapshots ADD COLUMN policy_sha256 TEXT NOT NULL DEFAULT ''")
+        if "commercial_policy_json" not in snapshot_columns:
+            conn.execute("ALTER TABLE task_wallet_policy_snapshots ADD COLUMN commercial_policy_json TEXT NOT NULL DEFAULT '{}'")
         existing = conn.execute(
-            "SELECT policy_version_id,policy_sha256,rate_version,rate_card_json FROM task_wallet_policy_snapshots WHERE task_id=?",
+            "SELECT policy_version_id,policy_sha256,rate_version,rate_card_json,commercial_policy_json FROM task_wallet_policy_snapshots WHERE task_id=?",
             (int(task_id),),
         ).fetchone()
         if existing:
@@ -2759,15 +2767,19 @@ def _bind_wallet_policy_snapshot(task_id, policy, rate_card):
                 or existing["policy_sha256"] != policy_digest
                 or existing["rate_version"] != str(rate_card.get("version") or "unknown")
                 or existing["rate_card_json"] != payload
+                or (
+                    (existing["commercial_policy_json"] or "{}") != policy_payload
+                    and (policy.get("configured") is True or (existing["commercial_policy_json"] or "{}") != "{}")
+                )
             ):
                 raise ValueError("المهمة مرتبطة بإصدار سياسة أو تسعير سابق؛ أنشئ مهمة جديدة لمراجعة الإصدار الحالي.")
             return policy_id
         conn.execute(
             """INSERT INTO task_wallet_policy_snapshots
-               (task_id,policy_version_id,policy_version,policy_sha256,rate_version,rate_card_json,created_at)
-               VALUES(?,?,?,?,?,?,?)""",
+               (task_id,policy_version_id,policy_version,policy_sha256,rate_version,rate_card_json,commercial_policy_json,created_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
             (int(task_id), policy_id, int(policy.get("version") or 0), policy_digest,
-             str(rate_card.get("version") or "unknown"), payload, now_iso()),
+             str(rate_card.get("version") or "unknown"), payload, policy_payload, now_iso()),
         )
         conn.execute(
             """CREATE TRIGGER IF NOT EXISTS task_wallet_policy_snapshot_immutable
@@ -2806,6 +2818,7 @@ def _wallet_policy_snapshot_for_task(task_id):
                         "policy_version": int(row["policy_version"]),
                         "rate_version": row["rate_version"],
                         "rate_card": json.loads(row["rate_card_json"]),
+                        "commercial_policy": json.loads(row["commercial_policy_json"] or "{}"),
                     }
     policy = load_active_policy()
     rate_card = load_rate_card()
@@ -2814,6 +2827,7 @@ def _wallet_policy_snapshot_for_task(task_id):
         "policy_version": int(policy.get("version") or 0),
         "rate_version": str(rate_card.get("version") or "unknown"),
         "rate_card": rate_card,
+        "commercial_policy": policy,
     }
 
 
@@ -2822,13 +2836,14 @@ def _rate_card_digest(rate_card):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _estimate_wallet_units(provider, model, system, user, output_tokens, *, rate_card=None):
+def _estimate_wallet_units(provider, model, system, user, output_tokens, *, rate_card=None, commercial_policy=None):
     input_tokens = max(1, (len(str(system)) + len(str(user)) + 2) // 3)
     pricing = calculate_usage_pricing(
         provider=provider, model=model, input_tokens=input_tokens,
         output_tokens=int(output_tokens),
         occurred_on=datetime.now(timezone.utc).date().isoformat(),
         rate_card=rate_card if rate_card is not None else load_rate_card(),
+        commercial_policy=commercial_policy,
     )
     units = pricing.get("mintora_total_units")
     if pricing.get("pricing_status") != "priced" or not isinstance(units, int) or units < 0:
@@ -2929,6 +2944,7 @@ def wallet_preflight():
             provider=provider, model=model, description=description,
             output_tokens_per_call=output_tokens, estimated_calls=estimated_calls,
             rate_card=rate_card_snapshot,
+            commercial_policy=active_policy if ledger_mode else None,
         )
         daily_limit, used_tokens, available_tokens = _wallet_daily_token_snapshot()
         if demo_mode:

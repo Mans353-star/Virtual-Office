@@ -1898,6 +1898,29 @@ def _wallet_default_model(provider):
         "claude": CLAUDE_MODEL,
     }.get(provider)
 
+def _wallet_preflight_enabled_for_session():
+    """Require a customer-visible estimate in production; demo remains tenant-scoped."""
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    required = (
+        os.environ.get("MINTORA_ENV", "").strip().lower() == "production"
+        or os.environ.get("MINTORA_WALLET_PREFLIGHT_REQUIRED", "false").strip().lower() == "true"
+    )
+    return bool(tenant_id) and (_wallet_demo_enabled_for_session() or required)
+
+
+def _wallet_daily_token_snapshot():
+    """Read the current tenant's daily token quota without exposing another tenant."""
+    daily_limit = _token_limit("MINTORA_TOKEN_DAILY_LIMIT", 500_000)
+    today = datetime.now(timezone.utc).date().isoformat()
+    with db() as conn:
+        used = int(conn.execute(
+            """SELECT COALESCE(SUM(reserved_tokens), 0)
+               FROM ai_token_reservations
+               WHERE budget_day=? AND state IN ('pending','submitted','charged')""",
+            (today,),
+        ).fetchone()[0])
+    return daily_limit, used, max(0, daily_limit - used)
+
 
 def _wallet_resolve_preflight_target(data):
     office = None
@@ -1931,54 +1954,95 @@ def _wallet_resolve_preflight_target(data):
 
 @app.route("/api/wallet/preflight", methods=["POST"])
 def wallet_preflight():
-    """Create a short-lived demo-only estimate before a task can start."""
-    if not _wallet_demo_enabled_for_session():
+    """Create a tenant-scoped estimate before a task can start."""
+    if not _wallet_preflight_enabled_for_session():
         return jsonify(enabled=False, mode="disabled")
     data = request.get_json(silent=True) or {}
     description = (data.get("description") or "").strip() or "مهمة على الملفات المرفقة"
+    demo_mode = _wallet_demo_enabled_for_session()
     try:
         provider, model = _wallet_resolve_preflight_target(data)
         output_tokens = _token_limit("MINTORA_TOKEN_MAX_OUTPUT", 2_000)
+        estimated_calls = _token_limit("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS", 9)
+        if estimated_calls < 1 or estimated_calls > 30:
+            raise ValueError("MINTORA_WALLET_PREFLIGHT_ESTIMATED_CALLS يجب أن يكون بين 1 و30.")
         estimate = estimate_task_preflight(
             provider=provider, model=model, description=description,
-            output_tokens_per_call=output_tokens, estimated_calls=9,
+            output_tokens_per_call=output_tokens, estimated_calls=estimated_calls,
         )
-        balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
-        if balance < 0:
-            raise ValueError("رصيد المحفظة التجريبية لا يمكن أن يكون سالباً.")
+        daily_limit, used_tokens, available_tokens = _wallet_daily_token_snapshot()
+        if demo_mode:
+            balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+            if balance < 0:
+                raise ValueError("رصيد المحفظة التجريبية لا يمكن أن يكون سالباً.")
+        else:
+            balance = available_tokens
     except (ValueError, AIError) as exc:
         return jsonify(error=str(exc)), 400
     except Exception:
         app.logger.exception("Wallet preflight estimate failed")
         return jsonify(error="تعذر حساب تقدير المحفظة؛ لم تبدأ المهمة."), 503
+
     units = estimate.get("mintora_total_units")
-    can_start = estimate.get("pricing_status") == "priced" and units is not None and units <= balance
+    estimated_tokens = estimate.get("estimated_total_tokens")
+    token_affordable = (
+        estimate.get("pricing_status") == "priced"
+        and isinstance(estimated_tokens, int)
+        and estimated_tokens <= available_tokens
+    )
+    wallet_affordable = (
+        units is not None and units <= balance
+        if demo_mode else token_affordable
+    )
+    can_start = bool(token_affordable and wallet_affordable)
     quote_id = token_urlsafe(24)
     session["wallet_preflight_quote"] = {
         "quote_id": quote_id,
+        "tenant_id": str(session.get("tenant_id") or ""),
+        "user_id": str(session.get("tenant_user_id") or ""),
         "description_sha256": hashlib.sha256(description.encode("utf-8")).hexdigest(),
         "provider": provider,
         "model": model,
-        "can_start": bool(can_start),
+        "estimated_total_tokens": estimated_tokens,
+        "mintora_total_units": units,
+        "balance_mode": "demo" if demo_mode else "token_quota",
+        "can_start": can_start,
         "expires_at": time.time() + 300,
         "confirmed": False,
     }
     return jsonify(
-        enabled=True, mode="demo_preflight", quote_id=quote_id,
-        estimate=estimate, balance=balance,
-        remaining_after_estimate=max(0, balance - units) if units is not None else None,
-        can_start=bool(can_start),
+        enabled=True,
+        mode="demo_preflight" if demo_mode else "token_quota_preflight",
+        quote_id=quote_id,
+        estimate=estimate,
+        balance=balance,
+        balance_label="رصيد Mintora التجريبي" if demo_mode else "المتاح من حد التوكنز اليومي",
+        balance_unit="وحدة Mintora" if demo_mode else "توكنز",
+        remaining_after_estimate=(
+            max(0, balance - units) if demo_mode and units is not None
+            else max(0, available_tokens - estimated_tokens) if estimated_tokens is not None
+            else None
+        ),
+        daily_token_limit=daily_limit,
+        used_tokens_today=used_tokens,
+        available_tokens=available_tokens,
+        can_start=can_start,
         requires_confirmation=True,
     )
 
 
 @app.route("/api/wallet/preflight/confirm", methods=["POST"])
 def confirm_wallet_preflight():
-    if not _wallet_demo_enabled_for_session():
+    if not _wallet_preflight_enabled_for_session():
         return jsonify(enabled=False, mode="disabled")
     data = request.get_json(silent=True) or {}
     quote = session.get("wallet_preflight_quote") or {}
-    if not quote or quote.get("quote_id") != data.get("quote_id"):
+    if (
+        not quote
+        or quote.get("quote_id") != data.get("quote_id")
+        or quote.get("tenant_id") != str(session.get("tenant_id") or "")
+        or quote.get("user_id") != str(session.get("tenant_user_id") or "")
+    ):
         return jsonify(error="تقدير المحفظة غير موجود أو انتهت صلاحيته."), 409
     if quote.get("expires_at", 0) < time.time():
         session.pop("wallet_preflight_quote", None)
@@ -1987,20 +2051,37 @@ def confirm_wallet_preflight():
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="تم إلغاء المهمة قبل التنفيذ.", code="wallet_preflight_declined"), 409
     if not quote.get("can_start"):
-        return jsonify(error="الرصيد التجريبي لا يكفي للتقدير الحالي.", code="insufficient_wallet_balance"), 402
+        code = "insufficient_wallet_balance" if quote.get("balance_mode") == "demo" else "insufficient_tokens"
+        return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان للتقدير الحالي.", code=code), 402
+    try:
+        _limit, _used, available = _wallet_daily_token_snapshot()
+    except Exception:
+        app.logger.exception("Wallet preflight confirmation budget check failed")
+        return jsonify(error="تعذر إعادة التحقق من ميزانية التوكنز؛ لم تبدأ المهمة."), 503
+    if quote.get("estimated_total_tokens") is None or quote["estimated_total_tokens"] > available:
+        return jsonify(error="تغيرت حصة التوكنز ولم تعد تكفي؛ أعد التقدير.", code="insufficient_tokens"), 402
+    if quote.get("balance_mode") == "demo":
+        try:
+            current_balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+        except ValueError:
+            return jsonify(error="إعدادات الرصيد التجريبي غير صالحة."), 503
+        if quote.get("mintora_total_units") is None or quote["mintora_total_units"] > current_balance:
+            return jsonify(error="الرصيد التجريبي لم يعد يكفي؛ أعد التقدير.", code="insufficient_wallet_balance"), 402
     quote["confirmed"] = True
     session["wallet_preflight_quote"] = quote
     return jsonify(ok=True, confirmed=True)
 
 
-def _consume_demo_wallet_preflight(data, description, provider, model):
-    if not _wallet_demo_enabled_for_session():
+def _consume_wallet_preflight(data, description, provider, model):
+    if not _wallet_preflight_enabled_for_session():
         return None
     quote = session.get("wallet_preflight_quote") or {}
     expected_hash = hashlib.sha256(str(description).encode("utf-8")).hexdigest()
     valid = (
         quote.get("quote_id")
         and quote.get("quote_id") == data.get("wallet_quote_id")
+        and quote.get("tenant_id") == str(session.get("tenant_id") or "")
+        and quote.get("user_id") == str(session.get("tenant_user_id") or "")
         and quote.get("description_sha256") == expected_hash
         and quote.get("provider") == provider
         and quote.get("model") == model
@@ -2013,10 +2094,22 @@ def _consume_demo_wallet_preflight(data, description, provider, model):
             code="wallet_preflight_required",
         ), 428
     if not quote.get("can_start"):
-        return jsonify(
-            error="الرصيد التجريبي لا يكفي لبدء المهمة.",
-            code="insufficient_wallet_balance",
-        ), 402
+        code = "insufficient_wallet_balance" if quote.get("balance_mode") == "demo" else "insufficient_tokens"
+        return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان لبدء المهمة.", code=code), 402
+    try:
+        _limit, _used, available = _wallet_daily_token_snapshot()
+    except Exception:
+        app.logger.exception("Wallet preflight admission check failed")
+        return jsonify(error="تعذر التحقق من حصة التوكنز؛ أوقفنا المهمة قبل استدعاء المزود."), 503
+    if quote.get("estimated_total_tokens") is None or quote["estimated_total_tokens"] > available:
+        return jsonify(error="الحصة المتبقية لا تكفي لتقدير المهمة؛ لم يبدأ التنفيذ.", code="insufficient_tokens"), 402
+    if quote.get("balance_mode") == "demo":
+        try:
+            balance = int(os.environ.get("MINTORA_DEMO_WALLET_BALANCE", "0"))
+        except ValueError:
+            return jsonify(error="إعدادات الرصيد التجريبي غير صالحة."), 503
+        if quote.get("mintora_total_units") is None or quote["mintora_total_units"] > balance:
+            return jsonify(error="الرصيد التجريبي لا يكفي لبدء المهمة.", code="insufficient_wallet_balance"), 402
     session.pop("wallet_preflight_quote", None)
     return None
 
@@ -2286,7 +2379,7 @@ def manager_route():
         allowed_models = {item["model"] for item in model_catalog() if item["provider"] == provider}
         if model not in allowed_models:
             return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
-    wallet_denial = _consume_demo_wallet_preflight(
+    wallet_denial = _consume_wallet_preflight(
         data, task, provider, model,
     )
     if wallet_denial:
@@ -4427,7 +4520,7 @@ def create_task_for_office():
         allowed_models = {item["model"] for item in model_catalog() if item["provider"] == wallet_provider}
         if wallet_model not in allowed_models:
             return jsonify(error="الموديل المختار غير معتمد لهذا المزوّد."), 400
-        wallet_denial = _consume_demo_wallet_preflight(
+        wallet_denial = _consume_wallet_preflight(
             data, description, wallet_provider, wallet_model,
         )
         if wallet_denial:
@@ -4489,7 +4582,7 @@ def run_task(task_id):
             )
     if not office:
         return jsonify(error="المكتب المرتبط بالمهمة غير موجود."), 404
-    wallet_denial = _consume_demo_wallet_preflight(
+    wallet_denial = _consume_wallet_preflight(
         data, row["description"], wallet_provider, wallet_model,
     )
     if wallet_denial:

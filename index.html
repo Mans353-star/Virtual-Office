@@ -187,7 +187,8 @@
             <div class="field"><label for="walletPolicySummaryInput">ملخص التغيير وأثره المتوقع</label><textarea id="walletPolicySummaryInput" rows="3" maxlength="2000" placeholder="اشرح ما الذي تغير ولماذا..."></textarea></div>
             <div class="field"><label for="walletPolicyModelsInput">الموديلات المتأثرة (كل موديل في سطر أو افصل بفاصلة)</label><textarea id="walletPolicyModelsInput" rows="3" placeholder="provider/model:free"></textarea></div>
             <div class="form-grid">
-              <div class="field"><label for="walletPolicyMarginInput">هامش خدمة Mintora % (اختياري — اتركه فارغًا إن لم يُعتمد)</label><input id="walletPolicyMarginInput" type="number" min="0" max="100" step="0.01" placeholder="غير محدد"></div>
+              <div class="field"><label for="walletPolicyMarginInput">هامش خدمة Mintora % (اختياري)</label><input id="walletPolicyMarginInput" type="number" min="0" max="100" step="0.01" placeholder="غير محدد"></div>
+              <div class="field"><label for="walletPolicyConversionInput">وحدات Mintora لكل دولار (اختياري)</label><input id="walletPolicyConversionInput" type="number" min="0.000001" step="0.000001" placeholder="غير محدد"></div>
               <div class="field"><label for="walletPolicyEffectiveInput">تاريخ السريان المقترح</label><input id="walletPolicyEffectiveInput" type="text" maxlength="40" placeholder="بعد اعتماد المدير العام"></div>
             </div>
             <button class="primary" id="walletPolicySubmitBtn" type="button">إرسال المقترح لاعتماد المدير العام</button>

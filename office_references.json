@@ -272,6 +272,45 @@
           "scope": "Financial reporting standards; jurisdictional applicability must be checked"
         }
       ]
+    },
+    {
+      "office_id": "platform_compliance",
+      "title": "مركز الامتثال ومطابقة الاستهلاك",
+      "references": [
+        {
+          "reference_id": "openai-usage-docs",
+          "title": "OpenAI API Usage and Costs",
+          "url": "https://platform.openai.com/docs/api-reference/usage",
+          "repository": null,
+          "publisher": "OpenAI",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Provider usage export schema; verify current account reporting fields before reconciliation."
+        },
+        {
+          "reference_id": "anthropic-usage-docs",
+          "title": "Anthropic API Usage and Cost",
+          "url": "https://docs.anthropic.com/en/api/usage-cost-api",
+          "repository": null,
+          "publisher": "Anthropic",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Provider usage and cost reporting; validate account access and export units."
+        },
+        {
+          "reference_id": "gemini-usage-docs",
+          "title": "Google Gemini API Usage",
+          "url": "https://ai.google.dev/gemini-api/docs/usage",
+          "repository": null,
+          "publisher": "Google",
+          "version": null,
+          "reviewed_at": null,
+          "trust_status": "candidate",
+          "scope": "Gemini token usage metadata and billing reporting."
+        }
+      ]
     }
   ],
   "cross_office_quality": [
@@ -290,4 +329,4 @@
       "scope": "Cross-office application security review"
     }
   ]
-}
+}\n

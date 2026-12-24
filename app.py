@@ -3389,6 +3389,8 @@ def render_markdown(task, s):
     if q.get("score") is not None:
         lines.append(f"- درجة الجودة: {q.get('score')}/100")
     lines.append(f"- اعتماد المدير: {'معتمد' if m.get('approved', True) else 'معتمد بملاحظات'}")
+    supervisor = s.get("supervisor") or {}
+    lines.append(f"- اعتماد Supervisor: {'معتمد' if supervisor.get('approved') else 'مرفوض/غير مكتمل'}")
     lines += ["", "## الطلب", "", str(s.get("task", task.get("description", ""))), ""]
     if s.get("summary"):
         lines += ["## الملخص", "", s["summary"], ""]

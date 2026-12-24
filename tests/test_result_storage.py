@@ -99,7 +99,7 @@ def test_gcs_archive_is_denied_without_subscription_allowlist(storage_client, mo
     monkeypatch.setenv("MINTORA_GCS_SUBSCRIBED_TENANTS", "")
     response = client.post(
         f"/api/tasks/{task_id}/storage",
-        json={"action": "gcs"},
+        json={"action": "gcs", "confirmed": True},
         headers={"Host": "127.0.0.1"},
     )
     assert response.status_code == 403
@@ -110,12 +110,41 @@ def test_drive_sync_requires_user_connected_drive_scope(storage_client):
     client, task_id, _root = storage_client
     response = client.post(
         f"/api/tasks/{task_id}/storage",
-        json={"action": "google_drive"},
+        json={"action": "google_drive", "confirmed": True},
         headers={"Host": "127.0.0.1"},
     )
     assert response.status_code == 409
     assert response.get_json()["code"] == "customer_account_required"
 
+
+
+@pytest.mark.parametrize("action", ["google_drive", "gcs"])
+def test_external_result_storage_requires_explicit_confirmation(storage_client, action, monkeypatch):
+    client, task_id, _root = storage_client
+    calls = []
+    if action == "gcs":
+        monkeypatch.setenv("MINTORA_GCS_SUBSCRIBED_TENANTS", "legacy")
+        monkeypatch.setenv("MINTORA_GCS_BUCKET", "mintora-test-bucket")
+        import storage_backend
+        monkeypatch.setattr(
+            storage_backend, "GoogleCloudStorageBackend",
+            lambda *_args, **_kwargs: calls.append("constructed"),
+        )
+    else:
+        monkeypatch.setattr(
+            mintora_app, "_active_google_drive_access_token",
+            lambda: calls.append("token_requested"),
+        )
+
+    response = client.post(
+        f"/api/tasks/{task_id}/storage",
+        json={"action": action, "format": "md"},
+        headers={"Host": "127.0.0.1"},
+    )
+
+    assert response.status_code == 409
+    assert response.get_json()["code"] == "human_confirmation_required"
+    assert calls == []
 
 def test_storage_capabilities_report_local_and_download_options(storage_client):
     client, task_id, _root = storage_client
@@ -161,7 +190,7 @@ def test_subscribed_tenant_can_archive_result_to_gcs(storage_client, monkeypatch
 
     response = client.post(
         f"/api/tasks/{task_id}/storage",
-        json={"action": "gcs", "format": "md"},
+        json={"action": "gcs", "format": "md", "confirmed": True},
         headers={"Host": "127.0.0.1"},
     )
 
@@ -197,7 +226,7 @@ def test_connected_drive_scope_can_sync_result(storage_client, monkeypatch):
 
     response = client.post(
         f"/api/tasks/{task_id}/storage",
-        json={"action": "google_drive", "format": "md"},
+        json={"action": "google_drive", "format": "md", "confirmed": True},
         headers={"Host": "127.0.0.1"},
     )
 

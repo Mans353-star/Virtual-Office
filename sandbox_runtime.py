@@ -57,7 +57,12 @@ def configure_sandbox_environment(environ=None) -> str | None:
         "MINTORA_SANDBOX_ROOT": str(root),
         "MINTORA_TENANT_DATA_DIR": str(root / "tenants"),
         "MINTORA_TENANT_REGISTRY_PATH": str(root / "registry.sqlite3"),
+        "MINTORA_LEGACY_DB_PATH": str(root / "legacy.sqlite3"),
         "MINTORA_RATE_LIMIT_DB": str(root / "rate-limits.sqlite3"),
+        "MINTORA_BACKUP_DIR": str(root / "backups"),
+        "MINTORA_RESTORE_STAGING_DIR": str(root / "restore-staging"),
+        "MINTORA_LOCAL_STORAGE_ROOT": str(root / "local-storage"),
+        "MINTORA_COMPLIANCE_EXPORT_DIR": str(root / "compliance-exports"),
         "MINTORA_SANDBOX_ACTIVE": "1",
         "MINTORA_DISABLE_EXTERNAL_INTEGRATIONS": "1",
     }

@@ -42,6 +42,15 @@ def test_double_entry_manual_funding_and_tenant_transfer(tmp_path):
         "balance_units": 700, "reserved_units": 0, "available_units": 700,
     }
     assert tenant_wallet_balance(path, "tenant-b")["balance_units"] == 0
+    with sqlite3.connect(path) as conn:
+        unbalanced = conn.execute(
+            """SELECT transaction_id
+               FROM wallet_entries
+               GROUP BY transaction_id
+               HAVING SUM(CASE WHEN direction='debit' THEN amount_units ELSE 0 END)
+                   != SUM(CASE WHEN direction='credit' THEN amount_units ELSE 0 END)"""
+        ).fetchall()
+    assert unbalanced == []
 
 
 def test_wallet_reservation_blocks_overcommit_and_settles_actual_usage(tmp_path):

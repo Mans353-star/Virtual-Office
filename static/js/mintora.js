@@ -184,7 +184,7 @@ async function loadAll(){
 
 function renderWallet(){
   const panel = $("walletPanel");
-  if(!walletSummaryData && !walletData?.enabled){
+  if(!walletSummaryData && !walletData?.enabled && !walletAdminData){
     panel.classList.add("hidden");
     return;
   }

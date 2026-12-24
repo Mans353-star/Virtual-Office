@@ -14,6 +14,10 @@ Each office has a separate JSON file named `<office_id>.json`. Current files cov
 4. Validate the JSON and run the profile registry tests.
 5. Have HR approve the office metadata and bind it to the approved office record before activating customer work.
 
+## Supervisor final gate
+
+Each office keeps its 7 specialist profiles (98 profiles across 14 offices). At runtime, a separate eighth `supervisor` agent role is provisioned for each office. It performs the mandatory final review after QA and office-manager review. This additional runtime role is intentionally separate from the 98 specialist profile registry, so the existing specialist files remain backward compatible.
+
 ## Scope limitation
 
 These files currently isolate office-level policy and the seven agent role profiles/prompts. They do **not** yet extract each office's complete task-execution handlers, integrations, or data workflows from `app.py`. The HR binding selects a validated agent-profile set, not an arbitrary executable plugin. Full business-logic modularization remains open and must be done behind a stable interface with dedicated tests before it is called complete.

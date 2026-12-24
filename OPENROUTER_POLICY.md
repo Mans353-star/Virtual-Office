@@ -57,3 +57,16 @@ The shared pool uses the external wallet-policy state database and enforces at m
 ## Explicit rollout blocker
 
 Per-task General Manager approval of each individual wallet spend is not yet implemented as a complete request/decision/execute workflow. Customer acceptance of a tariff is a separate consent and must never be treated as spend approval. Do not set `pricing_application_enabled=true` or enable paid provider execution until that per-task approval workflow, the Mintora tariff calculation, and settlement read-back are implemented and tested.
+
+
+## Per-task General Manager spend approval
+
+For tenants whose Mintora wallet ledger is enforced, each positive-unit provider call is tied to a separate spend-approval request in the external wallet-policy database. The request records the tenant and task, agent role, selected provider/model, estimated input/output tokens, conservative estimated Mintora units, policy and rate-card versions, requester, and a SHA-256 quote fingerprint over the exact prompt/files metadata and quote inputs.
+
+- A missing decision is fail-closed: the provider is not called and no wallet reservation is created.
+- Only the platform General Manager can approve or reject a pending request. This decision is separate from customer acceptance of the tariff and from the customer's task preflight confirmation.
+- An approval is atomically claimed once, changed to executing, marked submitted immediately before network I/O, and completed after a provider response. A consumed or rejected approval cannot be replayed.
+- If a request was submitted but the provider response is uncertain, the approval remains submitted and cannot authorize a retry. This deliberately prefers a manual review/new task over accidental duplicate spend.
+- After approval, the customer/account owner must re-run the stopped task from the task workflow. The GM decision does not silently execute or switch providers.
+- Zero-unit calls do not create wallet spend approvals; existing shared free-quota controls still apply.
+- Append-only events record request, decision, execution claim, provider submission, and completion. The list endpoint omits internal execution tokens.

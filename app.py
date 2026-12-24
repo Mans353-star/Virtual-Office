@@ -2288,6 +2288,8 @@ def wallet_preflight():
         "estimated_total_tokens": estimated_tokens,
         "mintora_total_units": units,
         "balance_mode": "demo" if demo_mode else "ledger" if ledger_mode else "token_quota",
+        "token_affordable": token_affordable,
+        "wallet_affordable": wallet_affordable,
         "can_start": can_start,
         "expires_at": time.time() + 300,
         "confirmed": False,
@@ -2334,7 +2336,7 @@ def confirm_wallet_preflight():
         session.pop("wallet_preflight_quote", None)
         return jsonify(error="تم إلغاء المهمة قبل التنفيذ.", code="wallet_preflight_declined"), 409
     if not quote.get("can_start"):
-        code = "insufficient_wallet_balance" if quote.get("balance_mode") in ("demo", "ledger") else "insufficient_tokens"
+        code = "insufficient_tokens" if not quote.get("token_affordable") else "insufficient_wallet_balance"
         return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان للتقدير الحالي.", code=code), 402
     try:
         _limit, _used, available = _wallet_daily_token_snapshot()
@@ -2383,7 +2385,7 @@ def _consume_wallet_preflight(data, description, provider, model):
             code="wallet_preflight_required",
         ), 428
     if not quote.get("can_start"):
-        code = "insufficient_wallet_balance" if quote.get("balance_mode") in ("demo", "ledger") else "insufficient_tokens"
+        code = "insufficient_tokens" if not quote.get("token_affordable") else "insufficient_wallet_balance"
         return jsonify(error="الرصيد أو حصة التوكنز لا يكفيان لبدء المهمة.", code=code), 402
     try:
         _limit, _used, available = _wallet_daily_token_snapshot()

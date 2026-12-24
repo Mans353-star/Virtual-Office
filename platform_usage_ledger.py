@@ -81,6 +81,7 @@ def init_usage_db(path):
                 "mintora_total_units": "INTEGER",
                 "pricing_status": "TEXT",
                 "rate_version": "TEXT",
+                "policy_version_id": "TEXT NOT NULL DEFAULT ''",
             }
             for column, column_type in migrations.items():
                 if column not in existing_columns:
@@ -113,7 +114,7 @@ def record_usage(
     occurred_at=None, estimated_cost=None, currency=None, event_id=None,
     provider_input_cost_usd=None, provider_output_cost_usd=None,
     mintora_input_units=None, mintora_output_units=None, mintora_total_units=None,
-    pricing_status=None, rate_version=None,
+    pricing_status=None, rate_version=None, policy_version_id="",
 ):
     init_usage_db(path)
     values = [input_units, output_units, cached_units]
@@ -143,13 +144,13 @@ def record_usage(
                 input_units,output_units,cached_units,total_units,provider_request_id,
                 usage_source,estimated_cost,currency,provider_input_cost_usd,
                 provider_output_cost_usd,mintora_input_units,mintora_output_units,
-                mintora_total_units,pricing_status,rate_version,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                mintora_total_units,pricing_status,rate_version,policy_version_id,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (event_id, stamp, tenant_id, task_id, agent_role, provider, model, "tokens",
              input_units, output_units, cached_units, total, provider_request_id,
              usage_source, estimated_cost, currency, provider_input_cost_usd,
              provider_output_cost_usd, mintora_input_units, mintora_output_units,
-             mintora_total_units, pricing_status, rate_version, now),
+             mintora_total_units, pricing_status, rate_version, str(policy_version_id or "")[:120], now),
         )
         return bool(cursor.rowcount)
 

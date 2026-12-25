@@ -1470,6 +1470,14 @@ def init_db(db_path=None):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         # Existing unapproved lessons must not become active guidance after migration.
         conn.execute("UPDATE institutional_lessons SET active=0 WHERE approved_at IS NULL")
+        for lesson_row in conn.execute(
+            "SELECT id,lesson FROM institutional_lessons WHERE content_sha256=''"
+        ).fetchall():
+            lesson_hash = hashlib.sha256(str(lesson_row["lesson"]).encode("utf-8")).hexdigest()
+            conn.execute(
+                "UPDATE institutional_lessons SET content_sha256=? WHERE id=? AND content_sha256=''",
+                (lesson_hash, lesson_row["id"]),
+            )
         # Backfill pending approvals only when the full task and attachment context can be hashed safely.
         for approval_row in conn.execute(
             """SELECT h.task_id,t.* FROM human_approvals h

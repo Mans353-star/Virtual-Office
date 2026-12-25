@@ -64,7 +64,9 @@ function applyRoleUi(){
   const hrButton = document.querySelector("[data-page='hr']");
   if(hrButton) hrButton.classList.toggle("hidden", !officeAdmin);
   const approvalsButton = document.querySelector("[data-page='approvals']");
-  if(approvalsButton) approvalsButton.classList.toggle("hidden", !owner);
+  if(approvalsButton) approvalsButton.classList.toggle("hidden", !admin);
+  const humanApprovalsPanel = $("humanApprovalsPanel");
+  if(humanApprovalsPanel) humanApprovalsPanel.classList.toggle("hidden", !owner);
   $("addOfficeBtn").hidden = !officeAdmin;
   $("saveVoiceBtn").hidden = !admin;
   $("voiceText").readOnly = !admin;
@@ -148,7 +150,7 @@ async function loadApprovalCenter(){
   const panel = $("approvalCenterList");
   if(!panel) return;
   const admin = isTenantAdmin();
-  panel.closest(".panel")?.classList.toggle("hidden", !admin);
+  panel.classList.toggle("hidden", !admin);
   if(!admin) return;
   try{
     const data = await api("/api/approval-center/requests?status=pending");
@@ -1410,7 +1412,7 @@ function switchPage(name){
   if(name === "image-studio") loadImageStudioModels();
   if(name === "voice") loadVoice();
   if(name === "mail") loadGmailInbox();
-  if(name === "approvals"){ loadApprovals(); loadApprovalCenter(); }
+  if(name === "approvals"){ if(canApproveSensitive()) loadApprovals(); loadApprovalCenter(); }
   if(name === "company-brain") loadCompanyBrain();
   document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === name));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === name));

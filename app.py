@@ -193,7 +193,9 @@ def require_owner_session():
         return jsonify(error="بيئة الاختبار المؤقتة متاحة محلياً فقط.", code="sandbox_local_only"), 403
     if request.path == "/" or request.path.startswith("/static/"):
         return None
-    if request.path in ("/api/auth/login", "/api/auth/session", "/api/auth/register"):
+    if request.path in ("/api/auth/login", "/api/auth/session"):
+        return None
+    if request.path == "/api/auth/register" and not session.get("mintora_authenticated"):
         return None
     if SANDBOX_MODE and request.path.startswith((
         "/api/gmail/", "/api/drive/", "/api/google-drive/",

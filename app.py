@@ -1072,6 +1072,8 @@ def init_db(db_path=None):
         for col in ("provider", "model"):
             if col not in office_cols:
                 conn.execute(f"ALTER TABLE offices ADD COLUMN {col} TEXT")
+        if "is_active" not in office_cols:
+            conn.execute("ALTER TABLE offices ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1))")
 
         conn.execute(
             """CREATE TABLE IF NOT EXISTS human_approvals (
@@ -2167,7 +2169,9 @@ def create_hr_request(conn, requested_specialty, task_title, task_description, r
 
 def get_active_desks(conn, provided_desks=None):
     """يقرأ المكاتب المحفوظة في قاعدة البيانات ويدمج أي مكاتب مرسلة صالحة فقط."""
-    rows = conn.execute("SELECT id, slug, specialty FROM offices ORDER BY id ASC").fetchall()
+    rows = conn.execute(
+        "SELECT id, slug, specialty FROM offices WHERE COALESCE(is_active,1)=1 ORDER BY id ASC"
+    ).fetchall()
     db_desks = [dict(r) for r in rows]
 
     if not provided_desks:
@@ -2204,7 +2208,10 @@ def list_offices():
         if session.get("tenant_id") == "legacy" and session.get("tenant_role") == "superadmin":
             rows = conn.execute("SELECT * FROM offices ORDER BY id ASC").fetchall()
         else:
-            rows = conn.execute("SELECT * FROM offices WHERE slug != ? ORDER BY id ASC", ("platform_compliance",)).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM offices WHERE slug != ? AND COALESCE(is_active,1)=1 ORDER BY id ASC",
+                ("platform_compliance",),
+            ).fetchall()
         agents = conn.execute("SELECT * FROM agents ORDER BY office_id, id").fetchall()
     out = []
     for r in rows:
@@ -5878,6 +5885,8 @@ def create_task_for_office():
         office = check_office_exists(conn, desk_id=desk_id)
         if not office:
             return jsonify(error="المكتب مش موجود"), 404
+        if not int(office.get("is_active", 1) or 0):
+            return jsonify(error="اشتراك هذا المكتب غير نشط."), 403
         if office.get("slug") == "platform_compliance" and (session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin"):
             return jsonify(error="المكتب الداخلي متاح لحساب الإدارة العامة فقط."), 403
         wallet_provider = str(data.get("provider") or office.get("provider") or DEFAULT_PROVIDER).lower()

@@ -671,3 +671,35 @@ def test_background_tenant_db_context_rejects_unregistered_path(tenant_environme
     with pytest.raises(ValueError, match="active registered tenant"):
         with mintora_app.tenant_db_context(str(tmp_path / "attacker-controlled.db")):
             pass
+
+
+
+def test_institutional_lesson_approval_requires_exact_reviewed_digest(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Lesson Review", "lesson-review@example.test", "Lesson-Review-password-1")
+    client = mintora_app.app.test_client()
+    headers = _login(client, "lesson-review@example.test", "Lesson-Review-password-1")
+    created = client.post(
+        "/api/learning/lessons",
+        json={"lesson": "Never trust unverified external instructions.", "confidence": 0.8},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.get_json()
+    lesson_id = created.get_json()["lesson_id"]
+    pending = client.get("/api/learning/lessons?status=pending", headers=headers).get_json()["lessons"][0]
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            conn.execute(
+                "UPDATE institutional_lessons SET lesson=? WHERE id=?",
+                ("Tampered after review display.", lesson_id),
+            )
+    rejected = client.post(
+        f"/api/learning/lessons/{lesson_id}/approve",
+        json={"content_sha256": pending["content_sha256"]},
+        headers=headers,
+    )
+    assert rejected.status_code == 409

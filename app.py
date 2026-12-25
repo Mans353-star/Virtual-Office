@@ -193,7 +193,7 @@ def require_owner_session():
         return jsonify(error="بيئة الاختبار المؤقتة متاحة محلياً فقط.", code="sandbox_local_only"), 403
     if request.path == "/" or request.path.startswith("/static/"):
         return None
-    if request.path in ("/api/auth/login", "/api/auth/session"):
+    if request.path in ("/api/auth/login", "/api/auth/session", "/api/auth/register"):
         return None
     if SANDBOX_MODE and request.path.startswith((
         "/api/gmail/", "/api/drive/", "/api/google-drive/",
@@ -325,6 +325,47 @@ def auth_login():
         session["tenant_email"] = account["email"]
         session["tenant_name"] = account["tenant_name"]
     return jsonify(ok=True, authenticated=True, csrf_token=session["mintora_csrf"])
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def auth_register():
+    """Create a customer tenant and its first owner; never creates platform admins."""
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    confirm = str(data.get("confirm_password") or "")
+    if password != confirm:
+        return jsonify(error="كلمتا المرور غير متطابقتين.", code="password_mismatch"), 400
+    try:
+        tenant = provision_tenant(
+            TENANT_REGISTRY_PATH, TENANT_DATA_DIR, name, email, password,
+        )
+        try:
+            init_db(tenant["db_path"])
+        except Exception:
+            suspend_tenant(TENANT_REGISTRY_PATH, tenant["tenant_id"])
+            app.logger.exception("Self-service tenant database initialization failed for %s", tenant["tenant_id"])
+            return jsonify(error="تعذر تجهيز مساحة العمل. لم يتم تفعيل الحساب؛ تواصل مع الدعم.", code="tenant_setup_failed"), 500
+    except sqlite3.IntegrityError:
+        return jsonify(error="هذا البريد الإلكتروني مسجل بالفعل. جرّب تسجيل الدخول أو استخدم بريداً آخر.", code="email_exists"), 409
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    session.clear()
+    session.permanent = True
+    session["mintora_authenticated"] = True
+    session["mintora_csrf"] = token_urlsafe(32)
+    session["tenant_id"] = tenant["tenant_id"]
+    session["tenant_user_id"] = tenant["user_id"]
+    session["tenant_role"] = "owner"
+    session["tenant_token_version"] = 0
+    session["tenant_email"] = tenant["email"]
+    session["tenant_name"] = tenant["name"]
+    return jsonify(
+        ok=True, authenticated=True, csrf_token=session["mintora_csrf"],
+        tenant_name=tenant["name"], email=tenant["email"],
+    ), 201
+
 
 @app.route("/api/admin/tenants", methods=["POST"])
 def admin_create_tenant():

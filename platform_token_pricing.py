@@ -12,6 +12,8 @@ from decimal import Decimal, ROUND_CEILING, InvalidOperation
 from pathlib import Path
 
 MILLION = Decimal("1000000")
+SERVICE_MARGIN_PERCENT = Decimal("20")
+SERVICE_MARGIN_MULTIPLIER = Decimal("1.20")
 DEFAULT_RATE_CARD = Path(__file__).with_name("platform_token_pricing.json")
 
 
@@ -153,19 +155,53 @@ def calculate_usage_pricing(
         project_output_price = _decimal(project["output_usd_per_million"], "project output tariff")
         if project_input_price <= 0 or project_output_price <= 0:
             raise ValueError("Mintora project token tariffs must be greater than zero")
-        input_units = int((input_cost / project_input_price * MILLION).to_integral_value(rounding=ROUND_CEILING))
-        output_units = int((output_cost / project_output_price * MILLION).to_integral_value(rounding=ROUND_CEILING))
-        tariff_source = "project_token_rate_card"
+        # Multi-model package: add Mintora's 20% service margin before converting
+        # provider cost into separate input/output Mintora units.
+        customer_input_cost = input_cost * SERVICE_MARGIN_MULTIPLIER
+        customer_output_cost = output_cost * SERVICE_MARGIN_MULTIPLIER
+        input_units = int((customer_input_cost / project_input_price * MILLION).to_integral_value(rounding=ROUND_CEILING))
+        output_units = int((customer_output_cost / project_output_price * MILLION).to_integral_value(rounding=ROUND_CEILING))
+        tariff_source = "project_token_rate_card_plus_20_percent"
     return {
         "pricing_status": "priced",
         "rate_version": str(config.get("version", "unknown")),
         "provider_input_cost_usd": str(input_cost.quantize(Decimal("0.00000001"))),
         "provider_output_cost_usd": str(output_cost.quantize(Decimal("0.00000001"))),
         "provider_total_cost_usd": str(total_cost.quantize(Decimal("0.00000001"))),
+        "customer_input_cost_usd": str((input_cost * (multiplier if policy_tariff_applies else SERVICE_MARGIN_MULTIPLIER)).quantize(Decimal("0.00000001"))),
+        "customer_output_cost_usd": str((output_cost * (multiplier if policy_tariff_applies else SERVICE_MARGIN_MULTIPLIER)).quantize(Decimal("0.00000001"))),
+        "customer_total_cost_usd": str((total_cost * (multiplier if policy_tariff_applies else SERVICE_MARGIN_MULTIPLIER)).quantize(Decimal("0.00000001"))),
+        "service_margin_percent": str(margin_percent if policy_tariff_applies else SERVICE_MARGIN_PERCENT),
         "mintora_input_units": input_units,
         "mintora_output_units": output_units,
         "mintora_total_units": input_units + output_units,
         "tariff_source": tariff_source,
         "usd_to_mintora_units_rate": str(conversion_rate) if policy_tariff_applies else None,
         "service_margin_percent": str(margin_percent) if policy_tariff_applies else None,
+    }
+
+
+def calculate_private_package_price(*, provider, model, input_tokens, output_tokens, cached_input_tokens=0,
+                                   occurred_on=None, rate_card=None):
+    """Quote a single-model private package at provider cost plus a fixed 20% margin.
+
+    Private-package amounts remain USD; the multi-model Mintora-unit conversion is
+    intentionally not applied to this quote.
+    """
+    result = calculate_usage_pricing(
+        provider=provider, model=model, input_tokens=input_tokens,
+        output_tokens=output_tokens, cached_input_tokens=cached_input_tokens,
+        occurred_on=occurred_on, rate_card=rate_card,
+    )
+    if result.get("pricing_status") != "priced":
+        return {**result, "package_type": "private_model", "customer_total_cost_usd": None}
+    provider_total = _decimal(result["provider_total_cost_usd"], "provider total cost")
+    customer_total = provider_total * SERVICE_MARGIN_MULTIPLIER
+    return {
+        **result,
+        "package_type": "private_model",
+        "service_margin_percent": str(SERVICE_MARGIN_PERCENT),
+        "customer_input_cost_usd": str((_decimal(result["provider_input_cost_usd"], "provider input cost") * SERVICE_MARGIN_MULTIPLIER).quantize(Decimal("0.00000001"))),
+        "customer_output_cost_usd": str((_decimal(result["provider_output_cost_usd"], "provider output cost") * SERVICE_MARGIN_MULTIPLIER).quantize(Decimal("0.00000001"))),
+        "customer_total_cost_usd": str(customer_total.quantize(Decimal("0.00000001"))),
     }

@@ -560,7 +560,7 @@ function renderOpenRouterCatalog(){
     const price = item.pricing || {};
     const fmt = value => Number(value || 0).toLocaleString("en-US", {maximumFractionDigits: 6});
     return `<article class="openrouter-model-card">
-      <div class="wallet-policy-meta"><span class="pill">${item.free ? "مجاني لدى المزود" : "مدفوع"}</span><span class="hint">سياق ${Number(item.context_length || 0).toLocaleString("en-US")}</span></div>
+      <div class="wallet-policy-meta"><span class="pill">${isPlatformAdmin() ? (item.free ? "تكلفة المزود: صفر" : "تكلفة المزود: مدفوعة") : "تعريفة Mintora حسب الاستخدام"}</span><span class="hint">سياق ${Number(item.context_length || 0).toLocaleString("en-US")}</span></div>
       <h4>${esc(item.label || item.model)}</h4><code dir="ltr">${esc(item.model)}</code>
       <p class="hint">${esc(item.description || "لا يوجد وصف من المزود.")}</p>
       <div class="openrouter-model-prices">

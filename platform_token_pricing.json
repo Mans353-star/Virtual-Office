@@ -2,8 +2,8 @@
   "version": "2026-12-24-v3",
   "currency": "USD",
   "project_tokens": {
-    "input_usd_per_million": "1.00",
-    "output_usd_per_million": "5.00"
+    "input_usd_per_million": "2.40",
+    "output_usd_per_million": "12.00"
   },
   "providers": {
     "openai": {

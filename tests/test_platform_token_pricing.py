@@ -15,9 +15,10 @@ def test_gemini_million_tokens_convert_to_mintora_units_by_side():
     )
     assert result["provider_input_cost_usd"] == "0.75000000"
     assert result["provider_output_cost_usd"] == "3.75000000"
-    assert result["mintora_input_units"] == 750_000
-    assert result["mintora_output_units"] == 750_000
-    assert result["mintora_total_units"] == 1_500_000
+    assert result["mintora_input_units"] == 375_000
+    assert result["mintora_output_units"] == 375_000
+    assert result["mintora_total_units"] == 750_000
+    assert result["customer_total_cost_usd"] == "5.40000000"
 
 
 def test_effective_rate_changes_on_2027_01_01():
@@ -34,7 +35,7 @@ def test_effective_rate_changes_on_2027_01_01():
     )
     assert before["provider_total_cost_usd"] == "4.50000000"
     assert after["provider_total_cost_usd"] == "9.00000000"
-    assert after["mintora_total_units"] == 3_000_000
+    assert after["mintora_total_units"] == 1_500_000
 
 
 def test_cached_input_uses_cached_rate():
@@ -45,7 +46,7 @@ def test_cached_input_uses_cached_rate():
         occurred_on="2026-12-24", rate_card=card,
     )
     assert result["provider_input_cost_usd"] == "0.48000000"
-    assert result["mintora_input_units"] == 480_000
+    assert result["mintora_input_units"] == 240_000
 
 
 def test_claude_haiku_context_threshold_uses_higher_rate():
@@ -69,7 +70,7 @@ def test_default_gemini_model_is_priced():
     )
     assert result["provider_input_cost_usd"] == "0.30000000"
     assert result["provider_output_cost_usd"] == "2.50000000"
-    assert result["mintora_total_units"] == 800_000
+    assert result["mintora_total_units"] == 400_000
 
 
 def test_gm_approved_openrouter_tariff_applies_conversion_and_margin():
@@ -232,3 +233,17 @@ def test_all_gemini_priced_models_have_a_rate_card_entry():
     card = load_rate_card()
     assert GEMINI_PRICED_MODELS
     assert all(model in card["providers"]["gemini"] for model in GEMINI_PRICED_MODELS)
+
+
+def test_private_package_quote_adds_fixed_twenty_percent_without_reference_conversion():
+    from platform_token_pricing import calculate_private_package_price
+
+    result = calculate_private_package_price(
+        provider="gemini", model="gemini-3.8-flash",
+        input_tokens=1_000_000, output_tokens=1_000_000,
+        occurred_on="2026-12-24", rate_card=load_rate_card(),
+    )
+    assert result["provider_total_cost_usd"] == "4.50000000"
+    assert result["customer_total_cost_usd"] == "5.40000000"
+    assert result["service_margin_percent"] == "20"
+    assert result["package_type"] == "private_model"

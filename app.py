@@ -6135,6 +6135,8 @@ def approval_center_execute_request(approval_id):
             )
             if claimed is None:
                 return jsonify(error="طلب الاعتماد غير موجود داخل مساحة العميل الحالية."), 404
+            if claimed.get("expired"):
+                return jsonify(error="انتهت صلاحية الاعتماد قبل التنفيذ."), 409
             payload = claimed["action_payload"]
             if set(payload) != {"entry_id", "expected_version", "content_sha256"}:
                 raise ValueError("حمولة إجراء الأرشفة لا تطابق المخطط المعتمد.")

@@ -644,3 +644,30 @@ def test_company_brain_and_approval_center_are_tenant_isolated(tenant_environmen
         headers=headers_a,
     )
     assert replay.status_code == 409
+
+
+
+def test_tenant_db_context_rejects_cross_tenant_database_inside_request(tenant_environment):
+    from flask import session
+    from werkzeug.exceptions import Forbidden
+
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant_a = _create_tenant(admin, admin_headers, "Context A", "context-a@example.test", "Context-A-password-1")
+    tenant_b = _create_tenant(admin, admin_headers, "Context B", "context-b@example.test", "Context-B-password-1")
+    path_b = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_b["tenant_id"]
+    )
+    with mintora_app.app.test_request_context("/api/test"):
+        session["tenant_id"] = tenant_a["tenant_id"]
+        session["tenant_user_id"] = tenant_a["user_id"]
+        session["tenant_role"] = "owner"
+        with pytest.raises(Forbidden):
+            with mintora_app.tenant_db_context(path_b):
+                pass
+
+
+def test_background_tenant_db_context_rejects_unregistered_path(tenant_environment, tmp_path):
+    with pytest.raises(ValueError, match="active registered tenant"):
+        with mintora_app.tenant_db_context(str(tmp_path / "attacker-controlled.db")):
+            pass

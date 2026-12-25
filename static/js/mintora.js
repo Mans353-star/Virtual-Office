@@ -159,8 +159,7 @@ async function loadApprovalCenter(){
       canApproveSensitive() ? api("/api/learning/lessons?status=pending") : Promise.resolve({lessons: []})
     ]);
     const genericHtml = (data.requests || []).map(item => {
-      let payload = {};
-      try{ payload = JSON.parse(item.action_payload_json || "{}"); }catch(_){}
+      const payload = item.action_payload || {};
       return `<article class="dcard mt-10">
         <div class="pct">إجراء عام · ${esc(item.action_type)} · ${esc(item.created_at)} · مقدم الطلب: ${esc(item.requester_id)}</div>
         <h3>طلب اعتماد إجراء</h3><p>${esc(item.reason)}</p>
@@ -179,6 +178,7 @@ async function loadApprovalCenter(){
       return `<article class="dcard mt-10">
         <div class="pct">اعتماد جاهز للتنفيذ · ${esc(item.action_type)} · ${esc(item.approver_id || "")}</div>
         <p>${esc(item.reason)}</p>
+        <pre dir="ltr"><code>${esc(JSON.stringify(payload, null, 2))}</code></pre>
         <div class="hint">البصمة المعتمدة: <code dir="ltr">${esc(item.action_sha256)}</code></div>
         <button class="primary" data-approved-execute="1" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">تنفيذ الإجراء المعتمد</button>
       </article>`;

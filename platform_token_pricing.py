@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_CEILING, InvalidOperation
 from pathlib import Path
 
@@ -38,6 +38,84 @@ def load_rate_card(path=None):
     _decimal(project.get("output_usd_per_million"), "project output tariff")
     return data
 
+
+
+def update_model_rate(*, provider, model, input_usd_per_million,
+                      output_usd_per_million, cached_input_usd_per_million=None,
+                      effective_from=None, path=None):
+    """Append a dated provider-rate revision without rewriting historical periods."""
+    provider = str(provider or "").strip().lower()
+    model = str(model or "").strip()
+    if not provider or len(provider) > 64 or not model or len(model) > 200:
+        raise ValueError("A valid provider and model id are required.")
+    effective = date.fromisoformat(str(effective_from)) if effective_from else date.today()
+    if effective < date.today():
+        raise ValueError("The effective date cannot be in the past.")
+
+    input_price = _decimal(input_usd_per_million, "provider input rate")
+    output_price = _decimal(output_usd_per_million, "provider output rate")
+    cached_price = (
+        _decimal(cached_input_usd_per_million, "cached input rate")
+        if cached_input_usd_per_million not in (None, "") else None
+    )
+
+    config = load_rate_card(path)
+    provider_rows = config.setdefault("providers", {}).setdefault(provider, {})
+    existing = provider_rows.get(model, [])
+    if not isinstance(existing, list):
+        raise ValueError("The existing model rate history is invalid.")
+
+    preserved = []
+    future_starts = []
+    for item in existing:
+        if not isinstance(item, dict):
+            raise ValueError("The existing model rate history is invalid.")
+        start = date.fromisoformat(item["effective_from"])
+        end = date.fromisoformat(item["effective_to"]) if item.get("effective_to") else None
+        if start == effective:
+            continue
+        if start > effective:
+            future_starts.append(start)
+        if start < effective and (end is None or end >= effective):
+            from datetime import timedelta
+            item = dict(item)
+            item["effective_to"] = (effective - timedelta(days=1)).isoformat()
+        preserved.append(item)
+
+    next_start = min(future_starts) if future_starts else None
+    new_rate = {
+        "effective_from": effective.isoformat(),
+        "effective_to": None,
+        "input_usd_per_million": str(input_price),
+        "output_usd_per_million": str(output_price),
+        "source": "platform_admin_manual_rate",
+    }
+    if next_start:
+        from datetime import timedelta
+        new_rate["effective_to"] = (next_start - timedelta(days=1)).isoformat()
+    if cached_price is not None:
+        new_rate["cached_input_usd_per_million"] = str(cached_price)
+
+    history = preserved + [new_rate]
+    history.sort(key=lambda item: item["effective_from"])
+    provider_rows[model] = history
+    config["version"] = "manual-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+    target = Path(path or os.environ.get("MINTORA_TOKEN_PRICING_FILE") or DEFAULT_RATE_CARD)
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        with temp.open("w", encoding="utf-8") as handle:
+            json.dump(config, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temp, target)
+    finally:
+        try:
+            if temp.exists():
+                temp.unlink()
+        except OSError:
+            pass
+    saved = load_rate_card(target)
+    return {"rate_card": saved, "rate": new_rate}
 
 def _select_rate(data, provider, model, on_date):
     provider_rates = data["providers"].get(str(provider).strip().lower(), {})

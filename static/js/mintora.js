@@ -107,6 +107,68 @@ async function loadApprovals(){
   }catch(error){ panel.textContent = error.message; }
 }
 
+async function loadCompanyBrain(){
+  const approvedPanel = $("brainApprovedList");
+  const pendingPanel = $("brainPendingList");
+  if(!approvedPanel || !pendingPanel) return;
+  $("brainPendingPanel").classList.toggle("hidden", !isTenantAdmin());
+  try{
+    const query = $("brainSearch")?.value.trim() || "";
+    const approved = await api("/api/company-brain/entries?status=approved&q=" + encodeURIComponent(query));
+    approvedPanel.innerHTML = (approved.entries || []).map(item => {
+      let tags = [];
+      try{ tags = JSON.parse(item.tags_json || "[]"); }catch(_){}
+      return `<article class="dcard mt-10">
+        <div class="pct">${esc(item.kind)} · ${esc(item.updated_at)}</div>
+        <h3>${esc(item.title)}</h3><p>${esc(item.content)}</p>
+        <div class="hint">${tags.map(esc).join(" · ")}</div>
+        <div class="hint">المصدر: ${esc(item.source_ref || "غير محدد")} · الإصدار ${Number(item.version)}</div>
+      </article>`;
+    }).join("") || '<div class="empty">لا توجد معلومات معتمدة تطابق البحث.</div>';
+    if(isTenantAdmin()){
+      const pending = await api("/api/company-brain/entries?status=pending");
+      pendingPanel.innerHTML = (pending.entries || []).map(item => `
+        <article class="dcard mt-10">
+          <div class="pct">${esc(item.kind)} · ${esc(item.created_at)} · مقدم الطلب: ${esc(item.created_by)}</div>
+          <h3>${esc(item.title)}</h3><p>${esc(item.content)}</p>
+          <div class="hint">بصمة المحتوى: <code dir="ltr">${esc(item.content_sha256)}</code></div>
+          <div class="actions">
+            <button class="primary" data-brain-decision="approve" data-brain-id="${esc(item.entry_id)}" data-brain-version="${Number(item.version)}" data-brain-sha="${esc(item.content_sha256)}">اعتماد وإضافته للذاكرة</button>
+            <button class="danger" data-brain-decision="reject" data-brain-id="${esc(item.entry_id)}" data-brain-version="${Number(item.version)}" data-brain-sha="${esc(item.content_sha256)}">رفض</button>
+          </div>
+        </article>`).join("") || '<div class="empty">لا توجد معلومات تنتظر الاعتماد.</div>';
+    }
+  }catch(error){
+    approvedPanel.textContent = error.message;
+    if(pendingPanel) pendingPanel.textContent = error.message;
+  }
+}
+
+async function loadApprovalCenter(){
+  const panel = $("approvalCenterList");
+  if(!panel) return;
+  const admin = isTenantAdmin();
+  panel.closest(".panel")?.classList.toggle("hidden", !admin);
+  if(!admin) return;
+  try{
+    const data = await api("/api/approval-center/requests?status=pending");
+    panel.innerHTML = (data.requests || []).map(item => {
+      let payload = {};
+      try{ payload = JSON.parse(item.action_payload_json || "{}"); }catch(_){}
+      return `<article class="dcard mt-10">
+        <div class="pct">${esc(item.action_type)} · ${esc(item.created_at)} · مقدم الطلب: ${esc(item.requester_id)}</div>
+        <h3>طلب اعتماد إجراء</h3><p>${esc(item.reason)}</p>
+        <pre dir="ltr"><code>${esc(JSON.stringify(payload, null, 2))}</code></pre>
+        <div class="hint">تنتهي الصلاحية: ${esc(item.expires_at)} · بصمة الإجراء: <code dir="ltr">${esc(item.action_sha256)}</code></div>
+        <div class="actions">
+          <button class="primary" data-generic-approval="approve" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">اعتماد</button>
+          <button class="danger" data-generic-approval="reject" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">رفض</button>
+        </div>
+      </article>`;
+    }).join("") || '<div class="empty">لا توجد طلبات اعتماد عامة معلّقة.</div>';
+  }catch(error){ panel.textContent = error.message; }
+}
+
 async function loadGmailAccounts(){
   const panel = $("gmailAccountsPanel");
   if(!panel) return;
@@ -1348,7 +1410,8 @@ function switchPage(name){
   if(name === "image-studio") loadImageStudioModels();
   if(name === "voice") loadVoice();
   if(name === "mail") loadGmailInbox();
-  if(name === "approvals") loadApprovals();
+  if(name === "approvals"){ loadApprovals(); loadApprovalCenter(); }
+  if(name === "company-brain") loadCompanyBrain();
   document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === name));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === name));
   const btn = document.querySelector(`[data-page="${name}"]`);
@@ -1733,6 +1796,82 @@ $("loginForm").addEventListener("submit", async e => {
 });
 
 $("refreshApprovalsBtn").addEventListener("click", loadApprovals);
+$("approvalCenterRefreshBtn")?.addEventListener("click", loadApprovalCenter);
+$("brainRefreshBtn")?.addEventListener("click", loadCompanyBrain);
+$("brainSearch")?.addEventListener("input", () => {
+  clearTimeout(window.__mintoraBrainSearchTimer);
+  window.__mintoraBrainSearchTimer = setTimeout(loadCompanyBrain, 250);
+});
+$("brainSubmitBtn")?.addEventListener("click", async () => {
+  const button = $("brainSubmitBtn");
+  const payload = {
+    kind: $("brainKind").value, title: $("brainTitle").value.trim(),
+    content: $("brainContent").value.trim(), source_ref: $("brainSource").value.trim() || null,
+    tags: $("brainTags").value.split(",").map(value => value.trim()).filter(Boolean)
+  };
+  if(!payload.title || !payload.content){ notify("اكتب عنوان المعلومة ومحتواها أولاً."); return; }
+  button.disabled = true;
+  try{
+    await api("/api/company-brain/entries", {method:"POST", body:JSON.stringify(payload)});
+    $("brainTitle").value = ""; $("brainContent").value = ""; $("brainSource").value = ""; $("brainTags").value = "";
+    $("brainStatus").textContent = "تم إرسال المعلومة للمراجعة. لن تستخدمها المكاتب قبل اعتمادها.";
+    notify("تم إرسال المعلومة للمراجعة.");
+    await loadCompanyBrain();
+  }catch(error){ $("brainStatus").textContent = error.message; }
+  finally{ button.disabled = false; }
+});
+$("brainPendingList")?.addEventListener("click", async event => {
+  const button = event.target.closest("[data-brain-decision]");
+  if(!button) return;
+  const decision = button.dataset.brainDecision;
+  if(!confirm(decision === "approve" ? "اعتماد هذه المعلومة وإتاحتها كسياق للمكاتب؟" : "تأكيد رفض هذه المعلومة؟")) return;
+  try{
+    await api("/api/company-brain/entries/" + encodeURIComponent(button.dataset.brainId) + "/decision", {
+      method:"POST", body:JSON.stringify({
+        decision, version:Number(button.dataset.brainVersion),
+        content_sha256:button.dataset.brainSha
+      })
+    });
+    notify(decision === "approve" ? "تم اعتماد المعلومة." : "تم رفض المعلومة.");
+    await loadCompanyBrain();
+  }catch(error){ notify(error.message); }
+});
+$("approvalRequestBtn")?.addEventListener("click", async () => {
+  const button = $("approvalRequestBtn");
+  let payload;
+  try{ payload = JSON.parse($("approvalPayload").value); }
+  catch(_){ notify("تفاصيل الإجراء يجب أن تكون JSON صحيحة."); return; }
+  const actionType = $("approvalActionType").value.trim();
+  const reason = $("approvalReason").value.trim();
+  if(!actionType || !reason || !payload || typeof payload !== "object" || Array.isArray(payload)){
+    notify("أكمل نوع الإجراء وسببه، وأدخل كائن JSON صحيحًا."); return;
+  }
+  button.disabled = true;
+  try{
+    const key = (window.crypto?.randomUUID ? window.crypto.randomUUID() : "req-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+    await api("/api/approval-center/requests", {method:"POST", body:JSON.stringify({
+      action_type:actionType, action_payload:payload, reason, idempotency_key:key
+    })});
+    $("approvalPayload").value = ""; $("approvalReason").value = "";
+    $("approvalCenterStatus").textContent = "تم إرسال الطلب. لن ينفذ الإجراء تلقائيًا بعد الاعتماد.";
+    notify("تم إرسال طلب الاعتماد.");
+    await loadApprovalCenter();
+  }catch(error){ $("approvalCenterStatus").textContent = error.message; }
+  finally{ button.disabled = false; }
+});
+$("approvalCenterList")?.addEventListener("click", async event => {
+  const button = event.target.closest("[data-generic-approval]");
+  if(!button) return;
+  const decision = button.dataset.genericApproval;
+  if(!confirm(decision === "approve" ? "تأكيد اعتماد الإجراء المحدد كما هو موضح؟" : "تأكيد رفض الإجراء المحدد؟")) return;
+  try{
+    await api("/api/approval-center/requests/" + encodeURIComponent(button.dataset.approvalId) + "/decision", {
+      method:"POST", body:JSON.stringify({decision, action_sha256:button.dataset.approvalSha})
+    });
+    notify(decision === "approve" ? "تم تسجيل الاعتماد. لم يتم تنفيذ الإجراء." : "تم تسجيل الرفض.");
+    await loadApprovalCenter();
+  }catch(error){ notify(error.message); }
+});
 $("approvalsList").addEventListener("click", async event => {
   const button = event.target.closest("[data-approval-decision]");
   if(!button) return;

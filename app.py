@@ -442,15 +442,18 @@ def admin_update_tenant_office_subscription(tenant_id, office_id):
                 return jsonify(error="مكتب الامتثال الداخلي محجوز ولا يمكن إلغاء اشتراكه."), 409
             is_active = 1 if status == "active" else 0
             conn.execute("UPDATE offices SET is_active=? WHERE id=?", (is_active, office_id))
-        record_platform_admin_audit(
-            PLATFORM_ADMIN_DB_PATH,
-            admin_id=session.get("platform_admin_id"),
-            action="tenant_office_subscription_" + status,
-            method="PATCH",
-            route=request.path,
-            status_code=200,
-            request_id=request.headers.get("X-Request-ID") or uuid.uuid4().hex,
-        )
+        try:
+            record_platform_admin_audit(
+                PLATFORM_ADMIN_DB_PATH,
+                admin_id=session.get("platform_admin_id"),
+                action="tenant_office_subscription_" + status,
+                method="PATCH",
+                route=request.path,
+                status_code=200,
+                request_id=request.headers.get("X-Request-ID") or uuid.uuid4().hex,
+            )
+        except sqlite3.Error:
+            app.logger.exception("Office subscription changed but platform audit append failed")
         return jsonify(ok=True, tenant_id=tenant_id, office_id=office_id,
                        status=status, is_active=bool(is_active),
                        historical_tasks_preserved=True, wallet_unchanged=True)

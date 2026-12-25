@@ -65,6 +65,28 @@ def update_model_rate(*, provider, model, input_usd_per_million,
     if not isinstance(existing, list):
         raise ValueError("The existing model rate history is invalid.")
 
+    active_templates = []
+    prior_templates = []
+    for item in existing:
+        if not isinstance(item, dict):
+            raise ValueError("The existing model rate history is invalid.")
+        start = date.fromisoformat(item["effective_from"])
+        end = date.fromisoformat(item["effective_to"]) if item.get("effective_to") else None
+        if start <= effective:
+            prior_templates.append((start, item))
+        if start <= effective and (end is None or effective <= end):
+            active_templates.append(item)
+    template = dict(active_templates[0] if active_templates else (
+        max(prior_templates, key=lambda pair: pair[0])[1] if prior_templates else {}
+    ))
+    preserved_metadata = {
+        key: value for key, value in template.items()
+        if key not in {
+            "effective_from", "effective_to", "input_usd_per_million",
+            "cached_input_usd_per_million", "output_usd_per_million", "source",
+        }
+    }
+
     preserved = []
     future_starts = []
     for item in existing:
@@ -83,6 +105,7 @@ def update_model_rate(*, provider, model, input_usd_per_million,
 
     next_start = min(future_starts) if future_starts else None
     new_rate = {
+        **preserved_metadata,
         "effective_from": effective.isoformat(),
         "effective_to": None,
         "input_usd_per_million": str(input_price),

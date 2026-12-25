@@ -284,6 +284,7 @@ def test_approved_action_can_be_claimed_only_once_under_concurrency(tmp_path):
         conn, request["approval_id"], approve=True, actor_id="owner-1",
         actor_role="owner", expected_action_sha256=request["action_sha256"],
     )
+    conn.commit()
     conn.close()
 
     outcomes = []

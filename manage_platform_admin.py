@@ -1,7 +1,7 @@
 """Rotate the isolated Mintora platform-admin password without printing or storing it in plaintext.
 
 Usage:
-  python manage_platform_admin.py reset --username admin
+  python manage_platform_admin.py bootstrap --username platform-admin\n  python manage_platform_admin.py reset --username platform-admin
 """
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ from pathlib import Path
 
 from werkzeug.security import generate_password_hash
 
-from platform_admin_store import init_platform_admin_db, set_platform_admin_password
+from platform_admin_store import bootstrap_platform_admin, init_platform_admin_db, set_platform_admin_password
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Manage the Mintora platform administrator credential.")
-    parser.add_argument("action", choices=("reset",))
+    parser.add_argument("action", choices=("bootstrap", "reset"))
     parser.add_argument("--username", required=True)
     parser.add_argument("--db", default=os.environ.get(
         "MINTORA_PLATFORM_ADMIN_DB_PATH",
@@ -30,6 +30,11 @@ def main() -> int:
     if password != confirm:
         parser.error("Passwords do not match.")
     try:
+        if args.action == "bootstrap":
+            created = bootstrap_platform_admin(args.db, args.username, password)
+            print("Platform administrator created in the isolated admin database.")
+            print("Save the username securely; the password is stored only as a one-way hash.")
+            return 0
         changed = set_platform_admin_password(args.db, args.username, password)
     except ValueError as exc:
         parser.error(str(exc))

@@ -204,6 +204,17 @@ def record_platform_admin_audit(path: str, *, admin_id: str | None, action: str,
         )
 
 
+def list_platform_admin_audit(path: str, limit: int = 100) -> list[dict]:
+    safe_limit = max(1, min(int(limit), 500))
+    with _connect(path) as conn:
+        rows = conn.execute(
+            """SELECT id,admin_id,action,method,path,status_code,request_id,created_at
+               FROM platform_admin_audit ORDER BY id DESC LIMIT ?""",
+            (safe_limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def sync_platform_directory(path: str, tenants: list[dict]) -> None:
     """Refresh a compact, non-secret read model; source-of-truth data stays in tenant DBs."""
     stamp = _now()

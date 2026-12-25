@@ -52,6 +52,11 @@ from openrouter_quota import reserve_daily_free_request, transition_daily_free_r
 
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
+from platform_admin_store import (
+    init_platform_admin_db, authenticate_platform_admin,
+    validate_platform_admin_session, list_platform_admins,
+    record_platform_admin_audit, sync_platform_directory, platform_directory_snapshot,
+)
 from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
     validate_user_session, active_tenant_db_paths, suspend_tenant,
@@ -98,6 +103,8 @@ app.config.update(
 )
 TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants")
 TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH") or os.path.join(TENANT_DATA_DIR, "registry.sqlite3")
+PLATFORM_ADMIN_DB_PATH = os.environ.get("MINTORA_PLATFORM_ADMIN_DB_PATH") or os.path.join(SANDBOX_ROOT or os.path.dirname(os.path.abspath(__file__)), "platform_admin.sqlite3")
+init_platform_admin_db(PLATFORM_ADMIN_DB_PATH, app.config["ADMIN_USERNAME"], app.config["ADMIN_PASSWORD_HASH"])
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
 _EXPECTED_PIPELINE_FAILURE = ContextVar("mintora_expected_pipeline_failure", default=False)
 init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
@@ -136,6 +143,19 @@ def require_office_admin():
 def audit_api_request(response):
     """Record authenticated API operations without persisting request bodies or secrets."""
     if not request.path.startswith("/api/") or not session.get("mintora_authenticated"):
+        return response
+    if session.get("platform_admin_id"):
+        try:
+            record_platform_admin_audit(
+                PLATFORM_ADMIN_DB_PATH, admin_id=session.get("platform_admin_id"),
+                action="api_request", method=request.method, route=request.path,
+                status_code=response.status_code,
+                request_id=str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128],
+            )
+            response.headers["X-Mintora-Admin-Audit-Status"] = "recorded"
+        except Exception:
+            app.logger.exception("تعذر تسجيل حدث إدارة المنصة للمسار %s", request.path)
+            response.headers["X-Mintora-Admin-Audit-Status"] = "failed"
         return response
     try:
         from compliance_audit import append_request_event
@@ -185,6 +205,13 @@ def require_owner_session():
     if not session.get("mintora_authenticated"):
         return jsonify(error="يلزم تسجيل الدخول أولاً.", code="authentication_required"), 401
     tenant_id = session.get("tenant_id")
+    if tenant_id == "legacy" and session.get("platform_admin_id"):
+        if not validate_platform_admin_session(
+            PLATFORM_ADMIN_DB_PATH, session.get("platform_admin_id"),
+            session.get("platform_admin_token_version", -1),
+        ):
+            session.clear()
+            return jsonify(error="حساب إدارة المنصة غير نشط أو انتهت صلاحيته. سجّل الدخول مرة أخرى.", code="platform_admin_inactive"), 401
     if tenant_id != "legacy":
         if not validate_user_session(
             TENANT_REGISTRY_PATH, tenant_id, session.get("tenant_user_id"),
@@ -213,6 +240,11 @@ def sandbox_status_api():
 @app.route("/api/auth/session", methods=["GET"])
 def auth_session():
     authenticated = bool(session.get("mintora_authenticated"))
+    if authenticated and session.get("tenant_id") == "legacy" and session.get("platform_admin_id"):
+        authenticated = validate_platform_admin_session(
+            PLATFORM_ADMIN_DB_PATH, session.get("platform_admin_id"),
+            session.get("platform_admin_token_version", -1),
+        )
     if authenticated and session.get("tenant_id") != "legacy":
         authenticated = validate_user_session(
             TENANT_REGISTRY_PATH, session.get("tenant_id"),
@@ -249,16 +281,15 @@ def auth_login():
     data = request.get_json(silent=True) or {}
     username = str(data.get("username") or "").strip()
     password = str(data.get("password") or "")
-    password_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
     address = request.remote_addr or "unknown"
     if login_is_blocked(address):
         record_failed_login_audit(username, 429)
         return jsonify(error="محاولات دخول كثيرة لهذا الحساب. انتظر 15 دقيقة ثم حاول مرة أخرى.", code="login_rate_limited"), 429
+    platform_admin = authenticate_platform_admin(PLATFORM_ADMIN_DB_PATH, username, password)
     account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
-    legacy_valid = bool(password_hash) and username == app.config["ADMIN_USERNAME"] and check_password_hash(password_hash, password)
-    if not account and not password_hash and username == app.config["ADMIN_USERNAME"]:
-        return jsonify(error="إعداد كلمة مرور المدير غير مكتمل. اضبط MINTORA_ADMIN_PASSWORD_HASH على السيرفر.", code="auth_not_configured"), 503
-    if not account and not legacy_valid:
+    if not account and not platform_admin:
+        if username == app.config["ADMIN_USERNAME"] and not list_platform_admins(PLATFORM_ADMIN_DB_PATH):
+            return jsonify(error="إعداد حساب إدارة المنصة غير مكتمل. اضبط MINTORA_ADMIN_USERNAME و MINTORA_ADMIN_PASSWORD_HASH على السيرفر لإتمام التهيئة الأولى.", code="auth_not_configured"), 503
         if not record_login_failure(address):
             return jsonify(error="تعذر التحقق من حماية تسجيل الدخول. حاول لاحقاً.", code="login_protection_unavailable"), 503
         record_failed_login_audit(username, 401)
@@ -268,7 +299,13 @@ def auth_login():
     session.permanent = True
     session["mintora_authenticated"] = True
     session["mintora_csrf"] = token_urlsafe(32)
-    if account:
+    if platform_admin:
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
+        session["tenant_email"] = platform_admin["username"]
+        session["platform_admin_id"] = platform_admin["id"]
+        session["platform_admin_token_version"] = platform_admin["token_version"]
+    else:
         session["tenant_id"] = account["tenant_id"]
         session["tenant_user_id"] = account["user_id"]
         session["tenant_role"] = account["role"]
@@ -277,12 +314,7 @@ def auth_login():
         session["tenant_token_version"] = account["token_version"]
         session["tenant_email"] = account["email"]
         session["tenant_name"] = account["tenant_name"]
-    else:
-        session["tenant_id"] = "legacy"
-        session["tenant_role"] = "superadmin"
-        session["tenant_email"] = username
     return jsonify(ok=True, authenticated=True, csrf_token=session["mintora_csrf"])
-
 
 @app.route("/api/admin/tenants", methods=["POST"])
 def admin_create_tenant():
@@ -447,6 +479,8 @@ PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.
 WALLET_DB_PATH = os.environ.get("MINTORA_WALLET_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_wallet.sqlite3")
 app.register_blueprint(create_platform_usage_blueprint(
     usage_db_path=PLATFORM_USAGE_DB_PATH,
+    platform_admin_db_path=PLATFORM_ADMIN_DB_PATH,
+    tenant_directory_loader=lambda: build_platform_directory(),
     tenant_registry_path=TENANT_REGISTRY_PATH,
     tenant_data_dir=TENANT_DATA_DIR,
     legacy_db_path=DB_PATH,
@@ -518,6 +552,39 @@ def db(db_path=None):
     conn.execute("PRAGMA busy_timeout = 15000")
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def build_platform_directory():
+    """Build a bounded, non-secret directory projection from tenant source databases."""
+    tenants = list_tenants(TENANT_REGISTRY_PATH)
+    for tenant in tenants:
+        tenant_id = tenant["id"]
+        tenant["users"] = list_tenant_users(TENANT_REGISTRY_PATH, tenant_id)
+        tenant["offices"] = []
+        tenant_db_path = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
+        if tenant_db_path:
+            try:
+                with db(tenant_db_path) as conn:
+                    tenant["offices"] = [dict(row) for row in conn.execute(
+                        "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
+                    ).fetchall()]
+            except sqlite3.Error:
+                app.logger.exception("تعذر قراءة مكاتب العميل %s في عرض الإدارة", tenant_id)
+        tenant["office_count"] = len(tenant["offices"])
+    legacy_offices = []
+    try:
+        with db(DB_PATH) as conn:
+            legacy_offices = [dict(row) for row in conn.execute(
+                "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
+            ).fetchall()]
+    except sqlite3.Error:
+        app.logger.exception("تعذر قراءة مكاتب منصة Mintora")
+    tenants.append({
+        "id": "legacy", "name": "إدارة منصة Mintora", "status": "active",
+        "created_at": "", "user_count": 0, "office_count": len(legacy_offices),
+        "users": [], "offices": legacy_offices,
+    })
+    return tenants
 
 
 @app.route("/api/gmail/oauth/start", methods=["POST"])

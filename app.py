@@ -2432,7 +2432,7 @@ def openrouter_model_catalog():
     platform_admin = session.get("tenant_id") == "legacy" and session.get("tenant_role") == "superadmin"
     if not platform_admin:
         # Provider-free models stay in the platform review catalog until the GM sets Mintora rates.
-        models = [item for item in models if not item.get("free")]
+        models = [item for item in models if not item.get("free") and item.get("request_mode") == "text_only"]
     retrieved_at = models[0].get("pricing_retrieved_at") if models else None
     return jsonify(
         provider="openrouter",
@@ -2470,11 +2470,11 @@ def platform_free_model_review_catalog():
         tier = classify_free_model(model, label)
         gemini_rows.append({
             "provider": "gemini", "model": model, "label": label,
-            "free": True, "gift_mode": "daily_gift_eligible",
+            "free": True, "gift_mode": "daily_gift_planned",
             "provider_cost_usd_per_million": None,
             "mintora_price_configured": False,
             "review_status": "awaiting_platform_review",
-            "request_mode": "text_and_files",
+            "request_mode": "text_and_files", "execution_enabled": False,
             **tier,
         })
     rows = openrouter_rows + gemini_rows

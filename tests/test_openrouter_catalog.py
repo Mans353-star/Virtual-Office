@@ -44,13 +44,16 @@ def test_free_openrouter_model_includes_review_tier_but_zero_provider_price():
     assert model["pricing"]["prompt_usd_per_million"] == 0
     assert model["pricing_is_mintora_tariff"] is False
 
-def test_normalize_openrouter_model_rejects_missing_prices_and_non_text_outputs():
+def test_normalize_openrouter_model_rejects_missing_prices_but_keeps_non_text_for_admin_review():
     assert normalize_model({"id": "x/y", "pricing": {"prompt": "0"}}) is None
-    assert normalize_model({
+    model = normalize_model({
         "id": "x/image",
         "architecture": {"output_modalities": ["image"]},
         "pricing": {"prompt": "0", "completion": "0"},
-    }) is None
+    })
+    assert model["free"] is True
+    assert model["request_mode"] == "unsupported"
+    assert model["execution_enabled"] is False
 
 
 def test_fetch_openrouter_catalog_filters_and_sorts_free_first():

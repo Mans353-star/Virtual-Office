@@ -248,7 +248,9 @@ def test_manual_rate_update_preserves_prior_effective_period_and_future_rate(tmp
         "project_tokens": {"input_usd_per_million": "2.4", "output_usd_per_million": "12"},
         "providers": {"gemini": {"gemini-test": [
             {"effective_from": "2026-01-01", "effective_to": None,
-             "input_usd_per_million": "1", "output_usd_per_million": "2"}
+             "input_usd_per_million": "1", "output_usd_per_million": "2",
+             "input_threshold_tokens": 100000,
+             "over_threshold": {"input_usd_per_million": "3", "output_usd_per_million": "4"}}
         ]}}
     }), encoding="utf-8")
     result = update_model_rate(
@@ -262,6 +264,8 @@ def test_manual_rate_update_preserves_prior_effective_period_and_future_rate(tmp
     assert rates[1]["input_usd_per_million"] == "0.5"
     assert rates[1]["cached_input_usd_per_million"] == "0.1"
     assert rates[1]["source"] == "platform_admin_manual_rate"
+    assert rates[1]["input_threshold_tokens"] == 100000
+    assert rates[1]["over_threshold"]["input_usd_per_million"] == "3"
 
 
 def test_manual_rate_update_rejects_past_effective_date(tmp_path):

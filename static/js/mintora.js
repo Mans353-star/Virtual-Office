@@ -438,7 +438,7 @@ function renderPlatformDirectory(){
         ${tenantUsers.length ? tenantUsers.map(user => `<div class="pct row row--spread-wrap"><span>${esc(user.email)} — ${esc(user.role)}</span><span class="pill">${esc(user.status)}</span></div>`).join("") : '<div class="empty">لا توجد حسابات مستخدمين مسجلة.</div>'}
       </details>
       <details class="mt-8"><summary class="pct cursor-pointer">المكاتب (${tenantOffices.length})</summary>
-        ${tenantOffices.length ? tenantOffices.map(office => `<div class="pct"><strong>${esc(office.specialty)}</strong> <span class="hint" dir="ltr">${esc(office.slug)}</span><div class="hint" dir="ltr">${esc(office.provider || "—")} / ${esc(office.model || "—")}</div></div>`).join("") : '<div class="empty">لا توجد مكاتب مسجلة في هذه المساحة.</div>'}
+        ${tenantOffices.length ? tenantOffices.map(office => { const active = Number(office.is_active ?? 1) === 1; const reserved = office.slug === "platform_compliance"; const action = active ? "cancelled" : "active"; return '<div class="pct row row--spread-wrap"><div><strong>'+esc(office.specialty)+'</strong> <span class="hint" dir="ltr">'+esc(office.slug)+'</span><div class="hint" dir="ltr">'+esc(office.provider || "—")+' / '+esc(office.model || "—")+'</div><span class="pill '+(active ? "on" : "off")+'">'+(active ? "اشتراك مفعّل" : "الاشتراك ملغي")+'</span></div>'+(reserved ? '<span class="hint">مكتب داخلي محجوز</span>' : '<button type="button" class="'+(active ? "danger" : "secondary")+'" data-platform-office-subscription="'+esc(id)+'" data-office-id="'+Number(office.office_id || office.id)+'" data-next-status="'+action+'">'+(active ? "إلغاء الاشتراك" : "إعادة التفعيل")+'</button>')+'</div>'; }).join("") : '<div class="empty">لا توجد مكاتب مسجلة في هذه المساحة.</div>'}
       </details>
     </article>`;
   }).join("") || '<div class="empty">لا توجد حسابات مسجلة حتى الآن.</div>';
@@ -465,6 +465,7 @@ function renderPlatformUsage(){
     const width=760, height=230, left=54, right=18, top=18, bottom=38;
     const values=rows.flatMap(row=>[Number(row.platform_total_units||0),Number(row.customers_total_units||0)]);
     const max=Math.max(1,...values);
+    const allZero=values.length>0 && values.every(value=>value===0);
     const x=i=>left+(rows.length<=1?0:i*(width-left-right)/(rows.length-1));
     const y=v=>top+(height-top-bottom)*(1-v/max);
     const points=key=>rows.map((row,i)=>x(i).toFixed(1)+","+y(row[key]||0).toFixed(1)).join(" ");
@@ -479,7 +480,7 @@ function renderPlatformUsage(){
       '<text class="usage-chart-tick" x="8" y="'+(top+4)+'">'+number(max)+'</text>'+
       '<text class="usage-chart-tick" x="8" y="'+(height-bottom)+'">0</text>'+
       indices.map(i=>'<text class="usage-chart-label" text-anchor="middle" x="'+x(i)+'" y="'+(height-10)+'">'+rows[i].period+'</text>').join("")+
-      '</svg></div><p class="hint">إجمالي الإدخال والإخراج من توكنز المزوّد، وليس وحدات Mintora.</p></section>';
+      '</svg></div><p class="hint">'+(allZero?'لا يوجد استهلاك مسجل في هذه الفترة؛ الخط ثابت عند الصفر. ':'')+'إجمالي الإدخال والإخراج من توكنز المزوّد، وليس وحدات Mintora.</p></section>';
   };
   const customers=data.customers||[], daily=data.daily||[], monthly=data.monthly||[];
   const totalInput=customers.reduce((sum,row)=>sum+Number(row.input_units||0),0);
@@ -1402,6 +1403,23 @@ if($("platformDirectoryRefreshBtn")) $("platformDirectoryRefreshBtn").addEventLi
   }catch(error){ notify(error.message); }
 });
 if($("platformDirectoryList")) $("platformDirectoryList").addEventListener("click", async event => {
+  const officeButton = event.target.closest("[data-platform-office-subscription]");
+  if(officeButton){
+    const tenantId = officeButton.dataset.platformOfficeSubscription;
+    const officeId = Number(officeButton.dataset.officeId);
+    const status = officeButton.dataset.nextStatus;
+    const label = status === "cancelled" ? "إلغاء اشتراك هذا المكتب" : "إعادة تفعيل اشتراك هذا المكتب";
+    if(!Number.isInteger(officeId) || officeId <= 0) return;
+    if(!window.confirm(label + "؟ سيتم الاحتفاظ بمهام المكتب وسجلاته، ولن يتم تعديل المحفظة.")) return;
+    try{
+      await api("/api/admin/tenants/" + encodeURIComponent(tenantId) + "/offices/" + officeId + "/subscription", {
+        method:"PATCH", body:JSON.stringify({status}),
+      });
+      notify(status === "cancelled" ? "تم إلغاء اشتراك المكتب مع الاحتفاظ ببياناته." : "تمت إعادة تفعيل اشتراك المكتب.");
+      await loadAll();
+    }catch(error){ notify(error.message); }
+    return;
+  }
   const button = event.target.closest("[data-platform-tenant-status]");
   if(!button) return;
   const tenantId = button.dataset.platformTenantStatus;

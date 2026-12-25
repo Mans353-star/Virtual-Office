@@ -16,7 +16,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 
 from platform_usage_ledger import month_summary, create_month_archive
 from platform_admin_store import (
-    list_platform_admins, sync_platform_directory, platform_directory_snapshot,
+    list_platform_admins, list_platform_admin_audit, sync_platform_directory, platform_directory_snapshot,
 )
 
 
@@ -67,6 +67,19 @@ def create_platform_usage_blueprint(
         response = jsonify(administrators=list_platform_admins(platform_admin_db_path))
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @bp.route("/api/admin/audit", methods=["GET"])
+    def admin_audit():
+        denial = denied()
+        if denial:
+            return denial
+        try:
+            limit = request.args.get("limit", 100, type=int)
+            response = jsonify(events=list_platform_admin_audit(platform_admin_db_path, limit))
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except (TypeError, ValueError):
+            return jsonify(error="عدد سجلات التدقيق المطلوب غير صالح."), 400
 
     @bp.route("/api/admin/overview", methods=["GET"])
     def admin_overview():

@@ -235,6 +235,51 @@ def test_all_gemini_priced_models_have_a_rate_card_entry():
     assert all(model in card["providers"]["gemini"] for model in GEMINI_PRICED_MODELS)
 
 
+
+def test_manual_rate_update_preserves_prior_effective_period_and_future_rate(tmp_path):
+    import json
+    from platform_token_pricing import update_model_rate
+
+    path = tmp_path / "rates.json"
+    path.write_text(json.dumps({
+        "version": "v1", "currency": "USD",
+        "project_tokens": {"input_usd_per_million": "2.4", "output_usd_per_million": "12"},
+        "providers": {"gemini": {"gemini-test": [
+            {"effective_from": "2026-01-01", "effective_to": None,
+             "input_usd_per_million": "1", "output_usd_per_million": "2"}
+        ]}}
+    }), encoding="utf-8")
+    result = update_model_rate(
+        provider="gemini", model="gemini-test",
+        input_usd_per_million="0.5", cached_input_usd_per_million="0.1",
+        output_usd_per_million="1.5", effective_from="2026-12-25", path=path,
+    )
+    rates = result["rate_card"]["providers"]["gemini"]["gemini-test"]
+    assert len(rates) == 2
+    assert rates[0]["effective_to"] == "2026-12-24"
+    assert rates[1]["input_usd_per_million"] == "0.5"
+    assert rates[1]["cached_input_usd_per_million"] == "0.1"
+    assert rates[1]["source"] == "platform_admin_manual_rate"
+
+
+def test_manual_rate_update_rejects_past_effective_date(tmp_path):
+    import json
+    from datetime import date, timedelta
+    from platform_token_pricing import update_model_rate
+
+    path = tmp_path / "rates.json"
+    path.write_text(json.dumps({
+        "version": "v1", "currency": "USD",
+        "project_tokens": {"input_usd_per_million": "2.4", "output_usd_per_million": "12"},
+        "providers": {}
+    }), encoding="utf-8")
+    with pytest.raises(ValueError, match="past"):
+        update_model_rate(
+            provider="gemini", model="gemini-test",
+            input_usd_per_million="1", output_usd_per_million="2",
+            effective_from=(date.today() - timedelta(days=1)).isoformat(), path=path,
+        )
+
 def test_private_package_quote_adds_fixed_twenty_percent_without_reference_conversion():
     from platform_token_pricing import calculate_private_package_price
 

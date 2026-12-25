@@ -1,6 +1,6 @@
 /* ===== هوية MINTORA: ثيمين (فاتح = ذهبي/كريمي، داكن = ذهبي/أسود). تتبدّل من الإعدادات ===== */
-:root,[data-theme="light"]{--bg:#F7EFE2;--surface:#FFFBF3;--side:#EFE3CC;--side-ink:#4A3512;--side-hover:#E4D3B0;--accent:#C9953F;--accent2:#E3B561;--accent-ink:#2B1D08;--ink:#2B2012;--muted:#7A6A4F;--line:#E6D6B8;--soft:#F0E2C6;--soft-ink:#6B4E1A;--blue:#DCEAF7;--blue-ink:#1F5A8E;--sec:#EADBBF;--sec-ink:#4A3512;--danger:#FBE3DC;--danger-ink:#9A2B14;--input:#FFFFFF;--bar:#EADBBF;--brand:#B8862F;--tag:#D9731A;--toast:#2B2012;--toast-ink:#FFF6E3;--login:linear-gradient(135deg,#F7EFE2,#EBDDC0 55%,#E3C98F);--shadow:0 10px 30px #7a5a1a22;--sub:#F8F1E3}
-[data-theme="dark"]{--bg:#05070C;--surface:#0E131C;--side:#090C12;--side-ink:#D9C9A5;--side-hover:#1A2130;--accent:#D9B25F;--accent2:#F0CF86;--accent-ink:#1A1204;--ink:#F1E6CF;--muted:#9A917C;--line:#2A2A28;--soft:#1A2130;--soft-ink:#D9B25F;--blue:#12263A;--blue-ink:#8CC6F5;--sec:#1A2130;--sec-ink:#E8DCC0;--danger:#3A1512;--danger-ink:#FFA593;--input:#0A0E15;--bar:#1A2130;--brand:#D9B25F;--tag:#C9A55A;--toast:#D9B25F;--toast-ink:#1A1204;--login:radial-gradient(ellipse at 30% 20%,#17202e,#05070C 65%);--shadow:0 10px 30px #000a;--sub:#0A0E15}
+:root,[data-theme="light"]{--bg:#F6F7F6;--surface:#FFFFFF;--side:#EEF1EE;--side-ink:#202722;--side-hover:#E5EEE8;--accent:#19BD62;--accent2:#1ED760;--accent-ink:#082413;--ink:#171A18;--muted:#777E79;--line:#E9ECE9;--soft:#F0F2F0;--soft-ink:#315B41;--blue:#E7F1EB;--blue-ink:#1E6B3D;--sec:#F0F2F0;--sec-ink:#252A26;--danger:#FAE8E8;--danger-ink:#A83232;--input:#FFFFFF;--bar:#E8ECE8;--brand:#159B4E;--tag:#5E7566;--toast:#101810;--toast-ink:#FFFFFF;--login:linear-gradient(135deg,#F6F7F6,#EEF3EF 60%,#E5EEE8);--shadow:0 10px 30px #15291b12;--sub:#F8FAF8}
+[data-theme="dark"]{--bg:#000000;--surface:#0B0B0B;--side:#080B09;--side-ink:#E5EAE6;--side-hover:#171F1A;--accent:#1ED760;--accent2:#19BD62;--accent-ink:#07150C;--ink:#FFFFFF;--muted:#C2C2C2;--line:#292929;--soft:#171F1A;--soft-ink:#8AEEA8;--blue:#14251B;--blue-ink:#9CEAB5;--sec:#171717;--sec-ink:#E8EDE9;--danger:#3A1717;--danger-ink:#FF9A9A;--input:#101010;--bar:#202820;--brand:#1ED760;--tag:#9CEAB5;--toast:#1ED760;--toast-ink:#07150C;--login:radial-gradient(ellipse at 30% 20%,#15251B,#000000 68%);--shadow:0 10px 30px #000A;--sub:#101410}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,"Segoe UI",sans-serif;transition:background .2s,color .2s}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -109,11 +109,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 @media(max-width:760px){.shell{display:flex;flex-direction:column}.sidebar{width:100%;border-inline-end:0;border-bottom:1px solid var(--line);padding:14px;gap:13px}.brand{min-height:50px}.nav{display:flex;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.nav button{white-space:nowrap;flex:0 0 auto;min-height:40px}.nav button:hover{transform:none}.side-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0}.side-actions #logoutBtn{grid-column:1/-1}.workspace{width:100%;padding:12px}.topbar{align-items:flex-start;flex-direction:column;padding:15px;gap:12px}.topbar-actions{width:100%;justify-content:flex-end;flex-wrap:wrap}.topbar h1{font-size:19px}}
 @media(max-width:420px){.brand img{height:45px}.brand b{font-size:15px}.brand small{font-size:8px}.theme-toggle-label{display:none}.topbar-actions{justify-content:space-between}}
 
-/* Login-only logo sizing: keep the full brand image clear and separate from the text below. */
-.login-card .brand-big{display:grid;justify-items:center;gap:10px;margin-bottom:18px}
-.login-card .brand-big img{height:156px;width:auto;max-width:min(100%,280px);object-fit:contain}
-.login-card .brand-big b{font-size:27px;line-height:1.2;letter-spacing:.12em}
-.login-card .brand-big small{font-size:12px;line-height:1.5;text-align:center}
+/* Compact login identity inspired by the green, black, white and gray product UI. */
+.login-card .brand-big{display:flex;align-items:center;justify-content:center;gap:11px;margin-bottom:20px;min-height:52px}
+.login-card .brand-big img{height:42px;width:auto;max-width:58px;object-fit:contain}
+.login-card .brand-big b{font-size:19px;line-height:1.2;letter-spacing:.06em;color:var(--brand)}
+.login-card .brand-big small{font-size:9px;line-height:1.4;text-align:left;color:var(--muted)}
 /* Sidebar identity: show the emblem larger, with one clean text label beside it. */
 .sidebar .brand{direction:ltr;justify-content:flex-start;align-items:center;gap:12px;min-height:82px;padding:6px 2px;overflow:hidden}
 .sidebar .brand-mark{display:block;position:relative;flex:0 0 76px;width:76px;height:76px;overflow:hidden;border:1px solid var(--line);background:var(--surface);border-radius:10px}

@@ -43,7 +43,7 @@ def tenant_environment(tmp_path, monkeypatch):
     monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate-limits.sqlite3"))
     mintora_tenants.init_registry(mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR)
     mintora_app.app.config.update(
-        SECRET_KEY="tenant-isolation-test-secret",
+        SECRET_KEY="tenant-isolation-test-secret-" + "x" * 24,
         ADMIN_USERNAME="admin",
         ADMIN_PASSWORD_HASH=generate_password_hash("legacy-admin-password"),
         TESTING=False,

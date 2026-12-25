@@ -14,7 +14,7 @@ import app as mintora_app  # noqa: E402
 import mintora_security  # noqa: E402
 
 
-_PUBLIC_API_PATHS = {"/api/auth/login", "/api/auth/session"}
+_PUBLIC_API_PATHS = {"/api/auth/login", "/api/auth/session", "/api/auth/register"}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _HOST_HEADERS = {"Host": "127.0.0.1"}
 
@@ -116,6 +116,8 @@ def test_all_registered_state_changing_api_methods_require_csrf(api_client):
         headers=_HOST_HEADERS,
     )
     assert login.status_code == 200, login.get_json()
+    register_without_csrf = api_client.post("/api/auth/register", json={}, headers=_HOST_HEADERS)
+    assert register_without_csrf.status_code == 403
 
     for rule in _api_rules():
         path = _rule_url(rule)

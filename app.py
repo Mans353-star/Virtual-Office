@@ -571,31 +571,45 @@ def build_platform_directory():
         tenant_id = tenant["id"]
         tenant["users"] = list_tenant_users(TENANT_REGISTRY_PATH, tenant_id)
         tenant["offices"] = []
-        tenant_db_path = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
-        if tenant_db_path:
-            try:
+        tenant["office_directory_complete"] = False
+        try:
+            with sqlite3.connect(TENANT_REGISTRY_PATH) as registry_conn:
+                registry_row = registry_conn.execute(
+                    "SELECT db_path FROM tenants WHERE id=?", (tenant_id,)
+                ).fetchone()
+            expected_path = os.path.realpath(os.path.join(TENANT_DATA_DIR, tenant_id, "office.db"))
+            tenant_db_path = (
+                os.path.realpath(registry_row[0])
+                if registry_row and os.path.realpath(registry_row[0]) == expected_path
+                else None
+            )
+            if tenant_db_path and os.path.isfile(tenant_db_path):
                 with db(tenant_db_path) as conn:
                     tenant["offices"] = [dict(row) for row in conn.execute(
                         "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
                     ).fetchall()]
-            except sqlite3.Error:
-                app.logger.exception("تعذر قراءة مكاتب العميل %s في عرض الإدارة", tenant_id)
+                tenant["office_directory_complete"] = True
+        except (sqlite3.Error, OSError, ValueError):
+            app.logger.exception("تعذر قراءة مكاتب العميل %s في عرض الإدارة", tenant_id)
         tenant["office_count"] = len(tenant["offices"])
     legacy_offices = []
+    legacy_office_directory_complete = False
     try:
-        with db(DB_PATH) as conn:
-            legacy_offices = [dict(row) for row in conn.execute(
-                "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
-            ).fetchall()]
-    except sqlite3.Error:
+        if os.path.isfile(DB_PATH):
+            with db(DB_PATH) as conn:
+                legacy_offices = [dict(row) for row in conn.execute(
+                    "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
+                ).fetchall()]
+            legacy_office_directory_complete = True
+    except (sqlite3.Error, OSError):
         app.logger.exception("تعذر قراءة مكاتب منصة Mintora")
     tenants.append({
         "id": "legacy", "name": "إدارة منصة Mintora", "status": "active",
         "created_at": "", "user_count": 0, "office_count": len(legacy_offices),
         "users": [], "offices": legacy_offices,
+        "office_directory_complete": legacy_office_directory_complete,
     })
     return tenants
-
 
 @app.route("/api/gmail/oauth/start", methods=["POST"])
 def gmail_oauth_start():

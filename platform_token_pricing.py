@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING, InvalidOperation
 from pathlib import Path
 
@@ -77,7 +77,6 @@ def update_model_rate(*, provider, model, input_usd_per_million,
         if start > effective:
             future_starts.append(start)
         if start < effective and (end is None or end >= effective):
-            from datetime import timedelta
             item = dict(item)
             item["effective_to"] = (effective - timedelta(days=1)).isoformat()
         preserved.append(item)
@@ -91,7 +90,6 @@ def update_model_rate(*, provider, model, input_usd_per_million,
         "source": "platform_admin_manual_rate",
     }
     if next_start:
-        from datetime import timedelta
         new_rate["effective_to"] = (next_start - timedelta(days=1)).isoformat()
     if cached_price is not None:
         new_rate["cached_input_usd_per_million"] = str(cached_price)

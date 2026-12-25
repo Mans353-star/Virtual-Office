@@ -3,22 +3,37 @@ import json
 import app as mintora_app
 
 
-def _login_as(client, role):
-    with client.session_transaction() as session:
+def _login_as(client, role, tenant=None):
+    with client.session_transaction(base_url="http://127.0.0.1") as session:
         session["mintora_authenticated"] = True
         session["mintora_csrf"] = "test-csrf"
-        session["tenant_id"] = "legacy"
+        session["tenant_id"] = tenant["tenant_id"] if tenant else "legacy"
         session["tenant_role"] = role
-        session["tenant_email"] = role + "@mintora.invalid"
+        session["tenant_email"] = (tenant["email"] if tenant else role + "@mintora.invalid")
+        if tenant:
+            session["tenant_user_id"] = tenant["user_id"]
+            session["tenant_token_version"] = 0
+            session["tenant_name"] = tenant["name"]
 
 
 def test_internal_compliance_office_is_visible_only_to_platform_superadmin(tmp_path, monkeypatch):
     monkeypatch.setattr(mintora_app, "DB_PATH", str(tmp_path / "legacy.sqlite3"))
     monkeypatch.setattr(mintora_app, "OFFICES_CONFIG", str(tmp_path / "offices.json"))
     monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(tmp_path / "platform-usage.sqlite3"))
+    from mintora_tenants import init_registry, provision_tenant
+    registry = tmp_path / "registry.sqlite3"
+    tenant_root = tmp_path / "tenants"
+    monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(registry))
+    monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tenant_root))
+    init_registry(str(registry), str(tenant_root))
+    tenant = provision_tenant(
+        str(registry), str(tenant_root), "Compliance Test",
+        "compliance-owner@example.test", "Compliance-Owner-Password-1",
+    )
     mintora_app.init_db()
+    mintora_app.init_db(tenant["db_path"])
     with mintora_app.app.test_client() as client:
-        _login_as(client, "owner")
+        _login_as(client, "owner", tenant)
         response = client.get("/api/offices")
         assert response.status_code == 200
         assert all(item["slug"] != "platform_compliance" for item in response.get_json()["offices"])
@@ -33,7 +48,7 @@ def test_internal_compliance_office_is_visible_only_to_platform_superadmin(tmp_p
         assert office["specialty"] == "مركز الامتثال ومطابقة الاستهلاك"
         admin_profiles = client.get("/api/office-logic/profiles")
         assert any(item["profile_office_id"] == "platform_compliance" for item in admin_profiles.get_json()["profiles"])
-        _login_as(client, "owner")
+        _login_as(client, "owner", tenant)
         assert client.get(f"/api/offices/{office['id']}/logic").status_code == 404
         assert client.get(f"/api/offices/{office['id']}/logic/history").status_code == 404
 

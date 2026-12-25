@@ -28,9 +28,17 @@ def api_client(tmp_path, monkeypatch):
     mintora_app.PLATFORM_ADMIN_DB_PATH = str(tmp_path / "platform-admin.sqlite3")
     mintora_app.app.config["TESTING"] = False
     mintora_tenants.init_registry(mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR)
+    tenant = mintora_tenants.provision_tenant(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR,
+        "Authorization Test", "authorization-owner@example.test",
+        "Authorization-Owner-Password-1",
+    )
+    # Keep direct db() calls in these tests aligned with the authenticated tenant DB.
+    mintora_app.DB_PATH = tenant["db_path"]
     mintora_app.init_platform_admin_db(mintora_app.PLATFORM_ADMIN_DB_PATH)
-    mintora_app.init_db()
+    mintora_app.init_db(tenant["db_path"])
     with mintora_app.app.test_client() as client:
+        client._mintora_test_tenant = tenant
         yield client
     mintora_security.RATE_LIMIT_DB = previous_rate_db
     mintora_app.app.config["TESTING"] = previous_testing
@@ -54,11 +62,17 @@ def test_platform_directory_is_platform_admin_only_and_omits_credentials(api_cli
 
 
 def set_role(client, role):
+    tenant = getattr(client, "_mintora_test_tenant", None)
     with client.session_transaction(base_url="http://127.0.0.1") as current:
         current["mintora_authenticated"] = True
-        current["tenant_id"] = "legacy"
+        current["tenant_id"] = tenant["tenant_id"] if tenant and role != "superadmin" else "legacy"
         current["tenant_role"] = role
         current["mintora_csrf"] = "tenant-admin-csrf"
+        if tenant and role != "superadmin":
+            current["tenant_user_id"] = tenant["user_id"]
+            current["tenant_token_version"] = 0
+            current["tenant_email"] = tenant["email"]
+            current["tenant_name"] = tenant["name"]
 
 
 def test_member_cannot_mutate_offices_hr_reviews_lessons_or_delete_tasks(api_client):
@@ -265,7 +279,7 @@ def test_failed_login_is_audited_without_plaintext_username_or_password(api_clie
         headers={"Host": "127.0.0.1"},
     )
     assert response.status_code == 401
-    with mintora_app.db() as conn:
+    with mintora_app.db(mintora_app.DB_PATH) as conn:
         row = conn.execute(
             """SELECT actor_email,status_code FROM audit_events
                WHERE path='/api/auth/login' ORDER BY id DESC LIMIT 1"""

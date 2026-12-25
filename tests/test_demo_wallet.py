@@ -54,7 +54,7 @@ def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
 ):
     monkeypatch.setenv("MINTORA_ENV", "development")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setenv("MINTORA_DEMO_WALLET_BALANCE", "7500")
     monkeypatch.setenv("MINTORA_DEMO_WALLET_TOPUP", "10000")
     monkeypatch.setenv("MINTORA_DEMO_WALLET_SPENT", "2500")
@@ -66,7 +66,7 @@ def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "demo-tenant-123")
+    _set_demo_session(api_client, "dddddddddddddddddddddddddddddddd")
 
     with caplog.at_level("INFO", logger="app"):
         response = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
@@ -81,7 +81,7 @@ def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
     assert payload["support_email"] == "support@example.test"
     assert "DEMO_WALLET_VISIBLE" in caplog.text
 
-    _set_demo_session(api_client, "another-tenant")
+    _set_demo_session(api_client, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     hidden = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
     assert hidden.status_code == 200
     assert hidden.get_json() == {"enabled": False, "mode": "disabled"}
@@ -90,14 +90,14 @@ def test_demo_wallet_values_are_visible_only_to_configured_demo_tenant(
 def test_demo_wallet_is_never_exposed_in_production(api_client, monkeypatch, tmp_path):
     monkeypatch.setenv("MINTORA_ENV", "production")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
     monkeypatch.setattr(
         mintora_app,
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "demo-tenant-123")
+    _set_demo_session(api_client, "dddddddddddddddddddddddddddddddd")
 
     response = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
 
@@ -111,14 +111,14 @@ def test_demo_wallet_fails_closed_when_environment_is_unspecified(
 ):
     monkeypatch.delenv("MINTORA_ENV", raising=False)
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
     monkeypatch.setattr(
         mintora_app,
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "demo-tenant-123")
+    _set_demo_session(api_client, "dddddddddddddddddddddddddddddddd")
 
     response = api_client.get("/api/wallet/demo", headers={"Host": "127.0.0.1"})
 
@@ -132,7 +132,7 @@ def test_wallet_preflight_returns_customer_visible_estimate_and_confirmation(
 ):
     monkeypatch.setenv("MINTORA_ENV", "development")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setenv("MINTORA_DEMO_WALLET_BALANCE", "7500")
     monkeypatch.setenv("MINTORA_TOKEN_MAX_OUTPUT", "100")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
@@ -141,7 +141,7 @@ def test_wallet_preflight_returns_customer_visible_estimate_and_confirmation(
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "demo-tenant-123")
+    _set_demo_session(api_client, "dddddddddddddddddddddddddddddddd")
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
 
     response = api_client.post(
@@ -178,7 +178,7 @@ def test_wallet_preflight_blocks_unknown_price_and_insufficient_demo_balance(
 ):
     monkeypatch.setenv("MINTORA_ENV", "development")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setenv("MINTORA_DEMO_WALLET_BALANCE", "1")
     monkeypatch.setenv("MINTORA_TOKEN_MAX_OUTPUT", "100")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
@@ -187,7 +187,7 @@ def test_wallet_preflight_blocks_unknown_price_and_insufficient_demo_balance(
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "demo-tenant-123")
+    _set_demo_session(api_client, "dddddddddddddddddddddddddddddddd")
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "wallet-test-csrf"}
 
     response = api_client.post(
@@ -212,14 +212,14 @@ def test_demo_wallet_preflight_is_not_visible_to_another_tenant(
 ):
     monkeypatch.setenv("MINTORA_ENV", "development")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
     monkeypatch.setattr(
         mintora_app,
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "other-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "another-tenant")
+    _set_demo_session(api_client, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     response = api_client.post(
         "/api/wallet/preflight",
         json={"description": "private task", "provider": "gemini"},
@@ -234,14 +234,14 @@ def test_manager_route_cannot_start_demo_task_without_wallet_preflight(
 ):
     monkeypatch.setenv("MINTORA_ENV", "development")
     monkeypatch.setenv("MINTORA_DEMO_MODE", "true")
-    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "demo-tenant-123")
+    monkeypatch.setenv("MINTORA_DEMO_TENANT_ID", "dddddddddddddddddddddddddddddddd")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
     monkeypatch.setattr(
         mintora_app,
         "resolve_tenant_db_path",
         lambda *_args: str(tmp_path / "demo-tenant" / "tenant.db"),
     )
-    _set_demo_session(api_client, "demo-tenant-123")
+    _set_demo_session(api_client, "dddddddddddddddddddddddddddddddd")
     response = api_client.post(
         "/api/manager/route",
         json={"task": "لا تبدأ قبل موافقة المحفظة", "provider": "gemini"},
@@ -444,7 +444,11 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
 
 def test_wallet_is_a_dedicated_page_not_an_operational_office(api_client, monkeypatch, tmp_path):
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
-    _set_demo_session(api_client, "legacy")
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path",
+        lambda *_args: str(tmp_path / "wallet-page-tenant" / "tenant.db"),
+    )
+    _set_demo_session(api_client, "ffffffffffffffffffffffffffffffff")
     page = api_client.get("/", headers={"Host": "127.0.0.1"})
     offices = api_client.get("/api/offices", headers={"Host": "127.0.0.1"})
     assert page.status_code == 200

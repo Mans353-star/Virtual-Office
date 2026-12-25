@@ -358,7 +358,8 @@ def suspend_tenant(registry_path: str, tenant_id: str) -> None:
 def list_tenants(registry_path: str) -> list[dict]:
     with _connect(registry_path) as conn:
         rows = conn.execute(
-            """SELECT t.id,t.name,t.status,t.created_at,
+            """SELECT t.id,t.name,t.status,t.created_at,t.first_package_activation_at,
+                      t.trial_expires_at,t.trial_status,t.first_paid_at,
                       COUNT(u.id) AS user_count
                FROM tenants t LEFT JOIN tenant_users u ON u.tenant_id=t.id
                GROUP BY t.id ORDER BY t.created_at DESC"""

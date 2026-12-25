@@ -21,7 +21,7 @@ def main() -> int:
     parser.add_argument("--username", required=True)
     parser.add_argument("--db", default=os.environ.get(
         "MINTORA_PLATFORM_ADMIN_DB_PATH",
-        str(Path(__file__).with_name("platform_admin.sqlite3")),
+        str(Path(__file__).resolve().parent / "var" / "platform_admin.sqlite3"),
     ))
     args = parser.parse_args()
     init_platform_admin_db(args.db)

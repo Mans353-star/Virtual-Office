@@ -20,18 +20,22 @@ def client(tmp_path):
         "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
         "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
         "TESTING": mintora_app.app.config.get("TESTING", False),
+        "PLATFORM_ADMIN_DB_PATH": mintora_app.PLATFORM_ADMIN_DB_PATH,
     }
     old_rate_limit_db = mintora_security.RATE_LIMIT_DB
     mintora_security.RATE_LIMIT_DB = str(tmp_path / "rate-limits.sqlite3")
+    mintora_app.PLATFORM_ADMIN_DB_PATH = str(tmp_path / "platform-admin.sqlite3")
     mintora_app.app.config.update(
         SECRET_KEY="test-session-secret",
         ADMIN_USERNAME="admin",
         ADMIN_PASSWORD_HASH=generate_password_hash("correct-test-password"),
         TESTING=False,
     )
+    mintora_app.init_platform_admin_db(mintora_app.PLATFORM_ADMIN_DB_PATH, "admin", mintora_app.app.config["ADMIN_PASSWORD_HASH"])
     with mintora_app.app.test_client() as test_client:
         yield test_client
     mintora_security.RATE_LIMIT_DB = old_rate_limit_db
+    mintora_app.PLATFORM_ADMIN_DB_PATH = previous["PLATFORM_ADMIN_DB_PATH"]
     for key, value in previous.items():
         if value is None:
             mintora_app.app.config.pop(key, None)
@@ -99,8 +103,10 @@ def test_login_rejects_invalid_credentials(client):
     assert response.status_code == 401
 
 
-def test_login_fails_closed_when_password_hash_is_not_configured(client):
+def test_login_fails_closed_when_password_hash_is_not_configured(client, tmp_path, monkeypatch):
     mintora_app.app.config["ADMIN_PASSWORD_HASH"] = ""
+    empty_admin_db = str(tmp_path / "unconfigured-admin.sqlite3")
+    monkeypatch.setattr(mintora_app, "PLATFORM_ADMIN_DB_PATH", empty_admin_db)
     response = client.post(
         "/api/auth/login",
         json={"username": "admin", "password": "anything"},

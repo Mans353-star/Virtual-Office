@@ -68,6 +68,8 @@ def test_source_deduplication_uses_source_and_content_digest(conn):
 def test_external_source_validation_rejects_unsupported_types_and_oversize(conn):
     with pytest.raises(ValueError, match="غير مسموح"):
         _stage(conn, source_type="unknown_connector")
+    with pytest.raises(ValueError, match="معرفًا آمنًا"):
+        _stage(conn, source_ref="https://example.invalid/import?access_token=secret")
     with pytest.raises(ValueError, match="تجاوز الحد"):
         _stage(conn, content="x" * 20001)
     with pytest.raises(ValueError, match="نوع المحتوى"):

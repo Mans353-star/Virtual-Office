@@ -144,6 +144,8 @@ def create_platform_usage_blueprint(
             row["tenant_name"] = names.get(row["tenant_id"], "عميل غير معروف")
             missing = int(row.get("unpriced_cost_calls") or 0)
             row["cost_status"] = "unavailable" if missing == int(row.get("call_count") or 0) else ("partial" if missing else "complete")
+            missing_mintora = int(row.get("unpriced_mintora_calls") or 0)
+            row["mintora_status"] = "unavailable" if missing_mintora == int(row.get("call_count") or 0) else ("partial" if missing_mintora else "complete")
         response = jsonify(**result, usage_source="provider_reported_only")
         response.headers["Cache-Control"] = "no-store"
         return response

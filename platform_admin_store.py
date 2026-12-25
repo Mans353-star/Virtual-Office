@@ -146,6 +146,28 @@ def validate_platform_admin_session(path: str, admin_id: str, token_version: int
     return row is not None
 
 
+def bootstrap_platform_admin(path: str, username: str, password: str) -> dict:
+    clean_username = str(username or "").strip()
+    clean_password = str(password or "")
+    if not 3 <= len(clean_username) <= 128:
+        raise ValueError("Platform admin username must contain 3 to 128 characters")
+    if len(clean_password) < 16 or len(clean_password) > 256:
+        raise ValueError("Platform admin password must contain 16 to 256 characters")
+    admin_id = uuid.uuid4().hex
+    stamp = _now()
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM platform_admins LIMIT 1").fetchone():
+            raise ValueError("A platform administrator already exists; use reset instead")
+        conn.execute(
+            """INSERT INTO platform_admins
+               (id,username,password_hash,role,status,token_version,created_at,updated_at)
+               VALUES(?,?,?,'superadmin','active',0,?,?)""",
+            (admin_id, clean_username, generate_password_hash(clean_password), stamp, stamp),
+        )
+    return {"id": admin_id, "username": clean_username, "role": "superadmin"}
+
+
 def set_platform_admin_password(path: str, username: str, new_password: str) -> bool:
     password = str(new_password or "")
     if len(password) < 16 or len(password) > 256:

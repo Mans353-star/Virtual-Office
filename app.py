@@ -5130,6 +5130,13 @@ def start_pipeline(task_id, wait=False, admission=None):
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     try:
+        with tenant_db_context(tenant_path):
+            with db() as conn:
+                task_row = conn.execute("SELECT desk_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+                if task_row and task_row["desk_id"] is not None:
+                    assigned_office = check_office_exists(conn, desk_id=task_row["desk_id"])
+                    if not assigned_office or not int(assigned_office.get("is_active", 1) or 0):
+                        raise RuntimeError("اشتراك المكتب ملغي؛ لا يمكن تشغيل المهمة.")
         if not claim_task_execution(task_id, worker_id):
             with RUN_LOCK:
                 RUNNING.discard(run_key)

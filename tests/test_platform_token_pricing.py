@@ -238,8 +238,10 @@ def test_all_gemini_priced_models_have_a_rate_card_entry():
 
 def test_manual_rate_update_preserves_prior_effective_period_and_future_rate(tmp_path):
     import json
+    from datetime import date, timedelta
     from platform_token_pricing import update_model_rate
 
+    effective = date.today()
     path = tmp_path / "rates.json"
     path.write_text(json.dumps({
         "version": "v1", "currency": "USD",
@@ -252,11 +254,11 @@ def test_manual_rate_update_preserves_prior_effective_period_and_future_rate(tmp
     result = update_model_rate(
         provider="gemini", model="gemini-test",
         input_usd_per_million="0.5", cached_input_usd_per_million="0.1",
-        output_usd_per_million="1.5", effective_from="2026-12-25", path=path,
+        output_usd_per_million="1.5", effective_from=effective.isoformat(), path=path,
     )
     rates = result["rate_card"]["providers"]["gemini"]["gemini-test"]
     assert len(rates) == 2
-    assert rates[0]["effective_to"] == "2026-12-24"
+    assert rates[0]["effective_to"] == (effective - timedelta(days=1)).isoformat()
     assert rates[1]["input_usd_per_million"] == "0.5"
     assert rates[1]["cached_input_usd_per_million"] == "0.1"
     assert rates[1]["source"] == "platform_admin_manual_rate"

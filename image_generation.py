@@ -24,13 +24,13 @@ _CACHE_LOCK = threading.Lock()
 _CACHE = {"expires": 0.0, "models": None}
 
 
-def _request_json(url, *, method="GET", headers=None, payload=None, timeout=20, opener=None):
+def _request_json(url, *, method="GET", headers=None, payload=None, timeout=20, opener=None, max_bytes=8 * 1024 * 1024):
     body = None if payload is None else json.dumps(payload).encode("utf-8")
     request = Request(url, data=body, headers=headers or {}, method=method)
     try:
         with (opener or urlopen)(request, timeout=timeout) as response:
-            raw = response.read(8 * 1024 * 1024 + 1)
-        if len(raw) > 8 * 1024 * 1024:
+            raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
             raise ValueError("Image provider response exceeded the safety limit.")
         value = json.loads(raw.decode("utf-8"))
         if not isinstance(value, dict):
@@ -181,6 +181,7 @@ def generate_openrouter_image(model, prompt, *, resolution="1K", aspect_ratio="1
         payload=payload,
         timeout=180,
         opener=opener,
+        max_bytes=32 * 1024 * 1024,
     )
     data = result.get("data")
     if not isinstance(data, list) or not data or not isinstance(data[0], dict):
@@ -216,23 +217,39 @@ def generate_gemini_image(prompt, *, resolution="1K", aspect_ratio="1:1", opener
     if not key:
         raise RuntimeError("مفتاح GEMINI_API_KEY غير مضبوط.")
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseModalities": ["IMAGE"],
-            "imageConfig": {"aspectRatio": aspect_ratio, "imageSize": resolution},
+        "model": GEMINI_IMAGE_MODEL,
+        "input": prompt,
+        "response_format": {
+            "type": "image",
+            "aspect_ratio": aspect_ratio,
+            "image_size": resolution,
         },
     }
     result = _request_json(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent?key={key}",
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
         method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "x-goog-api-key": key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
         payload=payload,
         timeout=180,
         opener=opener,
+        max_bytes=32 * 1024 * 1024,
     )
-    candidates = result.get("candidates") or []
-    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
-    image_part = next((p.get("inlineData") or p.get("inline_data") for p in parts if isinstance(p, dict) and (p.get("inlineData") or p.get("inline_data"))), None)
+    image_part = result.get("output_image") or {}
+    if not image_part:
+        for step in result.get("steps") or []:
+            if not isinstance(step, dict) or step.get("type") != "model_output":
+                continue
+            image_part = next(
+                (part for part in (step.get("content") or [])
+                 if isinstance(part, dict) and part.get("type") == "image"),
+                {},
+            )
+            if image_part:
+                break
     if not isinstance(image_part, dict):
         raise RuntimeError("Gemini did not return an image.")
     encoded = image_part.get("data")
@@ -242,14 +259,16 @@ def generate_gemini_image(prompt, *, resolution="1K", aspect_ratio="1:1", opener
         image_bytes = base64.b64decode(encoded, validate=True)
     except (ValueError, TypeError) as exc:
         raise RuntimeError("Gemini returned an invalid image payload.") from exc
-    media_type = str(image_part.get("mimeType") or image_part.get("mime_type") or "image/png").lower()
+    media_type = str(image_part.get("mime_type") or image_part.get("mimeType") or "image/png").lower()
     if media_type not in ("image/png", "image/jpeg", "image/webp"):
         raise RuntimeError("Gemini returned an unsupported image format.")
-    usage = result.get("usageMetadata") or result.get("usage_metadata") or {}
-    input_tokens = int(usage.get("promptTokenCount") or usage.get("prompt_token_count") or max(1, len(prompt) // 4))
-    output_tokens = int(usage.get("candidatesTokenCount") or usage.get("candidates_token_count") or _GEMINI_IMAGE_OUTPUT_TOKENS_1K)
+    usage = result.get("usage") or result.get("usageMetadata") or result.get("usage_metadata") or {}
+    input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or usage.get("promptTokenCount") or max(1, len(prompt) // 4))
+    output_tokens = int(usage.get("output_tokens") or usage.get("candidatesTokenCount") or usage.get("candidates_token_count") or {
+        "1K": 1120, "2K": 1680, "4K": 2520,
+    }.get(resolution, _GEMINI_IMAGE_OUTPUT_TOKENS_1K))
     cost = (
         Decimal(input_tokens) * _GEMINI_INPUT_PER_M
         + Decimal(output_tokens) * _GEMINI_OUTPUT_PER_M
     ) / Decimal("1000000")
-    return image_bytes, media_type, cost, str(result.get("responseId") or result.get("response_id") or ""), input_tokens, output_tokens
+    return image_bytes, media_type, cost, str(result.get("id") or ""), input_tokens, output_tokens

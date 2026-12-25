@@ -841,3 +841,56 @@ def test_human_task_approval_rejects_result_changed_after_review_display(tenant_
                 "SELECT status FROM human_approvals WHERE task_id=?", (task_id,)
             ).fetchone()["status"]
     assert approval_state == "pending"
+
+
+
+def test_external_source_requires_quarantine_then_two_human_reviews_before_ai_context(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    _create_tenant(admin, admin_headers, "Ingestion Tenant", "ingestion@example.test", "Ingestion-Tenant-password-1")
+    client = mintora_app.app.test_client()
+    headers = _login(client, "ingestion@example.test", "Ingestion-Tenant-password-1")
+
+    staged = client.post(
+        "/api/company-brain/ingestion",
+        json={
+            "source_type": "gmail", "source_ref": "message-998",
+            "title": "Approved return window",
+            "content": "Returns are accepted within 30 days.",
+            "content_type": "text/plain",
+            "metadata": {"account_id": "gmail-connection-1", "message_id": "message-998"},
+        },
+        headers=headers,
+    )
+    assert staged.status_code == 201, staged.get_json()
+    item_id = staged.get_json()["item"]["id"]
+    assert staged.get_json()["ai_context_available"] is False
+    assert client.get("/api/company-brain/entries?status=approved", headers=headers).get_json()["entries"] == []
+
+    promoted = client.post(
+        f"/api/company-brain/ingestion/{item_id}/decision",
+        json={"decision": "promote"}, headers=headers,
+    )
+    assert promoted.status_code == 200, promoted.get_json()
+    assert promoted.get_json()["brain_status"] == "pending"
+    assert client.get("/api/company-brain/entries?status=approved", headers=headers).get_json()["entries"] == []
+
+    pending = client.get("/api/company-brain/entries?status=pending", headers=headers).get_json()["entries"]
+    entry = next(row for row in pending if row["entry_id"] == promoted.get_json()["entry_id"])
+    approved = client.post(
+        f"/api/company-brain/entries/{entry['entry_id']}/decision",
+        json={"decision": "approve", "version": entry["version"], "content_sha256": entry["content_sha256"]},
+        headers=headers,
+    )
+    assert approved.status_code == 200, approved.get_json()
+    with mintora_app.tenant_db_context(
+        mintora_tenants.resolve_tenant_db_path(
+            mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR,
+            _create_tenant.__name__ and mintora_tenants.authenticate_user(
+                mintora_app.TENANT_REGISTRY_PATH, "ingestion@example.test", "Ingestion-Tenant-password-1"
+            )["tenant_id"],
+        )
+    ):
+        with mintora_app.db() as conn:
+            context = mintora_app.build_company_brain_context(conn)
+    assert "Returns are accepted within 30 days." in context

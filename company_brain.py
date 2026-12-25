@@ -394,7 +394,7 @@ def claim_approved_action(conn, approval_id, *, tenant_id, expected_action_sha25
         _event(conn, "approval", approval_id, "expired_before_execution", actor_id,
                "executor", {"action_sha256": row["action_sha256"]})
         commit()
-        raise ValueError("انتهت صلاحية الاعتماد قبل التنفيذ.")
+        return {"expired": True, "approval_id": str(approval_id)}
     try:
         payload = json.loads(row["action_payload_json"])
     except (TypeError, json.JSONDecodeError):

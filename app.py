@@ -5925,6 +5925,8 @@ def quote_image_generation():
         item = _resolve_image_model(provider, model)
         if resolution not in (item.get("resolutions") or ["1K"]) and item.get("resolutions"):
             return jsonify(error="المقاس غير مدعوم من الموديل المختار."), 400
+        if item.get("aspect_ratios") and aspect_ratio not in item["aspect_ratios"]:
+            return jsonify(error="نسبة الأبعاد غير مدعومة من الموديل المختار."), 400
         if provider == "openrouter" and item.get("free") and Decimal(item["estimated_cost_usd"]) == 0:
             # Free image quota is not wired into Mintora's shared quota ledger yet.
             return jsonify(error="ظهر موديل صور مجاني، لكن حصته لم تُربط بعد بحماية الحصة المشتركة؛ لم نبدأ الطلب."), 409

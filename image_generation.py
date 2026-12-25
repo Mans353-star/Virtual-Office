@@ -143,7 +143,7 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
             "model": model_id,
             "label": str(item.get("name") or model_id)[:240],
             "estimated_cost_usd": str(price.quantize(Decimal("0.00000001"))),
-            "free": model_id.endswith(":free") and price == 0,
+            "free": price == 0,
             "supports_aspect_ratio": supports_aspect_ratio,
             "aspect_ratios": list(aspect_ratio_values),
             "resolutions": list(resolution_values),

@@ -1242,7 +1242,15 @@ function renderImageModelPrice(){
     resolution.disabled = true;
     resolution.value = "1K";
   }
-  $("imageAspectRatio").disabled = item.supports_aspect_ratio === false;
+  const aspect = $("imageAspectRatio");
+  if(item.aspect_ratios && item.aspect_ratios.length){
+    aspect.disabled = false;
+    const currentAspect = aspect.value;
+    aspect.innerHTML = item.aspect_ratios.map(value => '<option value="' + esc(value) + '">' + esc(value) + '</option>').join("");
+    aspect.value = item.aspect_ratios.includes(currentAspect) ? currentAspect : item.aspect_ratios[0];
+  }else{
+    aspect.disabled = item.supports_aspect_ratio === false;
+  }
   const providerCost = Number((item.estimated_cost_usd_by_resolution || {})[resolution.value] || item.estimated_cost_usd || 0);
   const customerCost = providerCost * 1.2;
   $("imageModelPrice").textContent =

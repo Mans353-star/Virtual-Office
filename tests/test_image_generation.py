@@ -81,10 +81,12 @@ def test_generate_openrouter_image_requires_provider_reported_cost(monkeypatch):
         assert request.get_header("Authorization") == "Bearer test-key"
         return Response()
 
-    image_bytes, media_type, cost, request_id = generate_openrouter_image(
+    image_bytes, media_type, cost, request_id, input_tokens, output_tokens = generate_openrouter_image(
         "vendor/seed-image", "A clean product photo", opener=opener,
     )
     assert image_bytes == image
     assert media_type == "image/png"
     assert cost == Decimal("0.02")
     assert request_id == "req-image-1"
+    assert input_tokens == 0
+    assert output_tokens == 0

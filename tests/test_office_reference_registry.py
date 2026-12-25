@@ -8,9 +8,10 @@ from office_reference_registry import (
 )
 
 
-def test_registry_has_fifteen_offices_and_approved_office_references():
+def test_registry_loads_seeded_offices_and_approved_office_references():
     registry = load_registry()
-    assert len(registry["offices"]) == 15
+    assert registry["offices"]
+    assert len({office["office_id"] for office in registry["offices"]}) == len(registry["offices"])
     references = approved_references("editing_design")
     assert any(item["reference_id"] == "ffmpeg-docs" for item in references)
     prompt = build_reference_prompt("editing_design")
@@ -51,17 +52,25 @@ def test_registry_rejects_missing_invalid_and_non_https_sources(tmp_path):
         load_registry(invalid)
 
 
-def test_registry_rejects_duplicate_or_missing_offices(tmp_path):
+def test_registry_allows_dynamic_office_count_and_rejects_duplicate_ids(tmp_path):
     registry = load_registry()
-    registry["offices"].pop()
-    path = tmp_path / "short.json"
+    registry["offices"].append({
+        "office_id": "future_office",
+        "title": "مكتب مستقبلي",
+        "references": [],
+    })
+    path = tmp_path / "expanded.json"
     path.write_text(json.dumps(registry), encoding="utf-8")
-    with pytest.raises(ValueError, match="exactly 15"):
-        load_registry(path)
-    registry = load_registry()
+    assert len(load_registry(path)["offices"]) == len(registry["offices"])
+
     registry["offices"][1]["office_id"] = registry["offices"][0]["office_id"]
     path.write_text(json.dumps(registry), encoding="utf-8")
-    with pytest.raises(ValueError, match="exactly 15"):
+    with pytest.raises(ValueError, match="duplicate"):
+        load_registry(path)
+
+    registry["offices"][1] = None
+    path.write_text(json.dumps(registry), encoding="utf-8")
+    with pytest.raises(ValueError, match="object"):
         load_registry(path)
 
 

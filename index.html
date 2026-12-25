@@ -248,6 +248,24 @@
           <p class="hint">معامل وحدات Mintora المقترح: قوي 1.5 مليون، متوسط مليون، ضعيف 800 ألف لكل مليون توكن من المزوّد. التصنيف مبدئي ولا يفعّل أي خصم.</p>
           <div id="freeModelReviewList" class="openrouter-catalog-list"><div class="empty">جاري تحميل كتالوج الموديلات...</div></div>
         </section>
+        <section id="modelRateEditorPanel" class="panel mt-10 hidden" aria-labelledby="modelRateEditorTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h4 id="modelRateEditorTitle">إدارة أسعار الموديلات</h4><p class="hint">تعديل تكلفة المزوّد بالدولار لكل مليون توكن. التغيير يسري من التاريخ المحدد على الاستخدام الجديد فقط؛ سجلات الأسعار السابقة ولقطات المهام المؤكدة تظل محفوظة.</p></div>
+            <button class="secondary" id="modelRateRefreshBtn" type="button">تحديث الأسعار</button>
+          </div>
+          <form id="modelRateForm" class="mt-8">
+            <div class="form-grid">
+              <div class="field"><label for="modelRateProvider">المزوّد</label><select id="modelRateProvider" required></select></div>
+              <div class="field"><label for="modelRateModel">الموديل</label><select id="modelRateModel" required></select></div>
+              <div class="field"><label for="modelRateInput">تكلفة الإدخال / مليون ($)</label><input id="modelRateInput" type="number" min="0" step="any" required></div>
+              <div class="field"><label for="modelRateCached">تكلفة الإدخال المخزّن / مليون ($) — اختياري</label><input id="modelRateCached" type="number" min="0" step="any"></div>
+              <div class="field"><label for="modelRateOutput">تكلفة الإخراج / مليون ($)</label><input id="modelRateOutput" type="number" min="0" step="any" required></div>
+              <div class="field"><label for="modelRateEffective">تاريخ سريان السعر</label><input id="modelRateEffective" type="date" required></div>
+            </div>
+            <div class="actions mt-8"><button class="primary" type="submit">حفظ سعر الموديل</button><span class="hint" id="modelRateStatus" role="status"></span></div>
+          </form>
+          <div id="modelRateHistory" class="mt-10"><div class="empty">جاري تحميل بطاقة الأسعار...</div></div>
+        </section>
         <div id="platformDirectoryStats" class="usage-totals"><div class="empty">جاري تحميل دليل المنصة...</div></div>
         <section class="panel">
           <h4>إنشاء مساحة عميل عادية</h4>

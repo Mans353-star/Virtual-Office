@@ -1,5 +1,7 @@
 import sqlite3
 
+import pytest
+
 from werkzeug.security import generate_password_hash
 
 from platform_admin_store import (

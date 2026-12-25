@@ -3135,6 +3135,8 @@ def _wallet_resolve_preflight_target(data):
     if desk_id:
         with db() as conn:
             office = check_office_exists(conn, desk_id=int(desk_id))
+        if office and not int(office.get("is_active", 1) or 0):
+            office = None
     elif skill and skill in SKILLS:
         with db() as conn:
             office = check_office_exists(conn, specialty=SKILLS[skill]["office"])
@@ -3925,8 +3927,8 @@ def confirm_manager_review(review_id):
         except (TypeError, ValueError):
             desk_id = None
         target_office = check_office_exists(conn, desk_id=desk_id, specialty=specialty_override)
-        if not target_office:
-            return jsonify(error="يجب تحديد مكتب موجود صالح لإعادة التوجيه"), 400
+        if not target_office or not int(target_office.get("is_active", 1) or 0):
+            return jsonify(error="يجب تحديد مكتب موجود واشتراكه مفعّل لإعادة التوجيه"), 400
 
         assign_reason = (
             manager_note or f"أعاد المدير توجيه المهمة إلى مكتب ({target_office['specialty']})"

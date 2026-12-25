@@ -793,3 +793,51 @@ def test_platform_admin_can_verify_hash_chain_and_signed_tenant_checkpoints(tena
     )
     assert tenant_check.status_code == 200, tenant_check.get_json()
     assert tenant_check.get_json()["integrity_valid"] is True
+
+
+
+def test_human_task_approval_rejects_result_changed_after_review_display(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Task Review", "task-review@example.test", "Task-Review-password-1")
+    customer = mintora_app.app.test_client()
+    headers = _login(customer, "task-review@example.test", "Task-Review-password-1")
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    result_json = '{"draft":{"output":"approved text"}}'
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            cur = conn.execute(
+                """INSERT INTO tasks(title,description,status,progress,created_at,result_json,stage)
+                   VALUES(?,?,'working',94,? ,?,'awaiting_human_approval')""",
+                ("Sensitive result", "Review exact result", mintora_app.now_iso(), result_json),
+            )
+            task_id = cur.lastrowid
+            task_row = dict(conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
+            digest = mintora_app._human_approval_digest(task_id, task_row, result_json, [])
+            conn.execute(
+                """INSERT INTO human_approvals
+                   (task_id,scope,reason,status,requester_id,created_at,result_sha256)
+                   VALUES(?,?,?,'pending',?,?,?)""",
+                (task_id, "task:test", "Sensitive task", "member-1", mintora_app.now_iso(), digest),
+            )
+    pending = customer.get("/api/human-approvals?status=pending", headers=headers)
+    assert pending.status_code == 200
+    shown = next(item for item in pending.get_json()["approvals"] if item["task_id"] == task_id)
+
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            conn.execute("UPDATE tasks SET result_json=? WHERE id=?", ('{"draft":{"output":"tampered"}}', task_id))
+    decision = customer.post(
+        f"/api/tasks/{task_id}/human-approval",
+        json={"decision": "approve", "result_sha256": shown["result_sha256"]},
+        headers=headers,
+    )
+    assert decision.status_code == 409
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            approval_state = conn.execute(
+                "SELECT status FROM human_approvals WHERE task_id=?", (task_id,)
+            ).fetchone()["status"]
+    assert approval_state == "pending"

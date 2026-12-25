@@ -1,7 +1,8 @@
 """Tenant-local Company Brain and exact-payload human approval primitives.
 
 All functions operate on a caller-supplied tenant SQLite connection. The module
-never opens a database itself and never executes an approved action.
+never opens a database or dispatches arbitrary actions; only explicit local
+allowlisted operations can be applied after a tenant-bound digest check.
 """
 from __future__ import annotations
 

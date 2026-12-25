@@ -37,6 +37,7 @@
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
       <button data-page="wallet" id="walletNav">💰 المحفظة</button>
       <button data-page="platform-usage" id="platformUsageNav" class="hidden">📊 استهلاك المنصة</button>
+      <button data-page="platform-admin" id="platformAdminNav" class="hidden">🛡️ إدارة المنصة</button>
     </nav>
     <div class="side-actions">
       <button class="primary" id="newTaskBtn">+ مهمة جديدة</button>
@@ -212,6 +213,28 @@
         </section>
         <div id="walletContacts" class="wallet-contacts"></div>
         <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. طلبات الشحن والتحويل إلى وحدات Mintora يدوية وتخضع لمراجعة الإيصال وتمويل حساب المنصة واعتماد المدير العام؛ لا توجد بوابة دفع أو تحويل تلقائي.</div>
+      </div>
+    </section>
+    <section id="platform-admin" class="page">
+      <div class="panel">
+        <div class="toolbar toolbar--responsive">
+          <div><h3 class="heading-reset">مركز إدارة منصة Mintora</h3><p class="hint">لوحة داخلية لعرض حسابات العملاء والمستخدمين والمكاتب. البيانات المعروضة ملخصات إدارية، وكلمات المرور لا تُعرض أو تُنسخ إلى قاعدة الإدارة.</p></div>
+          <button class="secondary" id="platformDirectoryRefreshBtn" type="button">↻ تحديث الدليل</button>
+        </div>
+        <div id="platformDirectoryStats" class="usage-totals"><div class="empty">جاري تحميل دليل المنصة...</div></div>
+        <section class="panel">
+          <h4>إنشاء مساحة عميل عادية</h4>
+          <p class="hint">ينشئ حساب مالك عادي ومساحة مستقلة للعميل. لا يحصل الحساب على صلاحيات إدارة المنصة.</p>
+          <form id="platformTenantCreateForm">
+            <div class="form-grid">
+              <div class="field"><label for="platformTenantName">اسم الشركة أو العميل</label><input id="platformTenantName" required minlength="2" maxlength="120"></div>
+              <div class="field"><label for="platformTenantEmail">البريد الإلكتروني للمالك</label><input id="platformTenantEmail" type="email" required maxlength="320"></div>
+              <div class="field"><label for="platformTenantPassword">كلمة مرور أولية (12 حرفًا على الأقل)</label><input id="platformTenantPassword" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></div>
+            </div>
+            <button class="primary" type="submit">إنشاء حساب العميل</button>
+          </form>
+        </section>
+        <div id="platformDirectoryList"><div class="empty">جاري تحميل الحسابات...</div></div>
       </div>
     </section>
     <section id="platform-usage" class="page">

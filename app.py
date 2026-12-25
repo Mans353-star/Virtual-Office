@@ -89,6 +89,10 @@ from company_brain import (
     decide_approval_request, claim_approved_action, complete_approved_action,
     archive_brain_entry,
 )
+from company_brain_ingestion import (
+    init_ingestion_schema, stage_external_item, list_ingestion_items,
+    promote_ingestion_item, reject_ingestion_item,
+)
 
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
 SANDBOX_MODE = bool(SANDBOX_ROOT)
@@ -1410,6 +1414,7 @@ def init_db(db_path=None):
         from compliance_audit import init_audit_schema
         init_audit_schema(conn)
         init_company_brain_schema(conn)
+        init_ingestion_schema(conn)
         conn.execute(
             """CREATE TABLE IF NOT EXISTS result_storage_exports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5863,6 +5868,69 @@ def company_brain_decide_entry(entry_id):
             return jsonify(error="سجل Company Brain غير موجود داخل مساحة العميل الحالية."), 404
         return jsonify(ok=True, entry=row)
     except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 409
+
+
+@app.route("/api/company-brain/ingestion", methods=["GET"])
+def company_brain_ingestion_list():
+    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+        return jsonify(error="مراجعة مصادر Company Brain متاحة لمالك الحساب أو مديره فقط."), 403
+    try:
+        with db() as conn:
+            rows = list_ingestion_items(
+                conn, status=request.args.get("status", "quarantined"),
+                limit=request.args.get("limit", 50, type=int),
+            )
+        return jsonify(items=rows)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/company-brain/ingestion", methods=["POST"])
+def company_brain_ingestion_stage():
+    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+        return jsonify(error="إضافة مصادر خارجية متاحة لمالك الحساب أو مديره فقط."), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        with db() as conn:
+            item = stage_external_item(
+                conn, source_type=data.get("source_type"), source_ref=data.get("source_ref"),
+                title=data.get("title"), content=data.get("content"),
+                content_type=data.get("content_type", "text/plain"),
+                metadata=data.get("metadata"),
+                created_by=str(session.get("tenant_user_id") or session.get("tenant_email") or ""),
+            )
+        item.pop("content", None)
+        return jsonify(ok=True, item=item, status="quarantined",
+                       ai_context_available=False), 201
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/company-brain/ingestion/<item_id>/decision", methods=["POST"])
+def company_brain_ingestion_decision(item_id):
+    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+        return jsonify(error="مراجعة مصادر Company Brain متاحة لمالك الحساب أو مديره فقط."), 403
+    data = request.get_json(silent=True) or {}
+    decision = data.get("decision")
+    actor_id = str(session.get("tenant_user_id") or session.get("platform_admin_id") or "")
+    if decision not in ("promote", "reject"):
+        return jsonify(error="القرار يجب أن يكون promote أو reject."), 400
+    try:
+        with db() as conn:
+            if decision == "promote":
+                entry = promote_ingestion_item(
+                    conn, item_id, actor_id=actor_id, create_brain_entry=create_brain_entry,
+                )
+                if entry is None:
+                    return jsonify(error="عنصر المصدر غير موجود داخل مساحة العميل الحالية."), 404
+                return jsonify(ok=True, status="promoted_to_pending_brain",
+                               entry_id=entry["entry_id"], brain_status=entry["status"],
+                               requires_separate_brain_approval=True)
+            if not reject_ingestion_item(conn, item_id, actor_id=actor_id):
+                return jsonify(error="عنصر المصدر غير موجود أو تمت مراجعته بالفعل."), 404
+        return jsonify(ok=True, status="rejected")
+    except ValueError as exc:
         return jsonify(error=str(exc)), 409
 
 

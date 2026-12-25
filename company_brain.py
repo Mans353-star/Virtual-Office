@@ -94,6 +94,17 @@ def init_company_brain_schema(conn: sqlite3.Connection):
         SELECT RAISE(ABORT, 'company governance events are append-only');
     END;
     """)
+    approval_columns = {row["name"] for row in conn.execute("PRAGMA table_info(company_approval_requests)")}
+    for column, definition in (
+        ("execution_status", "TEXT NOT NULL DEFAULT 'pending'"),
+        ("execution_token", "TEXT"),
+        ("execution_started_at", "TEXT"),
+        ("execution_finished_at", "TEXT"),
+        ("execution_result_sha256", "TEXT"),
+    ):
+        if column not in approval_columns:
+            conn.execute(f"ALTER TABLE company_approval_requests ADD COLUMN {column} {definition}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_company_approvals_execution ON company_approval_requests(status,execution_status,created_at)")
 
 
 def _event(conn, subject_type, subject_id, event_type, actor_id, actor_role, details):
@@ -183,7 +194,7 @@ def hmac_compare(left, right):
 
 
 def create_approval_request(conn, *, action_type, action_payload, reason, requester_id,
-                            idempotency_key, expires_in_hours=24):
+                            idempotency_key, expires_in_hours=24, tenant_id=""):
     action_type = str(action_type or "").strip()
     requester = str(requester_id or "").strip()
     idem = str(idempotency_key or "").strip()
@@ -201,7 +212,8 @@ def create_approval_request(conn, *, action_type, action_payload, reason, reques
     if hours < 1 or hours > 168:
         raise ValueError("مدة صلاحية الاعتماد يجب أن تكون بين ساعة و7 أيام.")
     existing = conn.execute("SELECT * FROM company_approval_requests WHERE idempotency_key=?", (idem,)).fetchone()
-    payload_json, payload_hash = _canonical(action_payload), _digest({"action_type": action_type, "payload": action_payload})
+    payload_json = _canonical(action_payload)
+    payload_hash = _digest({"tenant_id": str(tenant_id), "action_type": action_type, "payload": action_payload})
     if existing:
         if existing["action_sha256"] != payload_hash or existing["requester_id"] != requester:
             raise ValueError("مفتاح التكرار مستخدم لطلب مختلف.")
@@ -228,7 +240,8 @@ def list_approval_requests(conn, *, status="pending", limit=50):
     rows = conn.execute(
         """SELECT approval_id,action_type,action_payload_json,action_sha256,reason,status,
                   requester_id,approver_id,approver_role,decision_reason,idempotency_key,
-                  created_at,expires_at,decided_at
+                  created_at,expires_at,decided_at,execution_status,
+                  execution_started_at,execution_finished_at,execution_result_sha256
            FROM company_approval_requests WHERE status=? ORDER BY created_at,id LIMIT ?""",
         (status, min(max(int(limit), 1), 100)),
     ).fetchall()
@@ -287,3 +300,125 @@ def decide_approval_request(conn, approval_id, *, approve, actor_id, actor_role,
            {"action_sha256": row["action_sha256"], "reason": str(reason or "")[:1000]})
     commit_decision()
     return dict(conn.execute("SELECT * FROM company_approval_requests WHERE approval_id=?", (str(approval_id),)).fetchone())
+
+
+
+def claim_approved_action(conn, approval_id, *, tenant_id, expected_action_sha256,
+                          actor_id, supported_action_types):
+    """Atomically claim an exact, approved, unexpired action for an allowlisted executor."""
+    outer = conn.in_transaction
+    if outer:
+        conn.execute("SAVEPOINT approved_action_claim")
+    else:
+        conn.execute("BEGIN IMMEDIATE")
+
+    def rollback():
+        if outer:
+            conn.execute("ROLLBACK TO SAVEPOINT approved_action_claim")
+            conn.execute("RELEASE SAVEPOINT approved_action_claim")
+        else:
+            conn.rollback()
+
+    def commit():
+        if outer:
+            conn.execute("RELEASE SAVEPOINT approved_action_claim")
+        else:
+            conn.commit()
+
+    row = conn.execute(
+        "SELECT * FROM company_approval_requests WHERE approval_id=?",
+        (str(approval_id),),
+    ).fetchone()
+    if row is None:
+        rollback()
+        return None
+    if row["status"] != "approved" or row["execution_status"] != "pending":
+        rollback()
+        raise ValueError("طلب الاعتماد غير معتمد أو سبق استهلاكه.")
+    if row["action_type"] not in set(supported_action_types or ()):
+        rollback()
+        raise ValueError("نوع الإجراء لا يملك منفذًا آمنًا معتمدًا.")
+    if not row["approver_id"] or row["approver_role"] not in ("owner", "admin", "superadmin"):
+        rollback()
+        raise ValueError("هوية وصلاحية المعتمد غير موثقتين.")
+    if datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
+        conn.execute(
+            "UPDATE company_approval_requests SET status='expired' WHERE approval_id=? AND status='approved'",
+            (str(approval_id),),
+        )
+        _event(conn, "approval", approval_id, "expired_before_execution", actor_id,
+               "executor", {"action_sha256": row["action_sha256"]})
+        commit()
+        raise ValueError("انتهت صلاحية الاعتماد قبل التنفيذ.")
+    try:
+        payload = json.loads(row["action_payload_json"])
+    except (TypeError, json.JSONDecodeError):
+        rollback()
+        raise ValueError("بيانات الإجراء المعتمد تالفة.")
+    if not isinstance(payload, dict):
+        rollback()
+        raise ValueError("بيانات الإجراء المعتمد غير صالحة.")
+    expected_digest = _digest({
+        "tenant_id": str(tenant_id), "action_type": row["action_type"], "payload": payload,
+    })
+    if not hmac_compare(str(expected_action_sha256 or ""), row["action_sha256"]) or not hmac_compare(
+        expected_digest, row["action_sha256"]
+    ):
+        rollback()
+        raise ValueError("بصمة الإجراء أو نطاق الشركة غير مطابقين؛ التنفيذ ممنوع.")
+    token = uuid4().hex
+    cursor = conn.execute(
+        """UPDATE company_approval_requests
+           SET execution_status='executing',execution_token=?,execution_started_at=?
+           WHERE approval_id=? AND status='approved' AND execution_status='pending'
+             AND action_sha256=?""",
+        (token, _now(), str(approval_id), row["action_sha256"]),
+    )
+    if cursor.rowcount != 1:
+        rollback()
+        raise ValueError("تم استهلاك الاعتماد بالتزامن؛ التنفيذ مرفوض.")
+    _event(conn, "approval", approval_id, "execution_claimed", actor_id, "executor",
+           {"action_type": row["action_type"], "action_sha256": row["action_sha256"]})
+    commit()
+    result = dict(row)
+    result["action_payload"] = payload
+    result["execution_token"] = token
+    return result
+
+
+def complete_approved_action(conn, approval_id, *, execution_token, result):
+    result_hash = _digest(result if isinstance(result, dict) else {"result": str(result)})
+    cursor = conn.execute(
+        """UPDATE company_approval_requests
+           SET execution_status='completed',execution_finished_at=?,execution_result_sha256=?
+           WHERE approval_id=? AND execution_status='executing' AND execution_token=?""",
+        (_now(), result_hash, str(approval_id), str(execution_token)),
+    )
+    if cursor.rowcount != 1:
+        raise ValueError("رمز التنفيذ غير صالح أو أن التنفيذ تم إغلاقه بالفعل.")
+    _event(conn, "approval", approval_id, "execution_completed", "executor", "system",
+           {"result_sha256": result_hash})
+    return result_hash
+
+
+def archive_brain_entry(conn, entry_id, *, expected_version, expected_sha256, actor_id):
+    row = conn.execute(
+        "SELECT * FROM company_brain_entries WHERE entry_id=?", (str(entry_id),)
+    ).fetchone()
+    if row is None or row["status"] != "approved":
+        raise ValueError("سجل Company Brain غير موجود أو غير معتمد.")
+    if int(expected_version) != int(row["version"]) or not hmac_compare(
+        str(expected_sha256 or ""), row["content_sha256"]
+    ):
+        raise ValueError("تغير محتوى السجل منذ اعتماد الإجراء؛ التنفيذ مرفوض.")
+    cursor = conn.execute(
+        """UPDATE company_brain_entries
+           SET status='archived',version=version+1,updated_at=?
+           WHERE entry_id=? AND status='approved' AND version=? AND content_sha256=?""",
+        (_now(), str(entry_id), int(expected_version), row["content_sha256"]),
+    )
+    if cursor.rowcount != 1:
+        raise ValueError("تغير السجل بالتزامن؛ التنفيذ مرفوض.")
+    _event(conn, "brain_entry", entry_id, "archived", actor_id, "approved_executor",
+           {"version": int(expected_version), "content_sha256": row["content_sha256"]})
+    return {"entry_id": str(entry_id), "status": "archived", "version": int(expected_version) + 1}

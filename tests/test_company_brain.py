@@ -99,6 +99,22 @@ def test_approval_requires_explicit_decision_and_cannot_be_replayed(conn):
         reason="Approved",
     )
     assert decided["status"] == "approved"
+    assert decided["approved_action_sha256"] == decided["action_sha256"]
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute(
+            "UPDATE company_approval_requests SET action_payload_json=? WHERE approval_id=?",
+            ('{"setting":"tampered"}', request["approval_id"]),
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute(
+            "UPDATE company_approval_requests SET approver_id='attacker' WHERE approval_id=?",
+            (request["approval_id"],),
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute(
+            "DELETE FROM company_approval_requests WHERE approval_id=?",
+            (request["approval_id"],),
+        )
     with pytest.raises(ValueError, match="لم يعد معلقًا"):
         decide_approval_request(
             conn, request["approval_id"], approve=False, actor_id="owner-1",

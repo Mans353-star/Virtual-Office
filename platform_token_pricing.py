@@ -138,6 +138,7 @@ def update_model_rate(*, provider, model, input_usd_per_million,
     saved = load_rate_card(target)
     return {"rate_card": saved, "rate": new_rate}
 
+
 def _select_rate(data, provider, model, on_date):
     provider_rates = data["providers"].get(str(provider).strip().lower(), {})
     model_rates = provider_rates.get(str(model).strip())

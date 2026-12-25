@@ -410,6 +410,55 @@ def admin_update_tenant_status(tenant_id):
         return jsonify(error=str(exc)), 400
 
 
+@app.route("/api/admin/tenants/<tenant_id>/offices/<int:office_id>/subscription", methods=["PATCH"])
+def admin_update_tenant_office_subscription(tenant_id, office_id):
+    if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
+        return jsonify(error="غير مصرح بإدارة اشتراكات مكاتب العملاء."), 403
+    data = request.get_json(silent=True) or {}
+    status = str(data.get("status") or "").strip().lower()
+    if status not in ("active", "cancelled"):
+        return jsonify(error="حالة الاشتراك يجب أن تكون active أو cancelled."), 400
+    if not re.fullmatch(r"[a-f0-9]{32}", str(tenant_id or "")):
+        return jsonify(error="حساب العميل غير موجود."), 404
+    with sqlite3.connect(TENANT_REGISTRY_PATH) as registry_conn:
+        registry_row = registry_conn.execute(
+            "SELECT db_path FROM tenants WHERE id=?", (tenant_id,)
+        ).fetchone()
+    expected_path = os.path.realpath(os.path.join(TENANT_DATA_DIR, tenant_id, "office.db"))
+    tenant_db_path = os.path.realpath(registry_row[0]) if registry_row else ""
+    if not tenant_db_path or tenant_db_path != expected_path or not os.path.isfile(tenant_db_path):
+        return jsonify(error="قاعدة بيانات العميل غير متاحة أو غير مطابقة لمسار الحساب."), 404
+    try:
+        with db(tenant_db_path) as conn:
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(offices)").fetchall()}
+            if "is_active" not in columns:
+                conn.execute("ALTER TABLE offices ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1))")
+            office = conn.execute(
+                "SELECT id,slug FROM offices WHERE id=?", (office_id,)
+            ).fetchone()
+            if not office:
+                return jsonify(error="المكتب غير موجود في حساب العميل."), 404
+            if office["slug"] == "platform_compliance":
+                return jsonify(error="مكتب الامتثال الداخلي محجوز ولا يمكن إلغاء اشتراكه."), 409
+            is_active = 1 if status == "active" else 0
+            conn.execute("UPDATE offices SET is_active=? WHERE id=?", (is_active, office_id))
+        record_platform_admin_audit(
+            PLATFORM_ADMIN_DB_PATH,
+            admin_id=session.get("platform_admin_id"),
+            action="tenant_office_subscription_" + status,
+            method="PATCH",
+            route=request.path,
+            status_code=200,
+            request_id=request.headers.get("X-Request-ID") or uuid.uuid4().hex,
+        )
+        return jsonify(ok=True, tenant_id=tenant_id, office_id=office_id,
+                       status=status, is_active=bool(is_active),
+                       historical_tasks_preserved=True, wallet_unchanged=True)
+    except sqlite3.Error:
+        app.logger.exception("Platform admin office subscription update failed for tenant %s office %s", tenant_id, office_id)
+        return jsonify(error="تعذر تحديث اشتراك المكتب؛ لم يتم تغيير المحفظة أو حذف المهام."), 503
+
+
 @app.route("/api/admin/tenants/<tenant_id>/users/<user_id>/password", methods=["POST"])
 def admin_reset_tenant_user_password(tenant_id, user_id):
     if session.get("tenant_id") != "legacy" or session.get("tenant_role") != "superadmin":
@@ -633,8 +682,10 @@ def build_platform_directory():
             )
             if tenant_db_path and os.path.isfile(tenant_db_path):
                 with db(tenant_db_path) as conn:
+                    office_columns = {row["name"] for row in conn.execute("PRAGMA table_info(offices)").fetchall()}
+                    active_column = "is_active" if "is_active" in office_columns else "1 AS is_active"
                     tenant["offices"] = [dict(row) for row in conn.execute(
-                        "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
+                        f"SELECT id,slug,specialty,provider,model,{active_column} FROM offices ORDER BY id"
                     ).fetchall()]
                 tenant["office_directory_complete"] = True
         except (sqlite3.Error, OSError, ValueError):
@@ -645,8 +696,10 @@ def build_platform_directory():
     try:
         if os.path.isfile(DB_PATH):
             with db(DB_PATH) as conn:
+                office_columns = {row["name"] for row in conn.execute("PRAGMA table_info(offices)").fetchall()}
+                active_column = "is_active" if "is_active" in office_columns else "1 AS is_active"
                 legacy_offices = [dict(row) for row in conn.execute(
-                    "SELECT id,slug,specialty,provider,model FROM offices ORDER BY id"
+                    f"SELECT id,slug,specialty,provider,model,{active_column} FROM offices ORDER BY id"
                 ).fetchall()]
             legacy_office_directory_complete = True
     except (sqlite3.Error, OSError):

@@ -103,7 +103,7 @@ app.config.update(
 )
 TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants")
 TENANT_REGISTRY_PATH = os.environ.get("MINTORA_TENANT_REGISTRY_PATH") or os.path.join(TENANT_DATA_DIR, "registry.sqlite3")
-PLATFORM_ADMIN_DB_PATH = os.environ.get("MINTORA_PLATFORM_ADMIN_DB_PATH") or os.path.join(SANDBOX_ROOT or os.path.dirname(os.path.abspath(__file__)), "platform_admin.sqlite3")
+PLATFORM_ADMIN_DB_PATH = os.environ.get("MINTORA_PLATFORM_ADMIN_DB_PATH") or os.path.join(SANDBOX_ROOT or os.path.dirname(os.path.abspath(__file__)), "var", "platform_admin.sqlite3")
 init_platform_admin_db(PLATFORM_ADMIN_DB_PATH, app.config["ADMIN_USERNAME"], app.config["ADMIN_PASSWORD_HASH"])
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
 _EXPECTED_PIPELINE_FAILURE = ContextVar("mintora_expected_pipeline_failure", default=False)

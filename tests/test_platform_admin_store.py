@@ -6,6 +6,7 @@ from platform_admin_store import (
     authenticate_platform_admin,
     bootstrap_platform_admin,
     init_platform_admin_db,
+    list_platform_admin_audit,
     list_platform_admins,
     platform_directory_snapshot,
     record_platform_admin_audit,
@@ -90,6 +91,7 @@ def test_platform_admin_audit_records_metadata_without_request_body(tmp_path):
             "SELECT action,method,path,status_code,request_id FROM platform_admin_audit"
         ).fetchone()
     assert row == ("login_failed", "POST", "/api/auth/login", 401, "request-1")
+    assert list_platform_admin_audit(path, 1)[0]["request_id"] == "request-1"
 
 
 def test_platform_admin_cli_bootstrap_allows_only_one_platform_admin(tmp_path):

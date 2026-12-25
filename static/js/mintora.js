@@ -428,7 +428,7 @@ function renderPlatformDirectory(){
         <div><h3>${esc(tenant.name || id)} ${isPlatform ? '<span class="pill on">إدارة المنصة</span>' : ""}</h3>
           <div class="hint" dir="ltr">${esc(id)}</div>
           <div class="pct">الحالة: ${status === "active" ? "نشط" : status === "suspended" ? "موقوف" : esc(status)} | المستخدمون: ${Number(tenant.user_count || tenantUsers.length).toLocaleString("en-US")} | المكاتب: ${Number(tenant.office_count || tenantOffices.length).toLocaleString("en-US")}</div>
-          <div class="pct">تاريخ الإنشاء: ${esc(tenant.created_at || "—")} | التجربة: ${esc(tenant.trial_status || "غير محدد")} | تنتهي: ${esc(tenant.trial_expires_at || "—")} | أول اشتراك مدفوع: ${esc(tenant.first_paid_at || "—")}</div>
+          <div class="pct">تاريخ الإنشاء: ${esc(tenant.created_at || "—")} | تفعيل الباقة: ${esc(tenant.first_package_activation_at || "—")} | حالة التجربة: ${esc(tenant.trial_status || "غير محدد")} | تنتهي: ${esc(tenant.trial_expires_at || "—")} | أول اشتراك مدفوع: ${esc(tenant.first_paid_at || "—")} | زمن التحول بالثواني: ${tenant.conversion_velocity_seconds == null ? "—" : Number(tenant.conversion_velocity_seconds).toLocaleString("en-US")}</div>
         </div>
         ${!isPlatform ? `<button class="${nextStatus === "suspended" ? "danger" : "secondary"}" type="button" data-platform-tenant-status="${esc(id)}" data-next-status="${nextStatus}">${nextStatus === "suspended" ? "إيقاف الحساب" : "إعادة تفعيل الحساب"}</button>` : ""}
       </div>

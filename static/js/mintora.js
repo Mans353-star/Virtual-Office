@@ -151,12 +151,16 @@ async function loadApprovalCenter(){
   panel.classList.toggle("hidden", !admin);
   if(!admin) return;
   try{
-    const data = await api("/api/approval-center/requests?status=pending");
-    panel.innerHTML = (data.requests || []).map(item => {
+    const [data, brainData, lessonData] = await Promise.all([
+      api("/api/approval-center/requests?status=pending"),
+      api("/api/company-brain/entries?status=pending"),
+      canApproveSensitive() ? api("/api/learning/lessons?status=pending") : Promise.resolve({lessons: []})
+    ]);
+    const genericHtml = (data.requests || []).map(item => {
       let payload = {};
       try{ payload = JSON.parse(item.action_payload_json || "{}"); }catch(_){}
       return `<article class="dcard mt-10">
-        <div class="pct">${esc(item.action_type)} · ${esc(item.created_at)} · مقدم الطلب: ${esc(item.requester_id)}</div>
+        <div class="pct">إجراء عام · ${esc(item.action_type)} · ${esc(item.created_at)} · مقدم الطلب: ${esc(item.requester_id)}</div>
         <h3>طلب اعتماد إجراء</h3><p>${esc(item.reason)}</p>
         <pre dir="ltr"><code>${esc(JSON.stringify(payload, null, 2))}</code></pre>
         <div class="hint">تنتهي الصلاحية: ${esc(item.expires_at)} · بصمة الإجراء: <code dir="ltr">${esc(item.action_sha256)}</code></div>
@@ -165,7 +169,26 @@ async function loadApprovalCenter(){
           <button class="danger" data-generic-approval="reject" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">رفض</button>
         </div>
       </article>`;
-    }).join("") || '<div class="empty">لا توجد طلبات اعتماد عامة معلّقة.</div>';
+    }).join("");
+    const brainHtml = (brainData.entries || []).map(item => `<article class="dcard mt-10">
+      <div class="pct">Company Brain · ${esc(item.kind)} · مقدم الطلب: ${esc(item.created_by)}</div>
+      <h3>${esc(item.title)}</h3><p>${esc(item.content)}</p>
+      <div class="hint">بصمة المحتوى: <code dir="ltr">${esc(item.content_sha256)}</code></div>
+      <div class="actions">
+        <button class="primary" data-brain-center-decision="approve" data-brain-id="${esc(item.entry_id)}" data-brain-version="${Number(item.version)}" data-brain-sha="${esc(item.content_sha256)}">اعتماد للذاكرة</button>
+        <button class="danger" data-brain-center-decision="reject" data-brain-id="${esc(item.entry_id)}" data-brain-version="${Number(item.version)}" data-brain-sha="${esc(item.content_sha256)}">رفض</button>
+      </div>
+    </article>`).join("");
+    const lessonHtml = (lessonData.lessons || []).map(item => `<article class="dcard mt-10">
+      <div class="pct">درس مؤسسي · ${esc(item.created_at)} · المكتب: ${esc(item.office_id ?? "عام")}</div>
+      <p>${esc(item.lesson)}</p><p class="hint">السبب الجذري: ${esc(item.root_cause || "غير محدد")}</p>
+      <button class="primary" data-lesson-center-approval="${Number(item.id)}">اعتماد الدرس</button>
+    </article>`).join("");
+    panel.innerHTML =
+      (genericHtml ? '<h4>طلبات الإجراءات العامة</h4>' + genericHtml : '') +
+      (brainHtml ? '<h4 class="mt-10">معلومات Company Brain</h4>' + brainHtml : '') +
+      (lessonHtml ? '<h4 class="mt-10">الدروس المؤسسية</h4>' + lessonHtml : '') ||
+      '<div class="empty">لا توجد طلبات اعتماد معلّقة.</div>';
   }catch(error){ panel.textContent = error.message; }
 }
 
@@ -1860,6 +1883,30 @@ $("approvalRequestBtn")?.addEventListener("click", async () => {
   finally{ button.disabled = false; }
 });
 $("approvalCenterList")?.addEventListener("click", async event => {
+  const brainButton = event.target.closest("[data-brain-center-decision]");
+  if(brainButton){
+    const decision = brainButton.dataset.brainCenterDecision;
+    if(!confirm(decision === "approve" ? "اعتماد هذه المعلومة وإتاحتها لكل المكاتب؟" : "تأكيد رفض هذه المعلومة؟")) return;
+    try{
+      await api("/api/company-brain/entries/" + encodeURIComponent(brainButton.dataset.brainId) + "/decision", {
+        method:"POST", body:JSON.stringify({decision, version:Number(brainButton.dataset.brainVersion), content_sha256:brainButton.dataset.brainSha})
+      });
+      notify(decision === "approve" ? "تم اعتماد معلومة Company Brain." : "تم رفض المعلومة.");
+      await loadApprovalCenter();
+      await loadCompanyBrain();
+    }catch(error){ notify(error.message); }
+    return;
+  }
+  const lessonButton = event.target.closest("[data-lesson-center-approval]");
+  if(lessonButton){
+    if(!confirm("اعتماد هذا الدرس المؤسسي وإتاحته كسياق للمكاتب؟")) return;
+    try{
+      await api("/api/learning/lessons/" + Number(lessonButton.dataset.lessonCenterApproval) + "/approve", {method:"POST", body:"{}"});
+      notify("تم اعتماد الدرس المؤسسي.");
+      await loadApprovalCenter();
+    }catch(error){ notify(error.message); }
+    return;
+  }
   const button = event.target.closest("[data-generic-approval]");
   if(!button) return;
   const decision = button.dataset.genericApproval;

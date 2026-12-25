@@ -127,7 +127,7 @@ def test_generate_gemini_image_uses_interactions_api_and_reports_usage(monkeypat
     )
     assert image_bytes == image
     assert media_type == "image/png"
-    assert cost == Decimal("0.10001")
+    assert cost == Decimal("0.10081")
     assert request_id == "interaction-image-1"
     assert input_tokens == 20
     assert output_tokens == 1680

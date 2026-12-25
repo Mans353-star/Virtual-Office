@@ -2423,26 +2423,41 @@ def wallet_policy_create_proposal():
         proposal_payload = dict(data)
         affected_models = proposal_payload.get("affected_models") or []
         openrouter_ids = [str(model).strip() for model in affected_models if "/" in str(model)]
+        supplied_price_rows = proposal_payload.get("model_price_snapshot") or []
+        manual_rows = [
+            {**item, "source": "platform_admin_manual_rate"}
+            for item in supplied_price_rows
+            if isinstance(item, dict) and str(item.get("model") or "").strip() not in openrouter_ids
+        ]
+        if manual_rows and not platform_admin:
+            return jsonify(error="تعديل تعريفة الموديلات يدويًا متاح لإدارة المنصة فقط."), 403
         if openrouter_ids:
             live_models = fetch_openrouter_models()
             live_by_id = {item["model"]: item for item in live_models}
             missing = [model for model in openrouter_ids if model not in live_by_id]
             if missing:
                 return jsonify(error="تعذر التحقق من أسعار موديلات OpenRouter التالية من الكتالوج الحي: " + ", ".join(missing[:10])), 400
-            proposal_payload["model_price_snapshot"] = [
+            live_rows = [
                 {
                     "model": model,
                     "prompt_usd_per_million": live_by_id[model]["pricing"]["prompt_usd_per_million"],
                     "completion_usd_per_million": live_by_id[model]["pricing"]["completion_usd_per_million"],
+                    "source": "openrouter_live_model_catalog",
                 }
                 for model in openrouter_ids
             ]
             proposal_payload["pricing_snapshot_at"] = live_by_id[openrouter_ids[0]].get("pricing_retrieved_at") or ""
-            active_policy = load_active_policy()
-            previous = active_policy.get("model_price_snapshot") or []
-            proposal_payload["previous_model_price_snapshot"] = [
-                item for item in previous if isinstance(item, dict) and item.get("model") in openrouter_ids
-            ]
+        else:
+            live_rows = []
+            if manual_rows:
+                proposal_payload["pricing_snapshot_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        active_policy = load_active_policy()
+        previous = active_policy.get("model_price_snapshot") or []
+        proposal_payload["model_price_snapshot"] = manual_rows + live_rows
+        proposal_payload["previous_model_price_snapshot"] = [
+            item for item in previous
+            if isinstance(item, dict) and item.get("model") in affected_models
+        ]
         actor_id = (
             "platform-general-manager:" + str(session.get("tenant_user_id") or "owner")
             if platform_admin else tenant_id + ":" + str(session.get("tenant_user_id") or "tenant-admin")

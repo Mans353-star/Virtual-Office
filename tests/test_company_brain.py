@@ -209,3 +209,23 @@ def test_archive_executor_rechecks_brain_entry_version_and_digest(conn):
             conn, entry["entry_id"], expected_version=approved["version"],
             expected_sha256=approved["content_sha256"], actor_id="owner-1",
         )
+
+
+
+def test_governance_review_queues_use_bounded_ordering_indexes(conn):
+    brain_plan = conn.execute(
+        """EXPLAIN QUERY PLAN SELECT * FROM company_brain_entries
+           INDEXED BY idx_company_brain_review_queue
+           WHERE status='pending' ORDER BY updated_at DESC,id DESC LIMIT 50"""
+    ).fetchall()
+    approval_plan = conn.execute(
+        """EXPLAIN QUERY PLAN SELECT * FROM company_approval_requests
+           INDEXED BY idx_company_approvals_review_queue
+           WHERE status='pending' ORDER BY created_at,id LIMIT 50"""
+    ).fetchall()
+    brain_details = " ".join(str(row[3]) for row in brain_plan)
+    approval_details = " ".join(str(row[3]) for row in approval_plan)
+    assert "idx_company_brain_review_queue" in brain_details
+    assert "idx_company_approvals_review_queue" in approval_details
+    assert "USE TEMP B-TREE" not in brain_details
+    assert "USE TEMP B-TREE" not in approval_details

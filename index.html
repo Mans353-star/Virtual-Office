@@ -44,6 +44,7 @@
       <button class="active" data-page="office">🗺️ المكاتب</button>
       <button data-page="tasks">📋 المهام</button>
       <button data-page="results">📄 النتائج</button>
+      <button data-page="image-studio" id="imageStudioNav">🎨 إنشاء الصور</button>
       <button data-page="voice">🎙️ صوتك</button>
       <button data-page="settings">⚙️ الإعدادات</button>
       <button data-page="mail">✉️ البريد</button>
@@ -71,6 +72,22 @@
     </header>
     <section id="office" class="page active"><div id="officeGrid" class="grid"></div></section>
     <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
+    <section id="image-studio" class="page">
+      <div class="panel">
+        <h3 class="heading-reset">استوديو إنشاء الصور</h3>
+        <p class="hint">اكتب وصف الصورة، اختار الموديل والمقاس، وراجِع التكلفة قبل التنفيذ. الخصم من محفظة Mintora: تكلفة المزود الفعلية + 20%.</p>
+        <div class="field"><label for="imagePrompt">وصف الصورة</label><textarea id="imagePrompt" rows="5" maxlength="4000" placeholder="مثال: صورة إعلانية احترافية لمنتج عناية بالبشرة، خلفية بسيطة وإضاءة استوديو..."></textarea></div>
+        <div class="form-grid">
+          <div class="field"><label for="imageModel">موديل إنشاء الصور</label><select id="imageModel"></select></div>
+          <div class="field"><label for="imageResolution">الدقة</label><select id="imageResolution"><option value="1K">1K</option><option value="2K">2K</option><option value="4K">4K</option></select></div>
+          <div class="field"><label for="imageAspectRatio">الأبعاد</label><select id="imageAspectRatio"><option value="1:1">مربع 1:1</option><option value="16:9">أفقي 16:9</option><option value="9:16">رأسي 9:16</option><option value="4:3">أفقي 4:3</option><option value="3:4">رأسي 3:4</option></select></div>
+        </div>
+        <div id="imageModelPrice" class="hint">جاري تحميل موديلات الصور والأسعار...</div>
+        <div class="actions"><button class="primary" id="generateImageBtn" type="button">إنشاء الصورة ومراجعة الخصم</button><button class="secondary" id="refreshImageModelsBtn" type="button">تحديث الموديلات</button></div>
+        <div id="imageStudioStatus" class="hint task-result" aria-live="polite"></div>
+        <div id="imageStudioResult" class="mt-10"></div>
+      </div>
+    </section>
     <section id="results" class="page">
       <div class="toolbar">
         <a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a>

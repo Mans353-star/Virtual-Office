@@ -295,6 +295,9 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
                 )
         conn.execute("DELETE FROM tenant_directory WHERE synced_at<>?", (stamp,))
         conn.execute("DELETE FROM tenant_user_directory WHERE synced_at<>?", (stamp,))
+        conn.execute(
+            "DELETE FROM tenant_office_directory WHERE tenant_id NOT IN (SELECT tenant_id FROM tenant_directory)"
+        )
 
 
 def platform_directory_snapshot(path: str) -> dict:

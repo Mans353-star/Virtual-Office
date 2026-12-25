@@ -1470,13 +1470,27 @@ def init_db(db_path=None):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         # Existing unapproved lessons must not become active guidance after migration.
         conn.execute("UPDATE institutional_lessons SET active=0 WHERE approved_at IS NULL")
-        # Bind legacy pending human approvals to the exact persisted result; never infer a hash at decision time.
+        # Backfill pending approvals only when the full task and attachment context can be hashed safely.
         for approval_row in conn.execute(
-            """SELECT h.task_id,t.result_json FROM human_approvals h
+            """SELECT h.task_id,t.* FROM human_approvals h
                JOIN tasks t ON t.id=h.task_id
                WHERE h.result_sha256='' AND h.status='pending' AND t.result_json IS NOT NULL"""
         ).fetchall():
-            result_hash = hashlib.sha256(str(approval_row["result_json"]).encode("utf-8")).hexdigest()
+            try:
+                attachment_table_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachments'"
+                ).fetchone()
+                pending_attachments = attachments_for(conn, approval_row["task_id"]) if attachment_table_exists else []
+                result_hash = _human_approval_digest(
+                    approval_row["task_id"], dict(approval_row),
+                    str(approval_row["result_json"]), pending_attachments,
+                )
+            except (OSError, ValueError, sqlite3.Error):
+                app.logger.warning(
+                    "Legacy human approval %s could not be safely re-bound; it remains non-executable.",
+                    approval_row["task_id"],
+                )
+                continue
             conn.execute(
                 "UPDATE human_approvals SET result_sha256=? WHERE task_id=? AND result_sha256=''",
                 (result_hash, approval_row["task_id"]),

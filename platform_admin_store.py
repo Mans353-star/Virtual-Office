@@ -226,7 +226,7 @@ def list_platform_admin_audit(path: str, limit: int = 100) -> list[dict]:
 
 def sync_platform_directory(path: str, tenants: list[dict]) -> None:
     """Refresh a compact, non-secret read model; source-of-truth data stays in tenant DBs."""
-    stamp = _now()
+    stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         for tenant in tenants:

@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 
 def _now() -> str:
@@ -144,6 +144,20 @@ def validate_platform_admin_session(path: str, admin_id: str, token_version: int
             (str(admin_id), int(token_version)),
         ).fetchone()
     return row is not None
+
+
+def set_platform_admin_password(path: str, username: str, new_password: str) -> bool:
+    password = str(new_password or "")
+    if len(password) < 16 or len(password) > 256:
+        raise ValueError("Platform admin password must contain 16 to 256 characters")
+    with _connect(path) as conn:
+        cursor = conn.execute(
+            """UPDATE platform_admins
+               SET password_hash=?,token_version=token_version+1,updated_at=?
+               WHERE username=? COLLATE NOCASE AND status='active'""",
+            (generate_password_hash(password), _now(), str(username or "").strip()),
+        )
+    return cursor.rowcount == 1
 
 
 def list_platform_admins(path: str) -> list[dict]:

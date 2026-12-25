@@ -93,6 +93,7 @@ def init_platform_admin_db(path: str, bootstrap_username: str = "", bootstrap_pa
                 specialty TEXT NOT NULL,
                 provider TEXT,
                 model TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
                 synced_at TEXT NOT NULL,
                 PRIMARY KEY(tenant_id, office_id)
             );
@@ -107,6 +108,11 @@ def init_platform_admin_db(path: str, bootstrap_username: str = "", bootstrap_pa
             conn.execute("ALTER TABLE tenant_directory ADD COLUMN first_package_activation_at TEXT")
         if "conversion_velocity_seconds" not in directory_columns:
             conn.execute("ALTER TABLE tenant_directory ADD COLUMN conversion_velocity_seconds INTEGER")
+        office_directory_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(tenant_office_directory)").fetchall()
+        }
+        if "is_active" not in office_directory_columns:
+            conn.execute("ALTER TABLE tenant_office_directory ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1))")
         # One-time migration of the existing environment-managed platform admin.
         # Never overwrite a password or role after the first bootstrap.
         username = str(bootstrap_username or "").strip()
@@ -284,14 +290,15 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
                     continue
                 conn.execute(
                     """INSERT INTO tenant_office_directory
-                       (tenant_id,office_id,slug,specialty,provider,model,synced_at)
-                       VALUES(?,?,?,?,?,?,?)
+                       (tenant_id,office_id,slug,specialty,provider,model,is_active,synced_at)
+                       VALUES(?,?,?,?,?,?,?,?)
                        ON CONFLICT(tenant_id,office_id) DO UPDATE SET
                         slug=excluded.slug,specialty=excluded.specialty,provider=excluded.provider,
-                        model=excluded.model,synced_at=excluded.synced_at""",
+                        model=excluded.model,is_active=excluded.is_active,synced_at=excluded.synced_at""",
                     (tenant_id, office_id, str(office.get("slug") or "")[:120],
                      str(office.get("specialty") or "")[:160],
-                     str(office.get("provider") or "")[:80], str(office.get("model") or "")[:160], stamp),
+                     str(office.get("provider") or "")[:80], str(office.get("model") or "")[:160],
+                     1 if office.get("is_active", 1) else 0, stamp),
                 )
         conn.execute("DELETE FROM tenant_directory WHERE synced_at<>?", (stamp,))
         conn.execute("DELETE FROM tenant_user_directory WHERE synced_at<>?", (stamp,))
@@ -310,7 +317,7 @@ def platform_directory_snapshot(path: str) -> dict:
                FROM tenant_user_directory ORDER BY tenant_id,email"""
         ).fetchall()]
         offices = [dict(row) for row in conn.execute(
-            """SELECT tenant_id,office_id,slug,specialty,provider,model
+            """SELECT tenant_id,office_id,slug,specialty,provider,model,is_active
                FROM tenant_office_directory ORDER BY tenant_id,slug"""
         ).fetchall()]
     users_by_tenant: dict[str, list[dict]] = {}

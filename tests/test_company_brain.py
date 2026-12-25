@@ -1,0 +1,125 @@
+import json
+import sqlite3
+
+import pytest
+
+from company_brain import (
+    init_company_brain_schema, create_brain_entry, list_brain_entries,
+    decide_brain_entry, create_approval_request, list_approval_requests,
+    decide_approval_request,
+)
+
+
+@pytest.fixture
+def conn():
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    init_company_brain_schema(connection)
+    yield connection
+    connection.close()
+
+
+def test_company_brain_entries_are_pending_until_explicit_approval(conn):
+    entry = create_brain_entry(
+        conn, kind="policy", title="Refund policy",
+        content="Refunds require owner review.", created_by="member-1",
+        tags=["refunds", "finance"],
+    )
+    assert entry["status"] == "pending"
+    assert list_brain_entries(conn, status="approved") == []
+    assert len(list_brain_entries(conn, status="pending")) == 1
+
+    approved = decide_brain_entry(
+        conn, entry["entry_id"], approve=True, actor_id="owner-1",
+        actor_role="owner", expected_version=entry["version"],
+        expected_sha256=entry["content_sha256"], reason="Verified by owner",
+    )
+    assert approved["status"] == "approved"
+    assert len(list_brain_entries(conn, status="approved", query="Refund")) == 1
+
+
+def test_company_brain_rejects_stale_version_or_content_hash(conn):
+    entry = create_brain_entry(
+        conn, kind="process", title="Onboarding",
+        content="Use verified business email.", created_by="member-1",
+    )
+    with pytest.raises(ValueError, match="تغير"):
+        decide_brain_entry(
+            conn, entry["entry_id"], approve=True, actor_id="owner-1",
+            actor_role="owner", expected_version=entry["version"],
+            expected_sha256="0" * 64,
+        )
+    assert list_brain_entries(conn, status="pending")
+
+
+def test_company_brain_governance_events_are_append_only(conn):
+    entry = create_brain_entry(
+        conn, kind="preference", title="Tone",
+        content="Use concise language.", created_by="member-1",
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute("UPDATE company_governance_events SET event_type='tampered' WHERE subject_id=?", (entry["entry_id"],))
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute("DELETE FROM company_governance_events WHERE subject_id=?", (entry["entry_id"],))
+
+
+def test_approval_binds_exact_action_and_is_idempotent(conn):
+    payload = {"tenant_id": "tenant-a", "setting": "trial_days", "value": 7}
+    request = create_approval_request(
+        conn, action_type="company.setting.change", action_payload=payload,
+        reason="Change trial setting", requester_id="member-1",
+        idempotency_key="request-001",
+    )
+    duplicate = create_approval_request(
+        conn, action_type="company.setting.change", action_payload=payload,
+        reason="Change trial setting", requester_id="member-1",
+        idempotency_key="request-001",
+    )
+    assert duplicate["approval_id"] == request["approval_id"]
+    assert len(list_approval_requests(conn)) == 1
+
+    with pytest.raises(ValueError, match="لا تطابق"):
+        decide_approval_request(
+            conn, request["approval_id"], approve=True, actor_id="owner-1",
+            actor_role="owner", expected_action_sha256="f" * 64,
+        )
+    assert list_approval_requests(conn, status="pending")
+
+
+def test_approval_requires_explicit_decision_and_cannot_be_replayed(conn):
+    request = create_approval_request(
+        conn, action_type="company.setting.change",
+        action_payload={"setting": "retention_days", "value": 30},
+        reason="Set retention", requester_id="member-1",
+        idempotency_key="request-002",
+    )
+    decided = decide_approval_request(
+        conn, request["approval_id"], approve=True, actor_id="owner-1",
+        actor_role="owner", expected_action_sha256=request["action_sha256"],
+        reason="Approved",
+    )
+    assert decided["status"] == "approved"
+    with pytest.raises(ValueError, match="لم يعد معلقًا"):
+        decide_approval_request(
+            conn, request["approval_id"], approve=False, actor_id="owner-1",
+            actor_role="owner", expected_action_sha256=request["action_sha256"],
+        )
+
+
+def test_expired_approval_is_marked_expired_and_never_approved(conn):
+    request = create_approval_request(
+        conn, action_type="company.setting.change",
+        action_payload={"setting": "external_publish", "value": True},
+        reason="Publish externally", requester_id="member-1",
+        idempotency_key="request-003",
+    )
+    conn.execute(
+        "UPDATE company_approval_requests SET expires_at='2000-01-01T00:00:00+00:00' WHERE approval_id=?",
+        (request["approval_id"],),
+    )
+    with pytest.raises(ValueError, match="انتهت صلاحية"):
+        decide_approval_request(
+            conn, request["approval_id"], approve=True, actor_id="owner-1",
+            actor_role="owner", expected_action_sha256=request["action_sha256"],
+        )
+    assert list_approval_requests(conn, status="expired")

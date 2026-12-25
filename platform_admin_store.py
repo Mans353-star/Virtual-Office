@@ -213,6 +213,13 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
             tenant_id = str(tenant.get("id") or "")
             if not tenant_id:
                 continue
+            office_count = max(0, int(tenant.get("office_count") or 0))
+            if not tenant.get("office_directory_complete", True):
+                previous_offices = conn.execute(
+                    "SELECT office_count FROM tenant_directory WHERE tenant_id=?", (tenant_id,)
+                ).fetchone()
+                if previous_offices:
+                    office_count = int(previous_offices["office_count"] or 0)
             conn.execute(
                 """INSERT INTO tenant_directory
                    (tenant_id,name,status,created_at,user_count,office_count,trial_status,
@@ -226,7 +233,7 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
                 (tenant_id, str(tenant.get("name") or "")[:120],
                  str(tenant.get("status") or "unknown")[:24], str(tenant.get("created_at") or ""),
                  max(0, int(tenant.get("user_count") or 0)),
-                 max(0, int(tenant.get("office_count") or 0)),
+                 office_count,
                  tenant.get("trial_status"), tenant.get("trial_expires_at"),
                  tenant.get("first_paid_at"), stamp),
             )

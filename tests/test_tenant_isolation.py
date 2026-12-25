@@ -587,7 +587,7 @@ def test_request_tenant_context_fails_closed_instead_of_falling_back_to_legacy()
 def test_company_brain_and_approval_center_are_tenant_isolated(tenant_environment):
     admin = mintora_app.app.test_client()
     admin_headers = _login(admin, "admin", "legacy-admin-password")
-    tenant_a = _create_tenant(admin, admin_headers, "Brain A", "brain-a@example.test", "Brain-A-password-1")
+    _create_tenant(admin, admin_headers, "Brain A", "brain-a@example.test", "Brain-A-password-1")
     _create_tenant(admin, admin_headers, "Brain B", "brain-b@example.test", "Brain-B-password-1")
 
     client_a = mintora_app.app.test_client()

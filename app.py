@@ -570,6 +570,11 @@ def build_platform_directory():
     for tenant in tenants:
         tenant_id = tenant["id"]
         tenant["users"] = list_tenant_users(TENANT_REGISTRY_PATH, tenant_id)
+        if not re.fullmatch(r"[a-f0-9]{32}", str(tenant_id)):
+            tenant["office_directory_complete"] = False
+            tenant["offices"] = []
+            tenant["office_count"] = 0
+            continue
         tenant["offices"] = []
         tenant["office_directory_complete"] = False
         try:

@@ -49,6 +49,7 @@
       <button data-page="settings">⚙️ الإعدادات</button>
       <button data-page="mail">✉️ البريد</button>
       <button data-page="approvals">🛡️ الاعتمادات</button>
+      <button data-page="company-brain">🧠 ذاكرة الشركة</button>
       <button data-page="log">📜 سجل التشغيل</button>
       <button data-page="reviews">🧭 مراجعة المدير</button>
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
@@ -102,6 +103,39 @@
         </div>
         <p class="hint">الموافقة هنا لا تعني نشرًا خارجيًا تلقائيًا؛ كل قرار يخص نطاق المهمة المسجل.</p>
         <div id="approvalsList"><div class="empty">جاري تحميل طلبات الاعتماد...</div></div>
+      </div>
+      <div class="panel mt-10">
+        <h3 class="heading-reset">مركز اعتماد الإجراءات</h3>
+        <p class="hint">كل طلب مرتبط بنوع الإجراء وبياناته وبصمة رقمية ثابتة. القرار يسجل الاعتماد أو الرفض فقط؛ لا ينفّذ الإجراء تلقائيًا.</p>
+        <div class="field"><label for="approvalActionType">نوع الإجراء</label><input id="approvalActionType" maxlength="80" placeholder="company.setting.change"></div>
+        <div class="field"><label for="approvalPayload">تفاصيل الإجراء بصيغة JSON</label><textarea id="approvalPayload" rows="4" maxlength="20000" placeholder='{"setting":"example","value":true}'></textarea></div>
+        <div class="field"><label for="approvalReason">سبب طلب الاعتماد</label><textarea id="approvalReason" rows="2" maxlength="1000"></textarea></div>
+        <div class="actions"><button class="primary" id="approvalRequestBtn" type="button">إرسال طلب اعتماد</button><button class="secondary" id="approvalCenterRefreshBtn" type="button">تحديث المركز</button></div>
+        <div id="approvalCenterStatus" class="hint" aria-live="polite"></div>
+        <div id="approvalCenterList"><div class="empty">طلبات الاعتماد العامة تظهر لمدير الحساب فقط.</div></div>
+      </div>
+    </section>
+    <section id="company-brain" class="page">
+      <div class="panel">
+        <h3 class="heading-reset">Company Brain — ذاكرة الشركة</h3>
+        <p class="hint">اجمع معلومات الشركة وسياساتها وإجراءاتها وتفضيلاتها في مكان واحد. أي معلومة جديدة تظل معلّقة ولا تدخل سياق الذكاء الاصطناعي إلا بعد اعتماد مالك الحساب أو المدير.</p>
+        <div class="form-grid">
+          <div class="field"><label for="brainKind">نوع المعلومة</label><select id="brainKind"><option value="company_profile">تعريف الشركة</option><option value="policy">سياسة</option><option value="process">إجراء عمل</option><option value="preference">تفضيل</option><option value="product">منتج أو خدمة</option><option value="customer_context">سياق عميل</option><option value="lesson">درس مؤسسي</option><option value="other">أخرى</option></select></div>
+          <div class="field"><label for="brainTitle">العنوان</label><input id="brainTitle" maxlength="200" placeholder="مثال: سياسة خدمة العملاء"></div>
+          <div class="field"><label for="brainSource">مرجع المصدر (اختياري)</label><input id="brainSource" maxlength="500" placeholder="رابط أو اسم مستند"></div>
+        </div>
+        <div class="field"><label for="brainContent">المعلومة أو السياسة</label><textarea id="brainContent" rows="5" maxlength="20000" placeholder="اكتب المعلومة بوضوح..."></textarea></div>
+        <div class="field"><label for="brainTags">وسوم (افصل بينها بفاصلة)</label><input id="brainTags" maxlength="500" placeholder="مبيعات، خدمة العملاء، استرجاع"></div>
+        <div class="actions"><button class="primary" id="brainSubmitBtn" type="button">إرسال المعلومة للمراجعة</button><button class="secondary" id="brainRefreshBtn" type="button">تحديث الذاكرة</button></div>
+        <div id="brainStatus" class="hint" aria-live="polite"></div>
+      </div>
+      <div class="panel mt-10">
+        <div class="toolbar toolbar--responsive"><h3 class="heading-reset">المعلومات المعتمدة</h3><input id="brainSearch" maxlength="200" placeholder="ابحث في ذاكرة الشركة"></div>
+        <div id="brainApprovedList"><div class="empty">جاري تحميل الذاكرة...</div></div>
+      </div>
+      <div class="panel mt-10" id="brainPendingPanel">
+        <h3 class="heading-reset">معلومات تنتظر الاعتماد</h3>
+        <div id="brainPendingList"><div class="empty">جاري تحميل الطلبات...</div></div>
       </div>
     </section>
     <section id="mail" class="page">

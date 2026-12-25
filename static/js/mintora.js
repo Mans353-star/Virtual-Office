@@ -597,14 +597,15 @@ function renderFreeModelReviewCatalog(){
     const tier = item.mintora_tier_suggestion || "medium";
     const tierLabel = tier === "high" ? "قوي" : tier === "low" ? "ضعيف" : "متوسط";
     const units = Number(item.mintora_units_per_provider_million || (tier === "high" ? 1500000 : tier === "low" ? 800000 : 1000000));
-    const sourceLabel = item.provider === "openrouter" ? "OpenRouter مجاني لدى المزوّد" : "Gemini — مؤهل لحصة الهدية اليومية";
+    const sourceLabel = item.provider === "openrouter" ? "OpenRouter مجاني لدى المزوّد" : "Gemini — الهدية اليومية مخطط لها";
     return '<article class="openrouter-model-card">' +
       '<div class="wallet-policy-meta"><span class="pill">' + esc(sourceLabel) + '</span><span class="pill">بانتظار مراجعة الإدارة</span></div>' +
       '<h4>' + esc(item.label || item.model) + '</h4><code dir="ltr">' + esc(item.model) + '</code>' +
       '<p class="hint">' + esc(item.description || "لا يوجد وصف متاح من المزوّد.") + '</p>' +
       '<div class="openrouter-model-prices"><span>سعر المزوّد<b>غير مسعّر بالدولار</b></span><span>سعر Mintora<b>لم يُعتمد بعد</b></span></div>' +
       '<p class="hint">التصنيف المقترح: <strong>' + tierLabel + '</strong> — ' + units.toLocaleString("en-US") + ' وحدة Mintora لكل مليون توكن من المزوّد. هذا اقتراح للمراجعة فقط ولا يفعّل الخصم.</p>' +
-      '<p class="hint">نمط الهدية: ' + (item.gift_mode === "daily_gift_eligible" ? "حصة Gemini اليومية" : "مجاني لدى المزوّد") + '.</p>' +
+      '<p class="hint">نمط الهدية: ' + (item.gift_mode === "daily_gift_planned" ? "هدية Gemini اليومية (قيد التجهيز)" : "مجاني لدى المزوّد") + '.</p>' +
+      '<p class="hint">' + (item.execution_enabled === false ? "عنصر للمراجعة فقط؛ غير متاح للتنفيذ الحالي." : "موديل نصي؛ ظهوره في كتالوج المراجعة لا يفعّل استخدامه للعملاء.") + '</p>' +
     '</article>';
   }).join("") || '<div class="empty">لا توجد موديلات مطابقة للبحث.</div>';
 }

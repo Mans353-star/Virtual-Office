@@ -100,8 +100,8 @@ async function loadApprovals(){
         <p>${esc(item.reason)}</p>
         <p class="hint">${esc(item.description || "")}</p>
         <div class="actions">
-          <button class="primary" data-approval-decision="approve" data-task-id="${Number(item.task_id)}">موافقة</button>
-          <button class="danger" data-approval-decision="reject" data-task-id="${Number(item.task_id)}">رفض</button>
+          <button class="primary" data-approval-decision="approve" data-task-id="${Number(item.task_id)}" data-result-sha="${esc(item.result_sha256)}">موافقة</button>
+          <button class="danger" data-approval-decision="reject" data-task-id="${Number(item.task_id)}" data-result-sha="${esc(item.result_sha256)}">رفض</button>
         </div>
       </article>`).join("") || '<div class="empty">لا توجد موافقات معلّقة.</div>';
   }catch(error){ panel.textContent = error.message; }
@@ -151,8 +151,9 @@ async function loadApprovalCenter(){
   panel.classList.toggle("hidden", !admin);
   if(!admin) return;
   try{
-    const [data, brainData, lessonData] = await Promise.all([
+    const [data, approvedData, brainData, lessonData] = await Promise.all([
       api("/api/approval-center/requests?status=pending"),
+      api("/api/approval-center/requests?status=approved"),
       api("/api/company-brain/entries?status=pending"),
       canApproveSensitive() ? api("/api/learning/lessons?status=pending") : Promise.resolve({lessons: []})
     ]);
@@ -168,6 +169,17 @@ async function loadApprovalCenter(){
           <button class="primary" data-generic-approval="approve" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">اعتماد</button>
           <button class="danger" data-generic-approval="reject" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">رفض</button>
         </div>
+      </article>`;
+    }).join("");
+    const executableHtml = (approvedData.requests || []).filter(item =>
+      item.execution_status === "pending" && item.action_type === "company_brain.archive_entry"
+    ).map(item => {
+      const payload = item.action_payload || {};
+      return `<article class="dcard mt-10">
+        <div class="pct">اعتماد جاهز للتنفيذ · ${esc(item.action_type)} · ${esc(item.approver_id || "")}</div>
+        <p>${esc(item.reason)}</p>
+        <div class="hint">البصمة المعتمدة: <code dir="ltr">${esc(item.action_sha256)}</code></div>
+        <button class="primary" data-approved-execute="1" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">تنفيذ الإجراء المعتمد</button>
       </article>`;
     }).join("");
     const brainHtml = (brainData.entries || []).map(item => `<article class="dcard mt-10">
@@ -186,6 +198,7 @@ async function loadApprovalCenter(){
     </article>`).join("");
     panel.innerHTML =
       (genericHtml ? '<h4>طلبات الإجراءات العامة</h4>' + genericHtml : '') +
+      (executableHtml ? '<h4 class="mt-10">إجراءات معتمدة وجاهزة للتنفيذ</h4>' + executableHtml : '') +
       (brainHtml ? '<h4 class="mt-10">معلومات Company Brain</h4>' + brainHtml : '') +
       (lessonHtml ? '<h4 class="mt-10">الدروس المؤسسية</h4>' + lessonHtml : '') ||
       '<div class="empty">لا توجد طلبات اعتماد معلّقة.</div>';
@@ -1883,6 +1896,19 @@ $("approvalRequestBtn")?.addEventListener("click", async () => {
   finally{ button.disabled = false; }
 });
 $("approvalCenterList")?.addEventListener("click", async event => {
+  const executeButton = event.target.closest("[data-approved-execute]");
+  if(executeButton){
+    if(!confirm("تنفيذ الإجراء المحلي المعتمد بالبصمة المعروضة؟ لا يمكن إعادة استخدام هذا الاعتماد.")) return;
+    try{
+      await api("/api/approval-center/requests/" + encodeURIComponent(executeButton.dataset.approvalId) + "/execute", {
+        method:"POST", body:JSON.stringify({action_sha256:executeButton.dataset.approvalSha})
+      });
+      notify("تم تنفيذ الإجراء المعتمد وتسجيل النتيجة.");
+      await loadApprovalCenter();
+      await loadCompanyBrain();
+    }catch(error){ notify(error.message); }
+    return;
+  }
   const brainButton = event.target.closest("[data-brain-center-decision]");
   if(brainButton){
     const decision = brainButton.dataset.brainCenterDecision;
@@ -1927,7 +1953,7 @@ $("approvalsList").addEventListener("click", async event => {
   if(!confirm(decision === "approve" ? "تأكيد الموافقة على هذا القرار؟" : "تأكيد رفض هذا القرار؟")) return;
   try{
     await api(`/api/tasks/${taskId}/human-approval`, {
-      method:"POST", body:JSON.stringify({decision})
+      method:"POST", body:JSON.stringify({decision, result_sha256:button.dataset.resultSha})
     });
     notify(decision === "approve" ? "تم تسجيل الموافقة البشرية." : "تم تسجيل الرفض.");
     await loadApprovals();

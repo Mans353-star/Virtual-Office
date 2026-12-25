@@ -61,6 +61,24 @@ def init_platform_admin_db(path: str, bootstrap_username: str = "", bootstrap_pa
             );
             CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_created
                 ON platform_admin_audit(created_at);
+            CREATE TABLE IF NOT EXISTS audit_chain_checkpoints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                event_hash TEXT NOT NULL,
+                signature TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(tenant_id,event_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_chain_checkpoints_tenant
+                ON audit_chain_checkpoints(tenant_id,id);
+            CREATE TRIGGER IF NOT EXISTS audit_chain_checkpoints_no_update
+            BEFORE UPDATE ON audit_chain_checkpoints BEGIN
+                SELECT RAISE(ABORT, 'audit checkpoints are append-only');
+            END;
+            CREATE TRIGGER IF NOT EXISTS audit_chain_checkpoints_no_delete
+            BEFORE DELETE ON audit_chain_checkpoints BEGIN
+                SELECT RAISE(ABORT, 'audit checkpoints are append-only');
+            END;
             CREATE TABLE IF NOT EXISTS tenant_directory (
                 tenant_id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -217,6 +235,52 @@ def record_platform_admin_audit(path: str, *, admin_id: str | None, action: str,
             (admin_id, str(action or "request")[:80], str(method or "")[:12],
              str(route or "")[:240], int(status_code), str(request_id or uuid.uuid4().hex)[:128], _now()),
         )
+
+
+def record_audit_checkpoint(path: str, *, tenant_id: str, event_hash: str, signing_key: str | bytes) -> None:
+    import hashlib
+    import hmac
+
+    key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
+    if len(key) < 32 or not tenant_id or len(event_hash) != 64:
+        raise ValueError("A strong audit signing key, tenant ID and SHA-256 event hash are required")
+    message = f"mintora-audit-checkpoint-v1:{tenant_id}:{event_hash}".encode("utf-8")
+    signature = hmac.new(key, message, hashlib.sha256).hexdigest()
+    with _connect(path) as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO audit_chain_checkpoints
+               (tenant_id,event_hash,signature,created_at) VALUES(?,?,?,?)""",
+            (tenant_id, event_hash, signature, _now()),
+        )
+        stored = conn.execute(
+            "SELECT signature FROM audit_chain_checkpoints WHERE tenant_id=? AND event_hash=?",
+            (tenant_id, event_hash),
+        ).fetchone()
+        if not stored or not hmac.compare_digest(stored["signature"], signature):
+            raise ValueError("Audit checkpoint conflict or signature mismatch")
+
+
+def verify_audit_checkpoints(path: str, *, tenant_id: str, signing_key: str | bytes) -> dict:
+    import hashlib
+    import hmac
+
+    key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
+    if len(key) < 32:
+        raise ValueError("A strong audit signing key is required")
+    with _connect(path) as conn:
+        rows = conn.execute(
+            """SELECT event_hash,signature FROM audit_chain_checkpoints
+               WHERE tenant_id=? ORDER BY id""",
+            (tenant_id,),
+        ).fetchall()
+    verified = 0
+    for row in rows:
+        message = f"mintora-audit-checkpoint-v1:{tenant_id}:{row['event_hash']}".encode("utf-8")
+        expected = hmac.new(key, message, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, row["signature"]):
+            return {"valid": False, "verified": verified, "count": len(rows)}
+        verified += 1
+    return {"valid": True, "verified": verified, "count": len(rows)}
 
 
 def list_platform_admin_audit(path: str, limit: int = 100) -> list[dict]:

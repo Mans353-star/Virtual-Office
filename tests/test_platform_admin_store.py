@@ -1,0 +1,87 @@
+import sqlite3
+
+from werkzeug.security import generate_password_hash
+
+from platform_admin_store import (
+    authenticate_platform_admin,
+    init_platform_admin_db,
+    list_platform_admins,
+    platform_directory_snapshot,
+    record_platform_admin_audit,
+    sync_platform_directory,
+    validate_platform_admin_session,
+)
+
+
+def test_admin_identity_bootstraps_once_and_password_hash_is_not_exposed(tmp_path):
+    path = tmp_path / "admin" / "platform.sqlite3"
+    password_hash = generate_password_hash("A-very-strong-admin-password")
+    init_platform_admin_db(path, "platform-owner", password_hash)
+
+    admin = authenticate_platform_admin(path, "platform-owner", "A-very-strong-admin-password")
+    assert admin and admin["role"] == "superadmin"
+    assert "password_hash" not in admin
+    assert validate_platform_admin_session(path, admin["id"], admin["token_version"])
+    assert authenticate_platform_admin(path, "platform-owner", "wrong-password") is None
+
+    init_platform_admin_db(path, "platform-owner", generate_password_hash("replacement-password"))
+    assert authenticate_platform_admin(path, "platform-owner", "A-very-strong-admin-password")
+    assert authenticate_platform_admin(path, "platform-owner", "replacement-password") is None
+    assert "password_hash" not in list_platform_admins(path)[0]
+
+
+def test_platform_directory_is_a_non_secret_rebuildable_projection(tmp_path):
+    path = tmp_path / "platform.sqlite3"
+    init_platform_admin_db(path)
+    tenants = [{
+        "id": "tenant-1",
+        "name": "Demo Company",
+        "status": "active",
+        "created_at": "2026-12-25T00:00:00+00:00",
+        "user_count": 1,
+        "office_count": 1,
+        "trial_status": "active",
+        "trial_expires_at": "2027-01-01T00:00:00+00:00",
+        "first_paid_at": None,
+        "users": [{
+            "id": "user-1",
+            "email": "owner@example.invalid",
+            "role": "owner",
+            "status": "active",
+            "created_at": "2026-12-25T00:00:00+00:00",
+        }],
+        "offices": [{
+            "id": 1,
+            "slug": "software_engineering",
+            "specialty": "هندسة البرمجيات",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+        }],
+    }]
+    sync_platform_directory(path, tenants)
+    snapshot = platform_directory_snapshot(path)
+    assert snapshot["user_count"] == 1
+    assert snapshot["office_count"] == 1
+    assert snapshot["tenants"][0]["users"][0]["email"] == "owner@example.invalid"
+    assert snapshot["tenants"][0]["offices"][0]["model"] == "gpt-4o-mini"
+
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tenant_user_directory)")}
+        assert "password_hash" not in columns
+        conn.execute("UPDATE tenant_directory SET name='stale'")
+    sync_platform_directory(path, [])
+    assert platform_directory_snapshot(path)["tenants"] == []
+
+
+def test_platform_admin_audit_records_metadata_without_request_body(tmp_path):
+    path = tmp_path / "platform.sqlite3"
+    init_platform_admin_db(path)
+    record_platform_admin_audit(
+        path, admin_id=None, action="login_failed", method="POST",
+        route="/api/auth/login", status_code=401, request_id="request-1",
+    )
+    with sqlite3.connect(path) as conn:
+        row = conn.execute(
+            "SELECT action,method,path,status_code,request_id FROM platform_admin_audit"
+        ).fetchone()
+    assert row == ("login_failed", "POST", "/api/auth/login", 401, "request-1")

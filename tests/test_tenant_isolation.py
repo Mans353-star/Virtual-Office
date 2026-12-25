@@ -660,7 +660,6 @@ def test_tenant_db_context_rejects_cross_tenant_database_inside_request(tenant_e
     )
     with mintora_app.app.test_request_context("/api/test"):
         session["tenant_id"] = tenant_a["tenant_id"]
-        session["tenant_user_id"] = tenant_a["user_id"]
         session["tenant_role"] = "owner"
         with pytest.raises(Forbidden):
             with mintora_app.tenant_db_context(path_b):

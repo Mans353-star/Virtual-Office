@@ -116,7 +116,7 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
         if price is None:
             continue
         supported = item.get("supported_parameters") or {}
-        resolution_values = (supported.get("resolution") or {}).get("values") or []
+        resolution_values = [value for value in ((supported.get("resolution") or {}).get("values") or []) if value in ("1K", "2K", "4K")]
         supports_aspect_ratio = "aspect_ratio" in supported
         rows.append({
             "provider": "openrouter",

@@ -177,7 +177,6 @@ def calculate_usage_pricing(
         "mintora_total_units": input_units + output_units,
         "tariff_source": tariff_source,
         "usd_to_mintora_units_rate": str(conversion_rate) if policy_tariff_applies else None,
-        "service_margin_percent": str(margin_percent) if policy_tariff_applies else None,
     }
 
 

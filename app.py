@@ -290,12 +290,11 @@ def auth_login():
     if login_is_blocked(address):
         record_failed_login_audit(username, 429)
         return jsonify(error="محاولات دخول كثيرة لهذا الحساب. انتظر 15 دقيقة ثم حاول مرة أخرى.", code="login_rate_limited"), 429
+    init_platform_admin_db(
+        PLATFORM_ADMIN_DB_PATH, app.config.get("ADMIN_USERNAME", ""),
+        app.config.get("ADMIN_PASSWORD_HASH", ""),
+    )
     platform_admin = authenticate_platform_admin(PLATFORM_ADMIN_DB_PATH, username, password)
-    # Test-only compatibility for isolated tests that inject an in-memory admin hash.
-    if not platform_admin and app.testing:
-        test_hash = app.config.get("ADMIN_PASSWORD_HASH", "")
-        if test_hash and username == app.config.get("ADMIN_USERNAME") and check_password_hash(test_hash, password):
-            platform_admin = {"id": None, "username": username, "role": "superadmin", "token_version": 0}
     account = authenticate_user(TENANT_REGISTRY_PATH, username, password) if username and "@" in username else None
     if not account and not platform_admin:
         if username == app.config["ADMIN_USERNAME"] and not list_platform_admins(PLATFORM_ADMIN_DB_PATH):
@@ -7161,8 +7160,8 @@ def extract_thumbs(task_id, a, stem):
 
 def run_tests():
     """اختبار التوجيه والوكلاء الثمانية، بما فيها مراجعة Supervisor النهائية."""
-    global DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR
-    original = (DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR)
+    global DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR, PLATFORM_ADMIN_DB_PATH
+    original = (DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR, PLATFORM_ADMIN_DB_PATH)
     budget_env = {
         key: os.environ.get(key)
         for key in ("MINTORA_TOKEN_DAILY_LIMIT", "MINTORA_TOKEN_AGENT_LIMIT", "MINTORA_TOKEN_TASK_LIMIT")
@@ -7179,6 +7178,7 @@ def run_tests():
 
     DB_PATH, AUTO_RUN = test_db, False
     OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR = (os.path.join(work, "cfg.json"), os.path.join(work, "up"), os.path.join(work, "out"))
+    PLATFORM_ADMIN_DB_PATH = os.path.join(work, "platform-admin.sqlite3")
     init_db(test_db)
     orig_gemini = PROVIDERS["gemini"]
     used_models = []
@@ -7210,6 +7210,7 @@ def run_tests():
     saved_auth_config = {key: app.config.get(key) for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING")}
     app.config.update(SECRET_KEY="mintora-integration-test-secret", ADMIN_USERNAME="admin",
                       ADMIN_PASSWORD_HASH=generate_password_hash("mintora-test-password"), TESTING=True)
+    init_platform_admin_db(PLATFORM_ADMIN_DB_PATH, app.config["ADMIN_USERNAME"], app.config["ADMIN_PASSWORD_HASH"])
     client = app.test_client()
     login_response = client.post("/api/auth/login", json={"username": "admin", "password": "mintora-test-password"})
     assert login_response.status_code == 200, login_response.get_json()
@@ -7502,7 +7503,7 @@ def run_tests():
         PROVIDERS["gemini"] = orig_gemini
         PROVIDERS.pop("mock_software", None)
         PROVIDERS.pop("mock_unclassified", None)
-        DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR = original
+        DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR, PLATFORM_ADMIN_DB_PATH = original
         for key, value in budget_env.items():
             if value is None:
                 os.environ.pop(key, None)

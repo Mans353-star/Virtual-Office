@@ -5143,7 +5143,7 @@ def run_pipeline(task_id, initial_reservation_id=None):
                 source_type="task_result", source_id=str(task_id),
                 title=str(task.get("title") or f"Task {task_id}"),
                 body=(markdown + "\\n\\n" + json.dumps(structured, ensure_ascii=False))[:200000],
-                lifecycle="approved" if passed else "ready",
+                lifecycle="approved" if approved and passed and not human_gate_pending else "draft",
             )
         except Exception as search_error:
             app.logger.exception("تعذر فهرسة نتيجة المهمة %s: %s", task_id, search_error)

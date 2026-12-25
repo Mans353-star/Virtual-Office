@@ -80,17 +80,26 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
             (_GEMINI_IMAGE_OUTPUT_TOKENS_1K * _GEMINI_OUTPUT_PER_M / Decimal("1000000"))
             .quantize(Decimal("0.00000001"))
         ),
+        "estimated_cost_usd_by_resolution": {
+            "1K": "0.06720000", "2K": "0.10080000", "4K": "0.15120000",
+        },
         "free": False,
         "supports_aspect_ratio": True,
         "resolutions": ["1K", "2K", "4K"],
         "pricing_source": "Google published token pricing; 1K output estimate",
     }]
 
-    catalog = _request_json(
-        OPENROUTER_BASE + "/images/models",
-        headers={"Accept": "application/json", "User-Agent": "Mintora-Image-Catalog/1.0"},
-        opener=opener,
-    )
+    try:
+        catalog = _request_json(
+            OPENROUTER_BASE + "/images/models",
+            headers={"Accept": "application/json", "User-Agent": "Mintora-Image-Catalog/1.0"},
+            opener=opener,
+        )
+    except RuntimeError:
+        with _CACHE_LOCK:
+            _CACHE["models"] = rows
+            _CACHE["expires"] = current + 60
+        return [dict(item) for item in rows]
     models = catalog.get("data")
     if not isinstance(models, list):
         raise RuntimeError("OpenRouter image catalog response was invalid.")
@@ -116,7 +125,10 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
         if price is None:
             continue
         supported = item.get("supported_parameters") or {}
-        resolution_values = [value for value in ((supported.get("resolution") or {}).get("values") or []) if value in ("1K", "2K", "4K")]
+        all_resolution_values = (supported.get("resolution") or {}).get("values") or []
+        if all_resolution_values and "1K" not in all_resolution_values:
+            continue
+        resolution_values = ["1K"] if "1K" in all_resolution_values else []
         supports_aspect_ratio = "aspect_ratio" in supported
         rows.append({
             "provider": "openrouter",
@@ -186,7 +198,10 @@ def generate_openrouter_image(model, prompt, *, resolution="1K", aspect_ratio="1
         raise RuntimeError("OpenRouter returned an invalid image cost.") from exc
     if not cost.is_finite() or cost < 0:
         raise RuntimeError("OpenRouter returned an invalid image cost.")
-    return image_bytes, media_type, cost, str(result.get("id") or "")
+    usage = result.get("usage") or {}
+    input_tokens = int(usage.get("prompt_tokens") or 0)
+    output_tokens = int(usage.get("completion_tokens") or 0)
+    return image_bytes, media_type, cost, str(result.get("id") or ""), input_tokens, output_tokens
 
 
 def generate_gemini_image(prompt, *, resolution="1K", aspect_ratio="1:1", opener=None):
@@ -231,4 +246,4 @@ def generate_gemini_image(prompt, *, resolution="1K", aspect_ratio="1:1", opener
         Decimal(input_tokens) * _GEMINI_INPUT_PER_M
         + Decimal(output_tokens) * _GEMINI_OUTPUT_PER_M
     ) / Decimal("1000000")
-    return image_bytes, media_type, cost, str(result.get("responseId") or result.get("response_id") or "")
+    return image_bytes, media_type, cost, str(result.get("responseId") or result.get("response_id") or ""), input_tokens, output_tokens

@@ -36,7 +36,7 @@ def test_demo_seed_creates_exactly_two_isolated_tenants_and_is_idempotent(tmp_pa
         initialize_tenant_db=lambda _path: pytest.fail("existing tenants must not be reinitialized"),
     )
     assert second == []
-    assert len(list_tenants(str(registry))) == 3
+    assert len(list_tenants(str(registry))) == 2
 
 
 def test_demo_seed_is_disabled_outside_dev_or_without_explicit_flag(tmp_path):

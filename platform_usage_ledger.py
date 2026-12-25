@@ -222,7 +222,7 @@ def usage_trends(path, month):
                     GROUP BY period ORDER BY period"""
         with _connect(path) as conn:
             rows = [dict(row) for row in conn.execute(
-                query, (start.isoformat() + "T00:00:00", end.isoformat() + "T00:00:00")
+                query, (start.strftime("%Y-%m-%dT00:00:00"), end.strftime("%Y-%m-%dT00:00:00"))
             ).fetchall()]
         values = {row["period"]: row for row in rows}
         periods = []
@@ -262,8 +262,8 @@ def usage_trends(path, month):
                WHERE occurred_at >= ? AND occurred_at < ?
                  AND usage_source='provider_reported' AND tenant_id!='legacy'
                GROUP BY tenant_id ORDER BY tenant_id""",
-            (selected_start.isoformat() + "T00:00:00",
-             selected_end.isoformat() + "T00:00:00"),
+            (selected_start.strftime("%Y-%m-%dT00:00:00"),
+             selected_end.strftime("%Y-%m-%dT00:00:00")),
         ).fetchall()]
     return {"month": month, "daily": daily, "monthly": monthly, "customers": customer_rows}
 

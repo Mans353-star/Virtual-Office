@@ -18,13 +18,22 @@ def load_registry(path: str | Path = DEFAULT_REGISTRY) -> dict:
     offices = data.get("offices")
     if data.get("schema_version") != "1.0" or not isinstance(offices, list):
         raise ValueError("Invalid office reference registry header")
-    ids = [office.get("office_id") for office in offices if isinstance(office, dict)]
-    if len(ids) != 15 or len(set(ids)) != 15:
-        raise ValueError("Office reference registry must contain exactly 15 unique offices")
+    ids = []
     for office in offices:
-        if not isinstance(office.get("references"), list):
+        if not isinstance(office, dict):
+            raise ValueError("Each office registry entry must be an object")
+        office_id = office.get("office_id")
+        if not isinstance(office_id, str) or not office_id.strip():
+            raise ValueError("Each office must have a non-empty office_id")
+        if office_id in ids:
+            raise ValueError("Office reference registry contains duplicate office IDs")
+        ids.append(office_id)
+        references = office.get("references")
+        if not isinstance(references, list):
             raise ValueError("Each office must have a references list")
-        for reference in office["references"]:
+        for reference in references:
+            if not isinstance(reference, dict):
+                raise ValueError("Each office reference must be an object")
             parsed = urlsplit(str(reference.get("url") or ""))
             if parsed.scheme != "https" or not parsed.hostname:
                 raise ValueError("Office references must use HTTPS URLs")

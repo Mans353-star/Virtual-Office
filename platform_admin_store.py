@@ -70,7 +70,9 @@ def init_platform_admin_db(path: str, bootstrap_username: str = "", bootstrap_pa
                 office_count INTEGER NOT NULL DEFAULT 0,
                 trial_status TEXT,
                 trial_expires_at TEXT,
+                first_package_activation_at TEXT,
                 first_paid_at TEXT,
+                conversion_velocity_seconds INTEGER,
                 synced_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS tenant_user_directory (
@@ -98,6 +100,13 @@ def init_platform_admin_db(path: str, bootstrap_username: str = "", bootstrap_pa
                 ON tenant_office_directory(tenant_id, slug);
             """
         )
+        directory_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(tenant_directory)").fetchall()
+        }
+        if "first_package_activation_at" not in directory_columns:
+            conn.execute("ALTER TABLE tenant_directory ADD COLUMN first_package_activation_at TEXT")
+        if "conversion_velocity_seconds" not in directory_columns:
+            conn.execute("ALTER TABLE tenant_directory ADD COLUMN conversion_velocity_seconds INTEGER")
         # One-time migration of the existing environment-managed platform admin.
         # Never overwrite a password or role after the first bootstrap.
         username = str(bootstrap_username or "").strip()
@@ -234,19 +243,23 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
             conn.execute(
                 """INSERT INTO tenant_directory
                    (tenant_id,name,status,created_at,user_count,office_count,trial_status,
-                    trial_expires_at,first_paid_at,synced_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?)
+                    trial_expires_at,first_package_activation_at,first_paid_at,
+                    conversion_velocity_seconds,synced_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(tenant_id) DO UPDATE SET
                     name=excluded.name,status=excluded.status,created_at=excluded.created_at,
                     user_count=excluded.user_count,office_count=excluded.office_count,
                     trial_status=excluded.trial_status,trial_expires_at=excluded.trial_expires_at,
-                    first_paid_at=excluded.first_paid_at,synced_at=excluded.synced_at""",
+                    first_package_activation_at=excluded.first_package_activation_at,
+                    first_paid_at=excluded.first_paid_at,
+                    conversion_velocity_seconds=excluded.conversion_velocity_seconds,
+                    synced_at=excluded.synced_at""",
                 (tenant_id, str(tenant.get("name") or "")[:120],
                  str(tenant.get("status") or "unknown")[:24], str(tenant.get("created_at") or ""),
                  max(0, int(tenant.get("user_count") or 0)),
-                 office_count,
-                 tenant.get("trial_status"), tenant.get("trial_expires_at"),
-                 tenant.get("first_paid_at"), stamp),
+                 office_count, tenant.get("trial_status"), tenant.get("trial_expires_at"),
+                 tenant.get("first_package_activation_at"), tenant.get("first_paid_at"),
+                 tenant.get("conversion_velocity_seconds"), stamp),
             )
             for user in tenant.get("users") or []:
                 user_id = str(user.get("id") or "")

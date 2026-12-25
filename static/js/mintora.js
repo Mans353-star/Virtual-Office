@@ -1232,7 +1232,7 @@ function renderImageModelPrice(){
   const picked = selectedImageModel();
   const item = imageStudioModels.find(row => row.provider === picked.provider && row.model === picked.model);
   if(!item){ $("imageModelPrice").textContent = "لا يوجد موديل صور متاح بسعر موثق."; return; }
-  const providerCost = Number(item.estimated_cost_usd || 0);
+  const providerCost = Number((item.estimated_cost_usd_by_resolution || {})[$("imageResolution").value] || item.estimated_cost_usd || 0);
   const customerCost = providerCost * 1.2;
   const resolution = $("imageResolution");
   if(item.resolutions && item.resolutions.length){
@@ -1274,6 +1274,7 @@ async function loadImageStudioModels(){
   }
 }
 $("imageModel")?.addEventListener("change", renderImageModelPrice);
+$("imageResolution")?.addEventListener("change", renderImageModelPrice);
 $("refreshImageModelsBtn")?.addEventListener("click", loadImageStudioModels);
 $("generateImageBtn")?.addEventListener("click", async () => {
   const prompt = $("imagePrompt").value.trim();

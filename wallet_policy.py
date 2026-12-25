@@ -240,7 +240,7 @@ def _validate_payload(payload):
             prompt = row.get("prompt_usd_per_million")
             completion = row.get("completion_usd_per_million")
             if model not in clean_models:
-                raise ValueError("كل سعر في اللقطة يجب أن يخص موديلًا موجودًا في قائمة الموديلات المتأثرة.")
+                continue
             if any(existing["model"] == model for existing in result):
                 raise ValueError("لا تكرر نفس الموديل في لقطة الأسعار.")
             if isinstance(prompt, bool) or isinstance(completion, bool):

@@ -67,10 +67,14 @@ def seed_demo_tenants(
 
 
 if __name__ == "__main__":
-    from app import init_db
+    from app import init_db, TENANT_DATA_DIR, TENANT_REGISTRY_PATH
 
-    registry = os.environ["MINTORA_TENANT_REGISTRY"]
-    data_dir = os.environ["MINTORA_TENANT_DATA_DIR"]
+    registry = (
+        os.environ.get("MINTORA_TENANT_REGISTRY_PATH")
+        or os.environ.get("MINTORA_TENANT_REGISTRY")
+        or TENANT_REGISTRY_PATH
+    )
+    data_dir = os.environ.get("MINTORA_TENANT_DATA_DIR") or TENANT_DATA_DIR
     created = seed_demo_tenants(
         registry, data_dir,
         environment=os.environ.get("MINTORA_ENV", ""),

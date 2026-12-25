@@ -6281,6 +6281,17 @@ def resolve_task_human_approval(task_id):
                     (now_iso(), task_id),
                 )
             deliverables_status = "failed"
+    elif decision == "approve" and task_output and atts:
+        with db() as conn:
+            conn.execute(
+                "UPDATE human_approvals SET execution_status='failed',execution_finished_at=? WHERE task_id=? AND execution_status='executing'",
+                (now_iso(), task_id),
+            )
+            log_event(
+                conn, task_id, "human_approved_deliverables_failed",
+                "بوابة الاعتماد البشري", "المكتب أو ملف المهمة غير متاح للتنفيذ الآمن.",
+            )
+        deliverables_status = "failed"
     return jsonify(
         ok=True, task_id=task_id, status=status,
         approver_id=approver_id, scope=approval["scope"],

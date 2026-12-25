@@ -91,8 +91,8 @@ def create_platform_usage_blueprint(
             return denial
         try:
             tenants = tenant_directory_loader()
-            sync_platform_directory(platform_admin_db_path, tenants)
-            snapshot = platform_directory_snapshot(platform_admin_db_path)
+            sync_platform_directory(admin_db_path(), tenants)
+            snapshot = platform_directory_snapshot(admin_db_path())
             usage_month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
             usage = month_summary(usage_db_path, usage_month, include_simulated=True)
             snapshot["overview"] = {

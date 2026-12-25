@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -77,8 +78,8 @@ def stage_external_item(conn, *, source_type, source_ref, title, content,
     actor = str(created_by or "").strip()
     if source_type not in _ALLOWED_SOURCES:
         raise ValueError("مصدر البيانات غير مسموح به.")
-    if not source_ref or len(source_ref) > 500 or not actor:
-        raise ValueError("مرجع المصدر وهوية المستورد مطلوبان.")
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,500}", source_ref) or not actor:
+        raise ValueError("مرجع المصدر يجب أن يكون معرفًا آمنًا بلا روابط أو معاملات أو أسرار.")
     if not title or len(title) > 200 or not content or len(content) > _MAX_CONTENT:
         raise ValueError("عنوان أو محتوى المصدر غير صالح أو تجاوز الحد.")
     if content_type not in _ALLOWED_TYPES:

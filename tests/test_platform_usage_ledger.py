@@ -140,7 +140,7 @@ def test_usage_trends_split_platform_from_customer_totals_and_exclude_simulation
     dec5 = next(row for row in result["daily"] if row["period"] == "2026-12-05")
     assert dec5["platform_total_units"] == 14
     assert dec5["customers_total_units"] == 140
-    assert sum(row["customers_total_units"] for row in result["monthly"]) == 210
+    assert sum(row["customers_total_units"] for row in result["monthly"]) == 220
     customers = {row["tenant_id"]: row for row in result["customers"]}
     assert set(customers) == {"tenant-a"}
     assert customers["tenant-a"]["input_units"] == 150

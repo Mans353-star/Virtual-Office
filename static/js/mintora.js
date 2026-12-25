@@ -495,7 +495,8 @@ function renderWalletPolicy(){
     return (rows || []).map(row => {
       const old = previous.get(row.model) || {};
       const price = value => Number(value || 0).toLocaleString("en-US", {maximumFractionDigits:6});
-      return `<div class="wallet-policy-meta"><code dir="ltr">${esc(row.model)}</code><span class="hint">الإدخال: ${old.prompt_usd_per_million === undefined ? "—" : "$" + price(old.prompt_usd_per_million)} ← $${price(row.prompt_usd_per_million)}/مليون (${change(old.prompt_usd_per_million,row.prompt_usd_per_million)})</span><span class="hint">الإخراج: ${old.completion_usd_per_million === undefined ? "—" : "$" + price(old.completion_usd_per_million)} ← $${price(row.completion_usd_per_million)}/مليون (${change(old.completion_usd_per_million,row.completion_usd_per_million)})</span></div>`;
+      const sourceLabel = row.source === "platform_admin_manual_rate" ? "تعريفة يدوية اعتمدتها المنصة" : "مرجع OpenRouter الحي";
+      return `<div class="wallet-policy-meta"><code dir="ltr">${esc(row.model)}</code><span class="hint">${sourceLabel}</span><span class="hint">الإدخال: ${old.prompt_usd_per_million === undefined ? "—" : "$" + price(old.prompt_usd_per_million)} ← ${price(row.prompt_usd_per_million)}/مليون (${change(old.prompt_usd_per_million,row.prompt_usd_per_million)})</span><span class="hint">الإخراج: ${old.completion_usd_per_million === undefined ? "—" : "$" + price(old.completion_usd_per_million)} ← ${price(row.completion_usd_per_million)}/مليون (${change(old.completion_usd_per_million,row.completion_usd_per_million)})</span></div>`;
     }).join("");
   };
   current.innerHTML = policy.configured

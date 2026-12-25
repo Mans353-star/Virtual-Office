@@ -265,7 +265,7 @@ def _prepare_production_wallet_tenant(tmp_path, monkeypatch, client, *, daily_li
     monkeypatch.setattr(
         mintora_app, "resolve_tenant_db_path", lambda *_args: str(tenant_db),
     )
-    _set_demo_session(client, "production-tenant")
+    _set_demo_session(client, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     from wallet_ledger import record_platform_funding, create_topup_request, approve_topup_request
     record_platform_funding(
         wallet_db, transaction_id="test-platform-fund",
@@ -274,7 +274,7 @@ def _prepare_production_wallet_tenant(tmp_path, monkeypatch, client, *, daily_li
         actor_user_id="platform-gm",
     )
     create_topup_request(
-        wallet_db, request_id="test-production-topup", tenant_id="production-tenant",
+        wallet_db, request_id="test-production-topup", tenant_id="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         amount_minor=5_000, currency="EGP", receipt_ref="test-customer-receipt",
         requested_by="tenant-owner",
     )

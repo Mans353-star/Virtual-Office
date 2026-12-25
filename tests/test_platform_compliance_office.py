@@ -4,7 +4,7 @@ import app as mintora_app
 
 
 def _login_as(client, role, tenant=None):
-    with client.session_transaction(base_url="http://127.0.0.1") as session:
+    with client.session_transaction() as session:
         session["mintora_authenticated"] = True
         session["mintora_csrf"] = "test-csrf"
         session["tenant_id"] = tenant["tenant_id"] if tenant else "legacy"
@@ -72,11 +72,27 @@ def test_only_platform_superadmin_can_read_or_export_platform_usage(tmp_path, mo
 def test_customer_cannot_create_task_in_internal_compliance_office(tmp_path, monkeypatch):
     monkeypatch.setattr(mintora_app, "DB_PATH", str(tmp_path / "legacy.sqlite3"))
     monkeypatch.setattr(mintora_app, "OFFICES_CONFIG", str(tmp_path / "offices.json"))
-    mintora_app.init_db()
-    with mintora_app.db() as conn:
+    from mintora_tenants import init_registry, provision_tenant
+    registry = tmp_path / "registry.sqlite3"
+    tenant_root = tmp_path / "tenants"
+    monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(registry))
+    monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tenant_root))
+    init_registry(str(registry), str(tenant_root))
+    tenant = provision_tenant(
+        str(registry), str(tenant_root), "Compliance Customer",
+        "compliance-customer@example.test", "Compliance-Customer-Password-1",
+    )
+    mintora_app.init_db(tenant["db_path"])
+    with mintora_app.db(tenant["db_path"]) as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO offices
+               (slug,specialty,provider,model,created_at,is_active)
+               VALUES('platform_compliance','مركز الامتثال ومطابقة الاستهلاك','internal','internal',?,1)""",
+            (mintora_app.now_iso(),),
+        )
         office = conn.execute("SELECT id FROM offices WHERE slug='platform_compliance'").fetchone()
     with mintora_app.app.test_client() as client:
-        _login_as(client, "owner")
+        _login_as(client, "owner", tenant)
         response = client.post(
             "/api/tasks", json={"description":"private compliance job","desk_id":office["id"]},
             headers={"X-CSRF-Token":"test-csrf"},

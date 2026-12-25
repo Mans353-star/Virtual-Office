@@ -74,6 +74,8 @@ def test_external_source_validation_rejects_unsupported_types_and_oversize(conn)
         _stage(conn, content="x" * 20001)
     with pytest.raises(ValueError, match="نوع المحتوى"):
         _stage(conn, content_type="text/html")
+    with pytest.raises(ValueError, match="حقولًا غير مسموح"):
+        _stage(conn, metadata={"access_token": "do-not-store"})
 
 
 def test_rejected_ingestion_is_terminal_and_cannot_be_deleted(conn):

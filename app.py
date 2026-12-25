@@ -5081,7 +5081,9 @@ def run_pipeline(task_id, initial_reservation_id=None):
                     (
                         task_id, f"task:{task_id}:office:{office['slug']}", critical_reason,
                         str(task.get("created_by") or "system"), now,
-                        hashlib.sha256(json.dumps(structured, ensure_ascii=False).encode("utf-8")).hexdigest(),
+                        _human_approval_digest(
+                            task_id, task, json.dumps(structured, ensure_ascii=False), atts,
+                        ),
                     ),
                 )
                 log_event(
@@ -6113,10 +6115,16 @@ def resolve_task_human_approval(task_id):
         task_row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not task_row or not task_row["result_json"]:
             return jsonify(error="نتيجة المهمة غير متاحة؛ لا يمكن اعتمادها."), 409
-        actual_result_sha = hashlib.sha256(str(task_row["result_json"]).encode("utf-8")).hexdigest()
+        current_attachments = attachments_for(conn, task_id)
+        try:
+            actual_result_sha = _human_approval_digest(
+                task_id, dict(task_row), str(task_row["result_json"]), current_attachments,
+            )
+        except (OSError, ValueError):
+            return jsonify(error="تعذر التحقق من الملفات أو سياق المهمة؛ تم إيقاف الاعتماد."), 409
         if (not hmac.compare_digest(expected_result_sha, str(approval["result_sha256"] or ""))
                 or not hmac.compare_digest(actual_result_sha, str(approval["result_sha256"] or ""))):
-            return jsonify(error="تغيرت نتيجة المهمة بعد عرضها؛ أعد تحميل الطلب قبل اتخاذ القرار."), 409
+            return jsonify(error="تغيرت نتيجة المهمة أو بياناتها أو ملفاتها بعد عرضها؛ أعد تحميل الطلب."), 409
         status = "approved" if decision == "approve" else "rejected"
         conn.execute(
             """UPDATE human_approvals SET status=?,approver_id=?,approver_role=?,decided_at=?,
@@ -6135,7 +6143,7 @@ def resolve_task_human_approval(task_id):
         if decision == "approve":
             task_output = dict(task_row)
             office = check_office_exists(conn, task_output["desk_id"])
-            atts = attachments_for(conn, task_id)
+            atts = current_attachments
             if not atts:
                 conn.execute(
                     "UPDATE human_approvals SET execution_status='not_required' WHERE task_id=?",
@@ -6877,6 +6885,37 @@ def link_attachments(conn, task_id, ids):
 
 def attachments_for(conn, task_id):
     return [dict(r) for r in conn.execute("SELECT * FROM attachments WHERE task_id=? ORDER BY id", (task_id,)).fetchall()]
+
+
+def _human_approval_digest(task_id, task, result_json, attachments):
+    upload_root = os.path.realpath(tenant_storage_path("uploads"))
+    bound_files = []
+    for attachment in attachments:
+        raw_path = str(attachment.get("path") or "")
+        if not raw_path or os.path.islink(raw_path):
+            raise ValueError("ملف مرفق غير صالح؛ لا يمكن إصدار بصمة اعتماد آمنة.")
+        resolved = os.path.realpath(raw_path)
+        if os.path.commonpath((upload_root, resolved)) != upload_root or not os.path.isfile(resolved):
+            raise ValueError("مسار الملف المرفق خارج مساحة العميل أو غير متاح.")
+        digest = hashlib.sha256()
+        with open(resolved, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        bound_files.append({
+            "id": int(attachment["id"]), "name": str(attachment["name"]),
+            "ext": str(attachment["ext"]), "kind": str(attachment["kind"]),
+            "size": int(attachment.get("size") or 0), "sha256": digest.hexdigest(),
+        })
+    payload = {
+        "task_id": int(task_id), "title": str(task.get("title") or ""),
+        "description": str(task.get("description") or ""),
+        "desk_id": task.get("desk_id"),
+        "result_json_sha256": hashlib.sha256(str(result_json).encode("utf-8")).hexdigest(),
+        "attachments": bound_files,
+    }
+    return hashlib.sha256(json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
 
 
 def attachments_line(conn, task_id):

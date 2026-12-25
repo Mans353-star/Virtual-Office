@@ -1223,6 +1223,7 @@ $("saveVoiceBtn").addEventListener("click", async () => {
 
 
 let imageStudioModels = [];
+let pendingImageQuote = null;
 function selectedImageModel(){
   const [provider, ...rest] = ($("imageModel")?.value || "").split("|");
   return {provider, model: rest.join("|")};
@@ -1272,7 +1273,7 @@ $("generateImageBtn")?.addEventListener("click", async () => {
   $("imageStudioResult").innerHTML = "";
   try{
     $("imageStudioStatus").textContent = "بحسب تكلفة المزود ورصيد المحفظة...";
-    const quote = await api("/api/images/quote", {
+    const quote = pendingImageQuote || await api("/api/images/quote", {
       method:"POST",
       body:JSON.stringify({prompt, provider:picked.provider, model:picked.model,
         resolution:$("imageResolution").value, aspect_ratio:$("imageAspectRatio").value})
@@ -1286,16 +1287,18 @@ $("generateImageBtn")?.addEventListener("click", async () => {
       "الرصيد المتاح: " + Number(quote.available_units).toLocaleString("en-US") + " وحدة",
       "السعر النهائي يُسوّى حسب تكلفة المزود الفعلية."
     ].join("\n");
-    if(!window.confirm(summary)) { $("imageStudioStatus").textContent = "تم الإلغاء قبل الاتصال بالمزود."; return; }
+    if(!window.confirm(summary)) { pendingImageQuote = null; $("imageStudioStatus").textContent = "تم الإلغاء قبل الاتصال بالمزود."; return; }
     $("imageStudioStatus").textContent = "جاري إنشاء الصورة...";
     const result = await api("/api/images/generate", {
       method:"POST", body:JSON.stringify({quote_id:quote.quote_id, accepted:true})
     });
     if(result.approval_required){
+      pendingImageQuote = quote;
       $("imageStudioStatus").textContent = result.message + " رقم طلب الاعتماد: " + result.approval_id + ". بعد اعتماد المدير العام اضغط إنشاء الصورة مرة أخرى بنفس التقدير إذا لم تنتهِ صلاحيته.";
       return;
     }
     if(!result.ok) throw new Error(result.error || "تعذر إنشاء الصورة.");
+    pendingImageQuote = null;
     $("imageStudioStatus").textContent = "تم إنشاء الصورة وتسوية التكلفة الفعلية: $" +
       Number(result.provider_cost_usd).toFixed(6) + " + 20%، والخصم " +
       Number(result.charged_units).toLocaleString("en-US") + " وحدة Mintora.";

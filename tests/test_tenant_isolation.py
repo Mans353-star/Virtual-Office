@@ -27,6 +27,7 @@ def tenant_environment(tmp_path, monkeypatch):
         "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
         "TENANT_DATA_DIR": mintora_app.TENANT_DATA_DIR,
         "TENANT_REGISTRY_PATH": mintora_app.TENANT_REGISTRY_PATH,
+        "PLATFORM_ADMIN_DB_PATH": mintora_app.PLATFORM_ADMIN_DB_PATH,
         "SECRET_KEY": mintora_app.app.config.get("SECRET_KEY"),
         "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
         "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
@@ -38,6 +39,7 @@ def tenant_environment(tmp_path, monkeypatch):
     monkeypatch.setattr(mintora_app, "OUTPUT_DIR", str(tmp_path / "legacy-outputs"))
     monkeypatch.setattr(mintora_app, "TENANT_DATA_DIR", str(tmp_path / "tenants"))
     monkeypatch.setattr(mintora_app, "TENANT_REGISTRY_PATH", str(tmp_path / "registry.sqlite3"))
+    monkeypatch.setattr(mintora_app, "PLATFORM_ADMIN_DB_PATH", str(tmp_path / "platform-admin.sqlite3"))
     monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate-limits.sqlite3"))
     mintora_tenants.init_registry(mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR)
     mintora_app.app.config.update(
@@ -46,6 +48,7 @@ def tenant_environment(tmp_path, monkeypatch):
         ADMIN_PASSWORD_HASH=generate_password_hash("legacy-admin-password"),
         TESTING=False,
     )
+    mintora_app.init_platform_admin_db(mintora_app.PLATFORM_ADMIN_DB_PATH, "admin", mintora_app.app.config["ADMIN_PASSWORD_HASH"])
     mintora_app.init_db()
     yield
     for key, value in old.items():

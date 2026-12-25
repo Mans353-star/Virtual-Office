@@ -5851,7 +5851,7 @@ def resolve_task_human_approval(task_id):
 
 
 
-def _image_cost_to_wallet_units(provider_cost_usd, policy, rate_card):
+def _image_cost_to_wallet_units(provider_cost_usd, policy, rate_card, model):
     cost = Decimal(str(provider_cost_usd))
     if not cost.is_finite() or cost < 0:
         raise ValueError("تكلفة الصورة من المزود غير صالحة.")
@@ -5859,7 +5859,7 @@ def _image_cost_to_wallet_units(provider_cost_usd, policy, rate_card):
     # Image generation always uses the user-approved 20% service margin.
     margin = Decimal("1.20")
     conversion = policy.get("usd_to_mintora_units_rate")
-    if provider_cost_usd is not None and conversion is not None:
+    if model in affected and conversion is not None:
         conversion_rate = Decimal(str(conversion))
         units = (cost * margin * conversion_rate).to_integral_value(rounding=ROUND_CEILING)
     else:
@@ -5935,8 +5935,10 @@ def quote_image_generation():
             return jsonify(error="هامش إنشاء الصور المعتمد يجب أن يكون 20% قبل تفعيل هذا الموديل."), 409
         rate_card = load_rate_card()
         provider_estimate = Decimal(str(item["estimated_cost_usd"]))
+        if provider == "gemini":
+            provider_estimate += Decimal(max(1, len(prompt) // 4)) * Decimal("0.50") / Decimal("1000000")
         # 2x reserve protects against provider endpoint routing differences; final charge uses actual cost.
-        estimated_units = _image_cost_to_wallet_units(provider_estimate, policy, rate_card)
+        estimated_units = _image_cost_to_wallet_units(provider_estimate, policy, rate_card, model)
         reserve_units = max(1, (estimated_units * 2))
         wallet = tenant_wallet_balance(WALLET_DB_PATH, tenant_id)
         if wallet["available_units"] < reserve_units:
@@ -6065,7 +6067,9 @@ def generate_image():
                 quote["model"], quote["prompt"], resolution=quote["resolution"],
                 aspect_ratio=quote["aspect_ratio"],
             )
-        actual_units = _image_cost_to_wallet_units(actual_cost, policy, current_rate_card)
+        if len(image_bytes) > 20 * 1024 * 1024:
+            raise RuntimeError("Generated image exceeded Mintora storage safety limit.")
+        actual_units = _image_cost_to_wallet_units(actual_cost, policy, current_rate_card, quote["model"])
         if actual_units <= 0:
             actual_units = 1
         ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[media_type]

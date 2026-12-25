@@ -489,7 +489,7 @@ PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.
 WALLET_DB_PATH = os.environ.get("MINTORA_WALLET_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_wallet.sqlite3")
 app.register_blueprint(create_platform_usage_blueprint(
     usage_db_path=PLATFORM_USAGE_DB_PATH,
-    platform_admin_db_path=PLATFORM_ADMIN_DB_PATH,
+    platform_admin_db_path=lambda: PLATFORM_ADMIN_DB_PATH,
     tenant_directory_loader=lambda: build_platform_directory(),
     tenant_registry_path=TENANT_REGISTRY_PATH,
     tenant_data_dir=TENANT_DATA_DIR,

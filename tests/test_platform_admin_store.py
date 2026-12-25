@@ -62,6 +62,7 @@ def test_platform_directory_is_a_non_secret_rebuildable_projection(tmp_path):
             "specialty": "هندسة البرمجيات",
             "provider": "openai",
             "model": "gpt-4o-mini",
+            "is_active": 0,
         }],
     }]
     sync_platform_directory(path, tenants)
@@ -70,6 +71,7 @@ def test_platform_directory_is_a_non_secret_rebuildable_projection(tmp_path):
     assert snapshot["office_count"] == 1
     assert snapshot["tenants"][0]["users"][0]["email"] == "owner@example.invalid"
     assert snapshot["tenants"][0]["offices"][0]["model"] == "gpt-4o-mini"
+    assert snapshot["tenants"][0]["offices"][0]["is_active"] == 0
 
     with sqlite3.connect(path) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(tenant_user_directory)")}

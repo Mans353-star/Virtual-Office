@@ -187,7 +187,7 @@ async function loadAll(){
     platformUsageData = usage;
     if(platformAdminAccess){
       try{
-        platformDirectoryData = await api("/api/admin/directory");
+        platformDirectoryData = await api("/api/admin/overview?month=" + encodeURIComponent(usageMonth));
       }catch(directoryError){
         platformDirectoryData = null;
         notify("تعذر تحديث دليل المنصة: " + directoryError.message);
@@ -389,10 +389,12 @@ function renderPlatformDirectory(){
   const customers = tenants.filter(item => item.tenant_id !== "legacy");
   const users = Number(platformDirectoryData.user_count || 0);
   const offices = Number(platformDirectoryData.office_count || 0);
+  const usageGroups = Number(platformDirectoryData.overview?.usage_group_count || 0);
   stats.innerHTML = `
     <div class="usage-total"><span>مساحات العملاء</span><strong>${customers.length.toLocaleString("en-US")}</strong></div>
     <div class="usage-total"><span>حسابات المستخدمين</span><strong>${users.toLocaleString("en-US")}</strong></div>
-    <div class="usage-total"><span>المكاتب المسجلة</span><strong>${offices.toLocaleString("en-US")}</strong></div>`;
+    <div class="usage-total"><span>المكاتب المسجلة</span><strong>${offices.toLocaleString("en-US")}</strong></div>
+    <div class="usage-total"><span>مجموعات استهلاك ${esc(platformDirectoryData.overview?.usage_month || "")}</span><strong>${usageGroups.toLocaleString("en-US")}</strong></div>`;
   panel.innerHTML = tenants.map(tenant => {
     const id = String(tenant.tenant_id || "");
     const isPlatform = id === "legacy";
@@ -1295,7 +1297,7 @@ if($("walletAdminReservations")) $("walletAdminReservations").addEventListener("
 });
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
 if($("platformDirectoryRefreshBtn")) $("platformDirectoryRefreshBtn").addEventListener("click", async () => {
-  try{ platformDirectoryData = await api("/api/admin/directory"); renderPlatformDirectory(); notify("اتحدّث دليل المنصة."); }
+  try{ platformDirectoryData = await api("/api/admin/overview?month=" + encodeURIComponent($("usageMonth")?.value || new Date().toISOString().slice(0,7))); renderPlatformDirectory(); notify("اتحدّث دليل المنصة."); }
   catch(error){ notify(error.message); }
 });
 if($("platformDirectoryList")) $("platformDirectoryList").addEventListener("click", async event => {

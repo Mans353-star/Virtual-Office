@@ -191,7 +191,8 @@
             <p class="hint">هذه شاشة إعداد المقترح فقط. الإرسال لا يغيّر الأسعار؛ لا يسري شيء قبل اعتماد المدير العام.</p>
             <div class="field"><label for="walletPolicyTitleInput">عنوان التحديث</label><input id="walletPolicyTitleInput" maxlength="160" placeholder="مثال: تحديث أسعار موديلات OpenRouter"></div>
             <div class="field"><label for="walletPolicySummaryInput">ملخص التغيير وأثره المتوقع</label><textarea id="walletPolicySummaryInput" rows="3" maxlength="2000" placeholder="اشرح ما الذي تغير ولماذا..."></textarea></div>
-            <div class="field"><label for="walletPolicyModelsInput">الموديلات المتأثرة (كل موديل في سطر أو افصل بفاصلة)</label><textarea id="walletPolicyModelsInput" rows="3" placeholder="provider/model:free"></textarea></div>
+            <div class="field"><label for="walletPolicyModelsInput">الموديلات المتأثرة (كل موديل في سطر أو افصل بفاصلة)</label><textarea id="walletPolicyModelsInput" rows="3" placeholder="openai/gpt-model أو gpt-4o-mini"></textarea></div>
+            <div class="field"><label for="walletPolicyPricesInput">تعديل أسعار الموديلات (اختياري — سطر لكل موديل)</label><textarea id="walletPolicyPricesInput" rows="4" placeholder="gpt-4o-mini | 0.15 | 0.60&#10;claude-haiku-5-5 | 0.10 | 0.50"></textarea><p class="hint">الصيغة: model-id | سعر الإدخال بالدولار لكل مليون توكن | سعر الإخراج بالدولار لكل مليون توكن. موديلات OpenRouter تؤخذ أسعارها تلقائيًا من الكتالوج الحي. التعديل اليدوي يمر بمقترح واعتماد ولا يغيّر الأسعار فورًا.</p></div>
             <div class="form-grid">
               <div class="field"><label for="walletPolicyMarginInput">هامش خدمة Mintora % (اختياري)</label><input id="walletPolicyMarginInput" type="number" min="0" max="100" step="0.01" placeholder="غير محدد"></div>
               <div class="field"><label for="walletPolicyConversionInput">وحدات Mintora لكل دولار (اختياري)</label><input id="walletPolicyConversionInput" type="number" min="0.000001" step="0.000001" placeholder="غير محدد"></div>
@@ -220,6 +221,7 @@
         <div class="toolbar toolbar--responsive">
           <div><h3 class="heading-reset">مركز إدارة منصة Mintora</h3><p class="hint">لوحة داخلية لعرض حسابات العملاء والمستخدمين والمكاتب. البيانات المعروضة ملخصات إدارية، وكلمات المرور لا تُعرض أو تُنسخ إلى قاعدة الإدارة.</p></div>
           <button class="secondary" id="platformDirectoryRefreshBtn" type="button">↻ تحديث الدليل</button>
+          <button class="secondary" type="button" data-page="wallet">إدارة الكتالوج والأسعار والمحفظة</button>
         </div>
         <div id="platformDirectoryStats" class="usage-totals"><div class="empty">جاري تحميل دليل المنصة...</div></div>
         <section class="panel">

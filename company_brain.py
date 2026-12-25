@@ -132,6 +132,19 @@ def init_company_brain_schema(conn: sqlite3.Connection):
         if column not in approval_columns:
             conn.execute(f"ALTER TABLE company_approval_requests ADD COLUMN {column} {definition}")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_company_approvals_execution ON company_approval_requests(status,execution_status,created_at)")
+    conn.execute(
+        "UPDATE company_approval_requests SET execution_status='blocked' "
+        "WHERE status='approved' AND approved_action_sha256 IS NULL"
+    )
+    conn.executescript("""
+        DROP TRIGGER IF EXISTS company_approval_decision_immutable;
+        CREATE TRIGGER company_approval_decision_immutable
+        BEFORE UPDATE OF status,approver_id,approver_role,decision_reason,decided_at,approved_action_sha256
+        ON company_approval_requests
+        WHEN OLD.status <> 'pending' BEGIN
+            SELECT RAISE(ABORT, 'approval decision is immutable');
+        END;
+    """)
 
 
 def _event(conn, subject_type, subject_id, event_type, actor_id, actor_role, details):

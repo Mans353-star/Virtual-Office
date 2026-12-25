@@ -774,3 +774,22 @@ def test_approval_center_executes_only_exact_approved_action_once_per_tenant(ten
                 (approved_entry["entry_id"],),
             ).fetchone()
     assert state["status"] == "archived"
+
+
+
+def test_platform_admin_can_verify_hash_chain_and_signed_tenant_checkpoints(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Audit Tenant", "audit@example.test", "Audit-Tenant-password-1")
+    customer = mintora_app.app.test_client()
+    _login(customer, "audit@example.test", "Audit-Tenant-password-1")
+
+    legacy_check = admin.get("/api/admin/audit-integrity/legacy", headers=admin_headers)
+    assert legacy_check.status_code == 200, legacy_check.get_json()
+    assert legacy_check.get_json()["integrity_valid"] is True
+
+    tenant_check = admin.get(
+        f"/api/admin/audit-integrity/{tenant['tenant_id']}", headers=admin_headers,
+    )
+    assert tenant_check.status_code == 200, tenant_check.get_json()
+    assert tenant_check.get_json()["integrity_valid"] is True

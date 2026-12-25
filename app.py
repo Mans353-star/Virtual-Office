@@ -1386,6 +1386,7 @@ def init_db(db_path=None):
         for table, col, typ in (
             ("institutional_lessons", "approved_by", "TEXT"),
             ("institutional_lessons", "approved_at", "TEXT"),
+            ("institutional_lessons", "content_sha256", "TEXT NOT NULL DEFAULT ''"),
             ("human_approvals", "result_sha256", "TEXT NOT NULL DEFAULT ''"),
             ("human_approvals", "execution_status", "TEXT NOT NULL DEFAULT 'pending'"),
             ("human_approvals", "execution_finished_at", "TEXT"),
@@ -5713,14 +5714,15 @@ def submit_task_feedback(task_id):
                    LEFT JOIN quality_evaluations q ON q.task_id=t.id WHERE t.id=?""",
                 (task_id,),
             ).fetchone()
-            conn.execute(
+            lesson_text = (notes or "تحسين مطلوب بناءً على تقييم المالك")[:2000]
+            lesson_cursor = conn.execute(
                 """INSERT INTO institutional_lessons
-                   (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 0, ?)""",
+                   (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at, content_sha256)
+                   VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)""",
                 (task_row["desk_id"] if task_row else None,
                  task_row["task_type"] if task_row else "",
-                 (notes or "تحسين مطلوب بناءً على تقييم المالك")[:2000],
-                 root_cause, task_id, 0.6, now_iso()),
+                 lesson_text, root_cause, task_id, 0.6, now_iso(),
+                 hashlib.sha256(lesson_text.encode("utf-8")).hexdigest()),
             )
             log_event(conn, task_id, "lesson_created_from_feedback", "نظام التعلم",
                       "تم إنشاء درس مقترح غير نشط؛ يحتاج اعتماد مالك الحساب قبل استخدامه.")
@@ -5742,7 +5744,7 @@ def list_institutional_lessons():
         if office_id:
             rows = conn.execute(
                 f"""SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
-                           confidence, active, approved_by, approved_at, created_at
+                           confidence, active, approved_by, approved_at, content_sha256, created_at
                     FROM institutional_lessons
                     WHERE active=? {approval_filter} AND office_id=?
                     ORDER BY confidence DESC, id DESC LIMIT ?""",
@@ -5751,7 +5753,7 @@ def list_institutional_lessons():
         else:
             rows = conn.execute(
                 f"""SELECT id, office_id, task_type, lesson, root_cause, source_task_id,
-                           confidence, active, approved_by, approved_at, created_at
+                           confidence, active, approved_by, approved_at, content_sha256, created_at
                     FROM institutional_lessons
                     WHERE active=? {approval_filter}
                     ORDER BY confidence DESC, id DESC LIMIT ?""",
@@ -5791,9 +5793,10 @@ def create_institutional_lesson():
             return jsonify(error="المهمة المصدر غير موجودة"), 404
         cur = conn.execute(
             """INSERT INTO institutional_lessons
-               (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, 0, ?)""",
-            (office_id, task_type, lesson, root_cause, source_task_id, confidence, now_iso()),
+               (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at, content_sha256)
+               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)""",
+            (office_id, task_type, lesson, root_cause, source_task_id, confidence, now_iso(),
+             hashlib.sha256(lesson.encode("utf-8")).hexdigest()),
         )
         lesson_id = cur.lastrowid
     return jsonify(ok=True, lesson_id=lesson_id, status="pending_review"), 201
@@ -5803,20 +5806,34 @@ def create_institutional_lesson():
 def approve_institutional_lesson(lesson_id):
     if session.get("tenant_role") not in ("owner", "superadmin"):
         return jsonify(error="اعتماد الدروس المؤسسية متاح لمالك الحساب أو مدير المنصة فقط."), 403
+    data = request.get_json(silent=True) or {}
+    expected_sha = str(data.get("content_sha256") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_sha):
+        return jsonify(error="بصمة محتوى الدرس مطلوبة قبل الاعتماد."), 400
     approver = str(session.get("tenant_user_id") or "superadmin")[:120]
     now = now_iso()
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT id FROM institutional_lessons WHERE id=?",
+            "SELECT id,lesson,content_sha256,approved_at FROM institutional_lessons WHERE id=?",
             (lesson_id,),
         ).fetchone()
         if not row:
             return jsonify(error="الدرس غير موجود داخل مساحة العميل الحالية."), 404
-        conn.execute(
+        actual_sha = hashlib.sha256(str(row["lesson"]).encode("utf-8")).hexdigest()
+        if row["approved_at"] is not None:
+            return jsonify(error="تمت مراجعة هذا الدرس بالفعل."), 409
+        if (not hmac.compare_digest(expected_sha, str(row["content_sha256"] or ""))
+                or not hmac.compare_digest(actual_sha, str(row["content_sha256"] or ""))):
+            return jsonify(error="تغير محتوى الدرس بعد عرضه؛ أعد تحميله قبل الاعتماد."), 409
+        cursor = conn.execute(
             """UPDATE institutional_lessons
-               SET active=1, approved_by=?, approved_at=? WHERE id=?""",
-            (approver, now, lesson_id),
+               SET active=1, approved_by=?, approved_at=?
+               WHERE id=? AND approved_at IS NULL AND content_sha256=?""",
+            (approver, now, lesson_id, expected_sha),
         )
+        if cursor.rowcount != 1:
+            return jsonify(error="تغيرت حالة الدرس بالتزامن؛ أعد تحميله."), 409
     return jsonify(ok=True, lesson_id=lesson_id, active=True, approved_by=approver, approved_at=now)
 
 

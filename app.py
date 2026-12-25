@@ -5715,7 +5715,7 @@ def submit_task_feedback(task_id):
                 (task_id,),
             ).fetchone()
             lesson_text = (notes or "تحسين مطلوب بناءً على تقييم المالك")[:2000]
-            lesson_cursor = conn.execute(
+            conn.execute(
                 """INSERT INTO institutional_lessons
                    (office_id, task_type, lesson, root_cause, source_task_id, confidence, active, created_at, content_sha256)
                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)""",

@@ -239,22 +239,38 @@ def decide_approval_request(conn, approval_id, *, approve, actor_id, actor_role,
                             expected_action_sha256, reason=""):
     if not isinstance(approve, bool) or not str(actor_id or "").strip():
         raise ValueError("قرار الاعتماد يحتاج هوية وقرارًا صريحًا.")
-    conn.execute("BEGIN IMMEDIATE")
+    outer_transaction = conn.in_transaction
+    savepoint = "company_approval_decision"
+    if outer_transaction:
+        conn.execute(f"SAVEPOINT {savepoint}")
+    else:
+        conn.execute("BEGIN IMMEDIATE")
+    def rollback_decision():
+        if outer_transaction:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+        else:
+            conn.rollback()
+    def commit_decision():
+        if outer_transaction:
+            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+        else:
+            conn.commit()
     row = conn.execute("SELECT * FROM company_approval_requests WHERE approval_id=?", (str(approval_id),)).fetchone()
     if row is None:
-        conn.rollback()
+        rollback_decision()
         return None
     if row["status"] != "pending":
-        conn.rollback()
+        rollback_decision()
         raise ValueError("طلب الاعتماد لم يعد معلقًا.")
     if not hmac_compare(row["action_sha256"], expected_action_sha256):
-        conn.rollback()
+        rollback_decision()
         raise ValueError("تفاصيل الإجراء المعروضة لا تطابق النسخة المطلوب اعتمادها.")
     now_dt = datetime.now(timezone.utc)
     if datetime.fromisoformat(row["expires_at"]) <= now_dt:
         conn.execute("UPDATE company_approval_requests SET status='expired',decided_at=? WHERE approval_id=? AND status='pending'", (_now(), str(approval_id)))
         _event(conn, "approval", approval_id, "expired", actor_id, actor_role, {"action_sha256": row["action_sha256"]})
-        conn.commit()
+        commit_decision()
         raise ValueError("انتهت صلاحية طلب الاعتماد.")
     status = "approved" if approve else "rejected"
     now = _now()
@@ -265,9 +281,9 @@ def decide_approval_request(conn, approval_id, *, approve, actor_id, actor_role,
          str(approval_id), row["action_sha256"]),
     )
     if conn.execute("SELECT changes()").fetchone()[0] != 1:
-        conn.rollback()
+        rollback_decision()
         raise ValueError("تعذر تثبيت القرار بسبب تغيير متزامن.")
     _event(conn, "approval", approval_id, status, actor_id, actor_role,
            {"action_sha256": row["action_sha256"], "reason": str(reason or "")[:1000]})
-    conn.commit()
+    commit_decision()
     return dict(conn.execute("SELECT * FROM company_approval_requests WHERE approval_id=?", (str(approval_id),)).fetchone())

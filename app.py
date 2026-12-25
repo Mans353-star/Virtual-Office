@@ -6015,6 +6015,8 @@ def generate_image():
             return jsonify(error="تعريفة الصور لا تطابق هامش Mintora المعتمد 20%."), 409
         item = _resolve_image_model(quote["provider"], quote["model"])
         current_estimate = Decimal(str(item["estimated_cost_usd"]))
+        if quote["provider"] == "gemini":
+            current_estimate += Decimal(max(1, len(quote["prompt"]) // 4)) * Decimal("0.50") / Decimal("1000000")
         if current_estimate != Decimal(quote["provider_estimate_usd"]):
             session.pop("image_generation_quote", None)
             return jsonify(error="تغير سعر المزود؛ أعد عرض التقدير قبل الإنشاء."), 409

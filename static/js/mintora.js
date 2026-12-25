@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -192,8 +192,15 @@ async function loadAll(){
         platformDirectoryData = null;
         notify("تعذر تحديث دليل المنصة: " + directoryError.message);
       }
+      try{
+        platformAdminAuditData = await api("/api/admin/audit?limit=40");
+      }catch(auditError){
+        platformAdminAuditData = null;
+        notify("تعذر تحميل سجل إدارة المنصة: " + auditError.message);
+      }
     }else{
       platformDirectoryData = null;
+      platformAdminAuditData = null;
     }
     walletPolicyData = walletPolicy;
   }catch(e){
@@ -374,6 +381,20 @@ function renderWallet(){
     contacts.push('<a href="' + esc(supportUrl) + '" target="_blank" rel="noopener noreferrer">صفحة الدعم</a>');
   }
   $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات الدعم لم تُضبط بعد.</span>';
+}
+
+function renderPlatformAdminAudit(){
+  const panel = $("platformAdminAudit");
+  if(!panel || !isPlatformAdmin()) return;
+  const events = platformAdminAuditData?.events || [];
+  if(!platformAdminAuditData){
+    panel.innerHTML = '<div class="empty">سجل الإدارة غير متاح حاليًا.</div>';
+    return;
+  }
+  panel.innerHTML = events.length ? `
+    <div class="table-scroll"><table class="usage-table"><thead><tr><th>التاريخ</th><th>الحدث</th><th>الطريقة</th><th>المسار</th><th>النتيجة</th><th>معرّف الطلب</th></tr></thead><tbody>
+    ${events.map(item => `<tr><td>${esc(item.created_at)}</td><td>${esc(item.action)}</td><td>${esc(item.method)}</td><td dir="ltr">${esc(item.path)}</td><td>${Number(item.status_code || 0)}</td><td dir="ltr">${esc(item.request_id)}</td></tr>`).join("")}
+    </tbody></table></div>` : '<div class="empty">لا توجد أحداث إدارة مسجلة بعد.</div>';
 }
 
 function renderPlatformDirectory(){
@@ -560,6 +581,7 @@ function renderAll(){
   renderOpenRouterCatalog();
   renderPlatformUsage();
   renderPlatformDirectory();
+  renderPlatformAdminAudit();
   renderOffices();
   renderTasks();
   renderResults();
@@ -1297,8 +1319,14 @@ if($("walletAdminReservations")) $("walletAdminReservations").addEventListener("
 });
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
 if($("platformDirectoryRefreshBtn")) $("platformDirectoryRefreshBtn").addEventListener("click", async () => {
-  try{ platformDirectoryData = await api("/api/admin/overview?month=" + encodeURIComponent($("usageMonth")?.value || new Date().toISOString().slice(0,7))); renderPlatformDirectory(); notify("اتحدّث دليل المنصة."); }
-  catch(error){ notify(error.message); }
+  try{
+    const month = encodeURIComponent($("usageMonth")?.value || new Date().toISOString().slice(0,7));
+    platformDirectoryData = await api("/api/admin/overview?month=" + month);
+    platformAdminAuditData = await api("/api/admin/audit?limit=40");
+    renderPlatformDirectory();
+    renderPlatformAdminAudit();
+    notify("اتحدّث دليل المنصة وسجل الإدارة.");
+  }catch(error){ notify(error.message); }
 });
 if($("platformDirectoryList")) $("platformDirectoryList").addEventListener("click", async event => {
   const button = event.target.closest("[data-platform-tenant-status]");

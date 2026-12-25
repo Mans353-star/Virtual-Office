@@ -250,11 +250,16 @@ def _validate_payload(payload):
                 raise ValueError("أسعار المزود المرجعية غير صالحة.") from exc
             if not (0 <= prompt < float("inf") and 0 <= completion < float("inf")):
                 raise ValueError("أسعار المزود المرجعية غير صالحة.")
+            source = str(row.get("source") or "openrouter_live_model_catalog").strip()
+            if source not in ("openrouter_live_model_catalog", "platform_admin_manual_rate"):
+                raise ValueError("مصدر تسعير الموديل غير معتمد.")
+            if source == "platform_admin_manual_rate" and "/" in model:
+                raise ValueError("موديلات OpenRouter يجب أن تستخدم السعر المرجعي الحي من كتالوج المزود.")
             result.append({
                 "model": model,
                 "prompt_usd_per_million": prompt,
                 "completion_usd_per_million": completion,
-                "source": "openrouter_live_model_catalog",
+                "source": source,
             })
         return result
     return {

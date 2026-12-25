@@ -163,7 +163,7 @@ async function loadAll(){
       api("/api/tools"),
       api("/api/files"),
       api("/api/skills"),
-      platformAdminAccess ? api("/api/admin/usage/summary?month=" + encodeURIComponent(usageMonth)) : Promise.resolve(null),
+      platformAdminAccess ? api("/api/admin/usage/trends?month=" + encodeURIComponent(usageMonth)) : Promise.resolve(null),
       api("/api/wallet/policy").catch(() => null),
       api("/api/openrouter/models").catch(() => null),
       platformAdminAccess ? api("/api/admin/models/free-catalog").catch(() => null) : Promise.resolve(null),
@@ -444,37 +444,62 @@ function renderPlatformDirectory(){
   }).join("") || '<div class="empty">لا توجد حسابات مسجلة حتى الآن.</div>';
 }
 
+
 function renderPlatformUsage(){
   const panel = $("platformUsageSummary");
   if(!panel || !isPlatformAdmin()) return;
   const month = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
+  const encodedMonth = encodeURIComponent(month);
   const link = $("usageArchiveLink");
-  if(link) link.href = "/api/admin/usage/monthly-export?month=" + encodeURIComponent(month);
+  if(link) link.href = "/api/admin/usage/monthly-export?month=" + encodedMonth;
   const complianceLink = $("complianceArchiveLink");
-  if(complianceLink) complianceLink.href = "/api/admin/compliance/monthly-export?month=" + encodeURIComponent(month);
-  const rows = platformUsageData?.records || [];
-  if(!platformUsageData || platformUsageData.month !== month){
+  if(complianceLink) complianceLink.href = "/api/admin/compliance/monthly-export?month=" + encodedMonth;
+  const data = platformUsageData;
+  if(!data || data.month !== month){
     panel.innerHTML = '<div class="empty">اضغط تحديث لعرض بيانات الشهر المحدد.</div>';
     return;
   }
-  if(!rows.length){
-    panel.innerHTML = '<div class="empty">لا توجد أحداث استهلاك مسجلة لهذا الشهر. لا يعني ذلك أن استهلاك المزود يساوي صفراً.</div>';
-    return;
-  }
-  const total = rows.reduce((sum, row) => sum + Number(row.total_units || 0), 0);
-  const providerCost = rows.reduce((sum, row) => sum + Number(row.estimated_cost || 0), 0);
-  const mintoraUnits = rows.reduce((sum, row) => sum + Number(row.mintora_total_units || 0), 0);
-  const unpriced = rows.filter(row => row.usage_source !== "simulated" && row.pricing_status !== "priced").length;
-  panel.innerHTML = `
-    <div class="usage-totals">
-      <div class="usage-total"><span>توكنز المزود المسجلة</span><strong>${total.toLocaleString("en-US")}</strong></div>
-      <div class="usage-total"><span>التكلفة التقديرية بالدولار</span><strong>${providerCost.toFixed(6)} $</strong></div>
-      <div class="usage-total"><span>وحدات Mintora المحسوبة</span><strong>${mintoraUnits.toLocaleString("en-US")}</strong></div>
-    </div>
-    <div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال المزود</th><th>إخراج المزود</th><th>تكلفة المزود</th><th>وحدات إدخال Mintora</th><th>وحدات إخراج Mintora</th><th>إجمالي Mintora</th><th>حالة التسعير</th><th>عدد الطلبات</th></tr></thead><tbody>
-      ${rows.map(row => `<tr><td><strong>${esc(row.tenant_name || row.tenant_id)}</strong><div class="usage-tenant-id" dir="ltr">${esc(row.tenant_id)}</div></td><td>${row.usage_source === "simulated" ? "محاكاة" : "فعلي من المزود"}</td><td>${esc(row.provider)}</td><td dir="ltr">${esc(row.model)}</td><td>${Number(row.input_units || 0).toLocaleString("en-US")}</td><td>${Number(row.output_units || 0).toLocaleString("en-US")}</td><td dir="ltr">${row.estimated_cost == null ? "—" : Number(row.estimated_cost).toFixed(6) + " $"}</td><td>${row.mintora_input_units == null ? "—" : Number(row.mintora_input_units).toLocaleString("en-US")}</td><td>${row.mintora_output_units == null ? "—" : Number(row.mintora_output_units).toLocaleString("en-US")}</td><td><strong>${row.mintora_total_units == null ? "—" : Number(row.mintora_total_units).toLocaleString("en-US")}</strong></td><td>${row.usage_source === "simulated" ? "محاكاة" : row.pricing_status === "priced" ? "مسعّر" : "غير مسعّر"}</td><td>${Number(row.call_count || 0)}</td></tr>`).join("")}
-    </tbody></table></div>
-    <p class="hint">التكلفة تقديرية حسب بطاقة الأسعار السارية وقت الطلب، وليست فاتورة المزود. ${unpriced ? "تنبيه: يوجد " + unpriced + " سجل غير مسعّر، ولا يتم اعتباره صفراً." : "كل السجلات الفعلية الظاهرة لها سعر موثق."} المقارنة النهائية مع كشف المزود الرسمي تتم في مركز الامتثال المحلي.</p>`;
+  const number = value => Number(value || 0).toLocaleString("en-US");
+  const money = value => value == null ? "غير متاحة" : Number(value).toFixed(6) + " $";
+  const chart = (title, rows) => {
+    const width=760, height=230, left=54, right=18, top=18, bottom=38;
+    const values=rows.flatMap(row=>[Number(row.platform_total_units||0),Number(row.customers_total_units||0)]);
+    const max=Math.max(1,...values);
+    const x=i=>left+(rows.length<=1?0:i*(width-left-right)/(rows.length-1));
+    const y=v=>top+(height-top-bottom)*(1-v/max);
+    const points=key=>rows.map((row,i)=>x(i).toFixed(1)+","+y(row[key]||0).toFixed(1)).join(" ");
+    const indices=rows.length?[0,Math.floor((rows.length-1)/2),rows.length-1]:[];
+    return '<section class="usage-chart-card"><h4>'+title+'</h4>'+
+      '<div class="usage-chart-legend"><span class="usage-legend-platform">المنصة</span><span class="usage-legend-customers">إجمالي العملاء</span></div>'+
+      '<div class="usage-chart-scroll"><svg class="usage-line-chart" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+title+'">'+
+      '<line class="usage-chart-axis" x1="'+left+'" y1="'+top+'" x2="'+left+'" y2="'+(height-bottom)+'"/>'+
+      '<line class="usage-chart-axis" x1="'+left+'" y1="'+(height-bottom)+'" x2="'+(width-right)+'" y2="'+(height-bottom)+'"/>'+
+      '<polyline class="usage-line-platform" points="'+points("platform_total_units")+'"/>'+
+      '<polyline class="usage-line-customers" points="'+points("customers_total_units")+'"/>'+
+      '<text class="usage-chart-tick" x="8" y="'+(top+4)+'">'+number(max)+'</text>'+
+      '<text class="usage-chart-tick" x="8" y="'+(height-bottom)+'">0</text>'+
+      indices.map(i=>'<text class="usage-chart-label" text-anchor="middle" x="'+x(i)+'" y="'+(height-10)+'">'+rows[i].period+'</text>').join("")+
+      '</svg></div><p class="hint">إجمالي الإدخال والإخراج من توكنز المزوّد، وليس وحدات Mintora.</p></section>';
+  };
+  const customers=data.customers||[], daily=data.daily||[], monthly=data.monthly||[];
+  const totalInput=customers.reduce((sum,row)=>sum+Number(row.input_units||0),0);
+  const totalOutput=customers.reduce((sum,row)=>sum+Number(row.output_units||0),0);
+  panel.innerHTML =
+    '<div class="usage-totals">'+
+      '<div class="usage-total"><span>إجمالي إدخال العملاء خلال الشهر</span><strong>'+number(totalInput)+'</strong></div>'+
+      '<div class="usage-total"><span>إجمالي إخراج العملاء خلال الشهر</span><strong>'+number(totalOutput)+'</strong></div>'+
+      '<div class="usage-total"><span>عدد حسابات العملاء المستهلكة</span><strong>'+number(customers.length)+'</strong></div>'+
+    '</div><div class="usage-charts-grid">'+
+      chart("الاستهلاك اليومي — "+month,daily)+chart("الاستهلاك الشهري — آخر 12 شهرًا",monthly)+
+    '</div><section class="usage-customer-review"><h4>مراجعة استهلاك العملاء — '+month+'</h4>'+
+    (customers.length?
+      '<div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>إجمالي الإدخال</th><th>إجمالي الإخراج</th><th>تكلفة المزوّد التقديرية</th><th>عدد الطلبات</th><th>حالة التكلفة</th></tr></thead><tbody>'+
+      customers.map(row=>'<tr><td><strong>'+esc(row.tenant_name||row.tenant_id)+'</strong><div class="usage-tenant-id" dir="ltr">'+esc(row.tenant_id)+'</div></td><td>'+number(row.input_units)+'</td><td>'+number(row.output_units)+'</td><td dir="ltr">'+money(row.estimated_cost)+'</td><td>'+number(row.call_count)+'</td><td>'+
+        (row.cost_status==="complete"?"مكتملة":row.cost_status==="partial"?"جزئية — توجد طلبات بلا تكلفة":"غير متاحة — لا توجد تكلفة موثقة")+
+      '</td></tr>').join("")+
+      '</tbody></table></div>':
+      '<div class="empty">لا يوجد استهلاك فعلي مسجل للعملاء خلال هذا الشهر.</div>')+
+    '<p class="hint">الجدول يعرض استهلاك العملاء الفعلي فقط ويستبعد المحاكاة. التكلفة بالدولار هي تكلفة المزوّد التقديرية؛ وإذا كانت بعض الطلبات بلا تكلفة موثقة فستظهر الحالة جزئية أو غير متاحة، ولن تُعامل كصفر.</p></section>';
 }
 
 
@@ -1407,8 +1432,8 @@ if($("platformTenantCreateForm")) $("platformTenantCreateForm").addEventListener
     await loadAll();
   }catch(error){ notify(error.message); }
 });
-if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/summary?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
-if($("usageMonth")) $("usageMonth").addEventListener("change", () => { const month = encodeURIComponent($("usageMonth").value); if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + month; if($("complianceArchiveLink")) $("complianceArchiveLink").href = "/api/admin/compliance/monthly-export?month=" + month; });
+if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/trends?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
+if($("usageMonth")) $("usageMonth").addEventListener("change", async () => { try { platformUsageData = await api("/api/admin/usage/trends?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
 $("refreshBtn").addEventListener("click", loadAll);
 
 function showAuthView(view){

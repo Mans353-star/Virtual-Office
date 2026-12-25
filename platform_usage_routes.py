@@ -38,6 +38,9 @@ def create_platform_usage_blueprint(
         names["legacy"] = "إدارة منصة MINTORA"
         return names
 
+    def admin_db_path():
+        return platform_admin_db_path() if callable(platform_admin_db_path) else platform_admin_db_path
+
     def denied():
         if not platform_admin_check():
             return jsonify(error="هذه البيانات متاحة لحساب الإدارة العامة فقط."), 403
@@ -50,8 +53,8 @@ def create_platform_usage_blueprint(
             return denial
         try:
             tenants = tenant_directory_loader()
-            sync_platform_directory(platform_admin_db_path, tenants)
-            snapshot = platform_directory_snapshot(platform_admin_db_path)
+            sync_platform_directory(admin_db_path(), tenants)
+            snapshot = platform_directory_snapshot(admin_db_path())
             response = jsonify(**snapshot)
             response.headers["Cache-Control"] = "no-store"
             return response
@@ -64,7 +67,7 @@ def create_platform_usage_blueprint(
         denial = denied()
         if denial:
             return denial
-        response = jsonify(administrators=list_platform_admins(platform_admin_db_path))
+        response = jsonify(administrators=list_platform_admins(admin_db_path()))
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -75,7 +78,7 @@ def create_platform_usage_blueprint(
             return denial
         try:
             limit = request.args.get("limit", 100, type=int)
-            response = jsonify(events=list_platform_admin_audit(platform_admin_db_path, limit))
+            response = jsonify(events=list_platform_admin_audit(admin_db_path(), limit))
             response.headers["Cache-Control"] = "no-store"
             return response
         except (TypeError, ValueError):

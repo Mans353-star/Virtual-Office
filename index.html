@@ -11,13 +11,29 @@
 <section id="login" class="login">
   <div class="login-card">
     <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
-    <h1 class="login-title">حساب MINTORA</h1>
-    <p class="hint">سجّل الدخول إلى مساحة العمل الخاصة بحسابك.</p>
-    <form id="loginForm">
-      <div class="field"><label for="username">البريد الإلكتروني أو اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
-      <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
-      <button class="primary full-width">دخول</button>
-    </form>
+    <div id="loginView">
+      <h1 class="login-title">مرحباً بك في MINTORA</h1>
+      <p class="hint">سجّل الدخول إلى مساحة العمل الخاصة بحسابك.</p>
+      <form id="loginForm">
+        <div class="field"><label for="username">البريد الإلكتروني أو اسم مدير المنصة</label><input id="username" autocomplete="username" required></div>
+        <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password" required></div>
+        <button class="primary full-width" type="submit">تسجيل الدخول</button>
+      </form>
+      <p class="hint" style="text-align:center;margin-top:16px">أول مرة تستخدم MINTORA؟ <button class="text-link" id="showRegister" type="button">سجل الآن — حساب جديد</button></p>
+    </div>
+    <div id="registerView" class="hidden">
+      <h1 class="login-title">إنشاء حساب جديد</h1>
+      <p class="hint">أنشئ مساحة عمل مستقلة لشركتك وابدأ كمالك الحساب.</p>
+      <form id="registerForm">
+        <div class="field"><label for="registerName">اسم الشركة أو مساحة العمل</label><input id="registerName" minlength="2" maxlength="120" autocomplete="organization" required></div>
+        <div class="field"><label for="registerEmail">البريد الإلكتروني</label><input id="registerEmail" type="email" maxlength="254" autocomplete="email" required></div>
+        <div class="field"><label for="registerPassword">كلمة المرور (12 حرفاً على الأقل)</label><input id="registerPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></div>
+        <div class="field"><label for="registerConfirm">تأكيد كلمة المرور</label><input id="registerConfirm" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></div>
+        <button class="primary full-width" type="submit">إنشاء الحساب</button>
+      </form>
+      <p class="hint" style="text-align:center;margin-top:16px">لديك حساب بالفعل؟ <button class="text-link" id="showLogin" type="button">تسجيل الدخول</button></p>
+      <p class="hint">هذا التسجيل مخصص لحسابات العملاء فقط، ولا ينشئ حساب مدير المنصة.</p>
+    </div>
   </div>
 </section>
 <div id="app" class="hidden">

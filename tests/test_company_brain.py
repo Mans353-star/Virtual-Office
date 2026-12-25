@@ -5,7 +5,8 @@ import pytest
 from company_brain import (
     init_company_brain_schema, create_brain_entry, list_brain_entries,
     decide_brain_entry, create_approval_request, list_approval_requests,
-    decide_approval_request,
+    decide_approval_request, claim_approved_action, complete_approved_action,
+    archive_brain_entry,
 )
 
 
@@ -122,3 +123,89 @@ def test_expired_approval_is_marked_expired_and_never_approved(conn):
             actor_role="owner", expected_action_sha256=request["action_sha256"],
         )
     assert list_approval_requests(conn, status="expired")
+
+
+
+def test_execution_requires_exact_tenant_bound_approved_digest_and_is_single_use(conn):
+    payload = {"entry_id": "entry-1", "expected_version": 1, "content_sha256": "a" * 64}
+    request = create_approval_request(
+        conn, action_type="company_brain.archive_entry", action_payload=payload,
+        reason="Archive obsolete policy", requester_id="member-1",
+        idempotency_key="archive-entry-1", tenant_id="tenant-a",
+    )
+    decide_approval_request(
+        conn, request["approval_id"], approve=True, actor_id="owner-1",
+        actor_role="owner", expected_action_sha256=request["action_sha256"],
+    )
+    with pytest.raises(ValueError, match="بصمة"):
+        claim_approved_action(
+            conn, request["approval_id"], tenant_id="tenant-b",
+            expected_action_sha256=request["action_sha256"], actor_id="owner-1",
+            supported_action_types={"company_brain.archive_entry"},
+        )
+    with pytest.raises(ValueError, match="بصمة"):
+        claim_approved_action(
+            conn, request["approval_id"], tenant_id="tenant-a",
+            expected_action_sha256="0" * 64, actor_id="owner-1",
+            supported_action_types={"company_brain.archive_entry"},
+        )
+    claimed = claim_approved_action(
+        conn, request["approval_id"], tenant_id="tenant-a",
+        expected_action_sha256=request["action_sha256"], actor_id="owner-1",
+        supported_action_types={"company_brain.archive_entry"},
+    )
+    assert claimed["execution_token"]
+    with pytest.raises(ValueError, match="سبق استهلاكه"):
+        claim_approved_action(
+            conn, request["approval_id"], tenant_id="tenant-a",
+            expected_action_sha256=request["action_sha256"], actor_id="owner-1",
+            supported_action_types={"company_brain.archive_entry"},
+        )
+    complete_approved_action(
+        conn, request["approval_id"], execution_token=claimed["execution_token"],
+        result={"status": "archived"},
+    )
+    assert conn.execute(
+        "SELECT execution_status FROM company_approval_requests WHERE approval_id=?",
+        (request["approval_id"],),
+    ).fetchone()[0] == "completed"
+
+
+def test_approved_action_type_must_have_a_registered_safe_executor(conn):
+    request = create_approval_request(
+        conn, action_type="shell.execute", action_payload={"command": "echo unsafe"},
+        reason="Unsafe command", requester_id="member-1",
+        idempotency_key="unsafe-command", tenant_id="tenant-a",
+    )
+    decide_approval_request(
+        conn, request["approval_id"], approve=True, actor_id="owner-1",
+        actor_role="owner", expected_action_sha256=request["action_sha256"],
+    )
+    with pytest.raises(ValueError, match="لا يملك منفذًا"):
+        claim_approved_action(
+            conn, request["approval_id"], tenant_id="tenant-a",
+            expected_action_sha256=request["action_sha256"], actor_id="owner-1",
+            supported_action_types={"company_brain.archive_entry"},
+        )
+
+
+def test_archive_executor_rechecks_brain_entry_version_and_digest(conn):
+    entry = create_brain_entry(
+        conn, kind="policy", title="Old policy", content="Retired policy.",
+        created_by="member-1",
+    )
+    approved = decide_brain_entry(
+        conn, entry["entry_id"], approve=True, actor_id="owner-1",
+        actor_role="owner", expected_version=entry["version"],
+        expected_sha256=entry["content_sha256"],
+    )
+    archived = archive_brain_entry(
+        conn, entry["entry_id"], expected_version=approved["version"],
+        expected_sha256=approved["content_sha256"], actor_id="owner-1",
+    )
+    assert archived["status"] == "archived"
+    with pytest.raises(ValueError, match="غير موجود أو غير معتمد"):
+        archive_brain_entry(
+            conn, entry["entry_id"], expected_version=approved["version"],
+            expected_sha256=approved["content_sha256"], actor_id="owner-1",
+        )

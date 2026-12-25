@@ -88,7 +88,7 @@ from company_brain import (
     init_company_brain_schema, create_brain_entry, list_brain_entries,
     decide_brain_entry, create_approval_request, list_approval_requests,
     decide_approval_request, claim_approved_action, complete_approved_action,
-    archive_brain_entry,
+    archive_brain_entry, build_company_brain_context,
 )
 from company_brain_ingestion import (
     init_ingestion_schema, stage_external_item, list_ingestion_items,
@@ -4517,9 +4517,16 @@ def agent_system(role, office, job, schema):
         references = build_reference_prompt(office["slug"])
     except Exception:
         references = "تعذر تحميل سجل المراجع؛ لا تخترع مراجع أو تدّعِ مراجعتها."
+    try:
+        with db() as brain_conn:
+            company_brain_context = build_company_brain_context(brain_conn)
+    except Exception:
+        app.logger.exception("تعذر تحميل Company Brain المعتمد للمكتب %s", office.get("slug"))
+        company_brain_context = "Company Brain غير متاح لهذه المحاولة؛ لا تفترض وجود معلومات شركة معتمدة."
     return (
         f"أنت {ROLE_AR[role]} (AI) في مكتب ({office['specialty']}). {job}\n"
         f"{agent_profile}\n"
+        f"{company_brain_context}\n"
         f"{references}\n"
         f"رد بـ JSON فقط بالشكل: {schema}\n"
         "إذا استخدمت مراجع معتمدة فأضف references_used بقائمة reference_id عند توافق ذلك مع بنية المخرج. "

@@ -63,8 +63,6 @@ function applyRoleUi(){
   if(reviewsButton) reviewsButton.classList.toggle("hidden", !admin);
   const hrButton = document.querySelector("[data-page='hr']");
   if(hrButton) hrButton.classList.toggle("hidden", !officeAdmin);
-  const approvalsButton = document.querySelector("[data-page='approvals']");
-  if(approvalsButton) approvalsButton.classList.toggle("hidden", !admin);
   const humanApprovalsPanel = $("humanApprovalsPanel");
   if(humanApprovalsPanel) humanApprovalsPanel.classList.toggle("hidden", !owner);
   $("addOfficeBtn").hidden = !officeAdmin;

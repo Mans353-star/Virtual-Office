@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
-from platform_usage_ledger import month_summary, create_month_archive
+from platform_usage_ledger import month_summary, create_month_archive, usage_trends
 from platform_admin_store import (
     list_platform_admins, list_platform_admin_audit, sync_platform_directory, platform_directory_snapshot,
 )
@@ -128,6 +128,25 @@ def create_platform_usage_blueprint(
         for row in rows:
             row["tenant_name"] = names.get(row["tenant_id"], "عميل غير معروف")
         return jsonify(month=month, records=rows, simulated_included=True)
+
+    @bp.route("/api/admin/usage/trends", methods=["GET"])
+    def admin_usage_trends():
+        denial = denied()
+        if denial:
+            return denial
+        month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+        try:
+            result = usage_trends(usage_db_path, month)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        names = tenant_names()
+        for row in result["customers"]:
+            row["tenant_name"] = names.get(row["tenant_id"], "عميل غير معروف")
+            missing = int(row.get("unpriced_cost_calls") or 0)
+            row["cost_status"] = "unavailable" if missing == int(row.get("call_count") or 0) else ("partial" if missing else "complete")
+        response = jsonify(**result, usage_source="provider_reported_only")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @bp.route("/api/admin/usage/monthly-export", methods=["GET"])
     def admin_usage_monthly_export():

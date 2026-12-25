@@ -582,3 +582,65 @@ def test_request_tenant_context_fails_closed_instead_of_falling_back_to_legacy()
 
         session["tenant_role"] = "superadmin"
         assert mintora_app.current_tenant_db_path() == mintora_app.DB_PATH
+
+
+def test_company_brain_and_approval_center_are_tenant_isolated(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant_a = _create_tenant(admin, admin_headers, "Brain A", "brain-a@example.test", "Brain-A-password-1")
+    _create_tenant(admin, admin_headers, "Brain B", "brain-b@example.test", "Brain-B-password-1")
+
+    client_a = mintora_app.app.test_client()
+    headers_a = _login(client_a, "brain-a@example.test", "Brain-A-password-1")
+    client_b = mintora_app.app.test_client()
+    headers_b = _login(client_b, "brain-b@example.test", "Brain-B-password-1")
+
+    created = client_a.post(
+        "/api/company-brain/entries",
+        json={"kind": "policy", "title": "Private refund policy",
+              "content": "Only tenant A may use this policy.", "tags": ["refund"]},
+        headers=headers_a,
+    )
+    assert created.status_code == 201, created.get_json()
+    entry = created.get_json()["entry"]
+    assert entry["status"] == "pending"
+    assert client_b.get("/api/company-brain/entries?status=approved", headers=headers_b).get_json()["entries"] == []
+    assert client_b.post(
+        f"/api/company-brain/entries/{entry['entry_id']}/decision",
+        json={"decision": "approve", "version": entry["version"], "content_sha256": entry["content_sha256"]},
+        headers=headers_b,
+    ).status_code == 404
+
+    approved = client_a.post(
+        f"/api/company-brain/entries/{entry['entry_id']}/decision",
+        json={"decision": "approve", "version": entry["version"], "content_sha256": entry["content_sha256"]},
+        headers=headers_a,
+    )
+    assert approved.status_code == 200, approved.get_json()
+    assert len(client_a.get("/api/company-brain/entries?status=approved", headers=headers_a).get_json()["entries"]) == 1
+    assert client_b.get("/api/company-brain/entries?status=approved", headers=headers_b).get_json()["entries"] == []
+
+    request_a = client_a.post(
+        "/api/approval-center/requests",
+        json={"action_type": "company.setting.change",
+              "action_payload": {"setting": "trial_days", "value": 7},
+              "reason": "Owner review required", "idempotency_key": "tenant-a-approval-1"},
+        headers=headers_a,
+    )
+    assert request_a.status_code == 201, request_a.get_json()
+    approval = request_a.get_json()["request"]
+    assert client_b.get("/api/approval-center/requests?status=pending", headers=headers_b).get_json()["requests"] == []
+
+    decision = client_a.post(
+        f"/api/approval-center/requests/{approval['approval_id']}/decision",
+        json={"decision": "approve", "action_sha256": approval["action_sha256"]},
+        headers=headers_a,
+    )
+    assert decision.status_code == 200, decision.get_json()
+    assert decision.get_json()["execution_performed"] is False
+    replay = client_a.post(
+        f"/api/approval-center/requests/{approval['approval_id']}/decision",
+        json={"decision": "reject", "action_sha256": approval["action_sha256"]},
+        headers=headers_a,
+    )
+    assert replay.status_code == 409

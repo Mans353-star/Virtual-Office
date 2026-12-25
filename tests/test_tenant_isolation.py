@@ -703,3 +703,74 @@ def test_institutional_lesson_approval_requires_exact_reviewed_digest(tenant_env
         headers=headers,
     )
     assert rejected.status_code == 409
+
+
+
+def test_approval_center_executes_only_exact_approved_action_once_per_tenant(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant = _create_tenant(admin, admin_headers, "Executor Tenant", "executor@example.test", "Executor-Tenant-password-1")
+    client = mintora_app.app.test_client()
+    headers = _login(client, "executor@example.test", "Executor-Tenant-password-1")
+
+    created = client.post(
+        "/api/company-brain/entries",
+        json={"kind": "policy", "title": "Old policy", "content": "This policy is obsolete."},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.get_json()
+    entry = created.get_json()["entry"]
+    brain_decision = client.post(
+        f"/api/company-brain/entries/{entry['entry_id']}/decision",
+        json={"decision": "approve", "version": entry["version"], "content_sha256": entry["content_sha256"]},
+        headers=headers,
+    )
+    assert brain_decision.status_code == 200, brain_decision.get_json()
+    approved_entry = brain_decision.get_json()["entry"]
+
+    request = client.post(
+        "/api/approval-center/requests",
+        json={
+            "action_type": "company_brain.archive_entry",
+            "action_payload": {
+                "entry_id": approved_entry["entry_id"],
+                "expected_version": approved_entry["version"],
+                "content_sha256": approved_entry["content_sha256"],
+            },
+            "reason": "Archive superseded policy",
+            "idempotency_key": "archive-old-policy-001",
+        },
+        headers=headers,
+    )
+    assert request.status_code == 201, request.get_json()
+    approval = request.get_json()["request"]
+    decision = client.post(
+        f"/api/approval-center/requests/{approval['approval_id']}/decision",
+        json={"decision": "approve", "action_sha256": approval["action_sha256"]},
+        headers=headers,
+    )
+    assert decision.status_code == 200, decision.get_json()
+    executed = client.post(
+        f"/api/approval-center/requests/{approval['approval_id']}/execute",
+        json={"action_sha256": approval["action_sha256"]},
+        headers=headers,
+    )
+    assert executed.status_code == 200, executed.get_json()
+    assert executed.get_json()["execution_status"] == "completed"
+    repeated = client.post(
+        f"/api/approval-center/requests/{approval['approval_id']}/execute",
+        json={"action_sha256": approval["action_sha256"]},
+        headers=headers,
+    )
+    assert repeated.status_code == 409
+
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(db_path):
+        with mintora_app.db() as conn:
+            state = conn.execute(
+                "SELECT status FROM company_brain_entries WHERE entry_id=?",
+                (approved_entry["entry_id"],),
+            ).fetchone()
+    assert state["status"] == "archived"

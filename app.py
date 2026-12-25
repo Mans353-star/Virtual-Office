@@ -6067,6 +6067,8 @@ def generate_image():
             image_bytes, media_type, actual_cost, provider_request_id = generate_openrouter_image(
                 quote["model"], quote["prompt"], resolution=quote["resolution"],
                 aspect_ratio=quote["aspect_ratio"],
+                supports_resolution=quote.get("supports_resolution", False),
+                supports_aspect_ratio=quote.get("supports_aspect_ratio", False),
             )
         if len(image_bytes) > 20 * 1024 * 1024:
             raise RuntimeError("Generated image exceeded Mintora storage safety limit.")

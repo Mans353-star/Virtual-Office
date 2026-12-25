@@ -9,6 +9,7 @@ from platform_admin_store import (
     platform_directory_snapshot,
     record_platform_admin_audit,
     sync_platform_directory,
+    set_platform_admin_password,
     validate_platform_admin_session,
 )
 
@@ -27,6 +28,9 @@ def test_admin_identity_bootstraps_once_and_password_hash_is_not_exposed(tmp_pat
     init_platform_admin_db(path, "platform-owner", generate_password_hash("replacement-password"))
     assert authenticate_platform_admin(path, "platform-owner", "A-very-strong-admin-password")
     assert authenticate_platform_admin(path, "platform-owner", "replacement-password") is None
+    assert set_platform_admin_password(path, "platform-owner", "Another-very-strong-password")
+    assert authenticate_platform_admin(path, "platform-owner", "Another-very-strong-password")
+    assert not validate_platform_admin_session(path, admin["id"], admin["token_version"])
     assert "password_hash" not in list_platform_admins(path)[0]
 
 

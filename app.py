@@ -5913,7 +5913,7 @@ def quote_image_generation():
     model = str(data.get("model") or "").strip()
     resolution = str(data.get("resolution") or "1K").strip().upper()
     aspect_ratio = str(data.get("aspect_ratio") or "1:1").strip()
-    if not prompt or len(prompt) > 4000 or resolution not in ("1K", "2K", "4K") or len(aspect_ratio) > 16 or not re.fullmatch(r"(?:[0-9]{1,2}(?:\\.[0-9]{1,2})?:[0-9]{1,2}(?:\\.[0-9]{1,2})?|auto)", aspect_ratio):
+    if not prompt or len(prompt) > 4000 or resolution not in ("1K", "2K", "4K") or len(aspect_ratio) > 16 or not re.fullmatch(r"(?:[0-9]{1,2}(?:\.[0-9]{1,2})?:[0-9]{1,2}(?:\.[0-9]{1,2})?|auto)", aspect_ratio):
         return jsonify(error="راجع وصف الصورة أو المقاس أو الأبعاد المختارة."), 400
     if provider not in ("gemini", "openrouter"):
         return jsonify(error="مزود إنشاء الصور غير معتمد."), 400

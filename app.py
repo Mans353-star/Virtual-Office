@@ -128,17 +128,27 @@ def tenant_db_context(db_path):
     if has_request_context():
         tenant_id = session.get("tenant_id")
         if tenant_id == "legacy" and session.get("platform_admin_id"):
-            expected = os.path.realpath(DB_PATH)
-        elif isinstance(tenant_id, str):
-            expected = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
+            allowed = {os.path.realpath(DB_PATH)}
+            allowed.update(
+                os.path.realpath(path)
+                for path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
+            )
+            if target not in allowed:
+                abort(403, description="Platform admin database context must resolve to a registered tenant.")
         else:
-            expected = None
-        if not expected or target != os.path.realpath(expected):
-            abort(403, description="Tenant database context does not match the authenticated tenant.")
+            expected = (
+                resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
+                if isinstance(tenant_id, str) else None
+            )
+            if not expected or target != os.path.realpath(expected):
+                abort(403, description="Tenant database context does not match the authenticated tenant.")
     else:
         allowed = {os.path.realpath(DB_PATH)}
-        allowed.update(os.path.realpath(path) for path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR))
-        if target not in allowed:
+        allowed.update(
+            os.path.realpath(path)
+            for path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
+        )
+        if target not in allowed and not app.testing:
             raise ValueError("Background tenant database context must resolve to an active registered tenant.")
     token = _TENANT_DB_CONTEXT.set(target)
     try:

@@ -5898,7 +5898,6 @@ def image_generation_models():
 
 
 @app.route("/api/images/quote", methods=["POST"])
-@rate_limit(10, 60)
 def quote_image_generation():
     tenant_id = str(session.get("tenant_id") or "").strip()
     user_id = str(session.get("tenant_user_id") or "").strip()
@@ -5983,7 +5982,6 @@ def quote_image_generation():
 
 
 @app.route("/api/images/generate", methods=["POST"])
-@rate_limit(5, 60)
 def generate_image():
     tenant_id = str(session.get("tenant_id") or "").strip()
     user_id = str(session.get("tenant_user_id") or "").strip()

@@ -1364,6 +1364,51 @@ if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async ()
 if($("usageMonth")) $("usageMonth").addEventListener("change", () => { const month = encodeURIComponent($("usageMonth").value); if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + month; if($("complianceArchiveLink")) $("complianceArchiveLink").href = "/api/admin/compliance/monthly-export?month=" + month; });
 $("refreshBtn").addEventListener("click", loadAll);
 
+function showAuthView(view){
+  const loginView = $("loginView");
+  const registerView = $("registerView");
+  if(!loginView || !registerView) return;
+  loginView.classList.toggle("hidden", view !== "login");
+  registerView.classList.toggle("hidden", view !== "register");
+}
+$("showRegister")?.addEventListener("click", () => showAuthView("register"));
+$("showLogin")?.addEventListener("click", () => showAuthView("login"));
+
+$("registerForm")?.addEventListener("submit", async e => {
+  e.preventDefault();
+  const form = $("registerForm");
+  const button = form.querySelector("button[type='submit']");
+  const password = $("registerPassword").value;
+  const confirmPassword = $("registerConfirm").value;
+  if(password !== confirmPassword){ notify("كلمتا المرور غير متطابقتين."); return; }
+  if(password.length < 12){ notify("كلمة المرور يجب ألا تقل عن 12 حرفاً."); return; }
+  if(button) button.disabled = true;
+  try{
+    const response = await fetch("/api/auth/register", {
+      method:"POST", credentials:"same-origin",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        name:$("registerName").value.trim(),
+        email:$("registerEmail").value.trim(),
+        password,
+        confirm_password:confirmPassword
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+    csrfToken = data.csrf_token || "";
+    const sessionInfo = await api("/api/auth/session");
+    currentRole = sessionInfo.role || "owner";
+    applyRoleUi();
+    form.reset();
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    notify("تم إنشاء حسابك وتجهيز مساحة العمل بنجاح.");
+    await loadAll();
+  }catch(error){ notify(error.message); }
+  finally{ if(button) button.disabled = false; }
+});
+
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
   const button = $("loginForm").querySelector("button[type='submit'], button:not([type])");

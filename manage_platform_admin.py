@@ -31,7 +31,7 @@ def main() -> int:
         parser.error("Passwords do not match.")
     try:
         if args.action == "bootstrap":
-            created = bootstrap_platform_admin(args.db, args.username, password)
+            bootstrap_platform_admin(args.db, args.username, password)
             print("Platform administrator created in the isolated admin database.")
             print("Save the username securely; the password is stored only as a one-way hash.")
             return 0

@@ -15,6 +15,9 @@ from datetime import datetime, timezone
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 from platform_usage_ledger import month_summary, create_month_archive
+from platform_admin_store import (
+    list_platform_admins, sync_platform_directory, platform_directory_snapshot,
+)
 
 
 def create_platform_usage_blueprint(
@@ -23,6 +26,8 @@ def create_platform_usage_blueprint(
     tenant_registry_path,
     tenant_data_dir,
     legacy_db_path,
+    platform_admin_db_path,
+    tenant_directory_loader,
     platform_admin_check,
     tenant_names_loader,
 ):
@@ -37,6 +42,59 @@ def create_platform_usage_blueprint(
         if not platform_admin_check():
             return jsonify(error="هذه البيانات متاحة لحساب الإدارة العامة فقط."), 403
         return None
+
+    @bp.route("/api/admin/directory", methods=["GET"])
+    def admin_directory():
+        denial = denied()
+        if denial:
+            return denial
+        try:
+            tenants = tenant_directory_loader()
+            sync_platform_directory(platform_admin_db_path, tenants)
+            snapshot = platform_directory_snapshot(platform_admin_db_path)
+            response = jsonify(**snapshot)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except Exception:
+            current_app.logger.exception("Platform directory synchronization failed")
+            return jsonify(error="تعذر تحديث دليل حسابات المنصة. راجع سجل الإدارة."), 503
+
+    @bp.route("/api/admin/administrators", methods=["GET"])
+    def admin_administrators():
+        denial = denied()
+        if denial:
+            return denial
+        response = jsonify(administrators=list_platform_admins(platform_admin_db_path))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @bp.route("/api/admin/overview", methods=["GET"])
+    def admin_overview():
+        denial = denied()
+        if denial:
+            return denial
+        try:
+            tenants = tenant_directory_loader()
+            sync_platform_directory(platform_admin_db_path, tenants)
+            snapshot = platform_directory_snapshot(platform_admin_db_path)
+            usage_month = (request.args.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+            usage = month_summary(usage_db_path, usage_month, include_simulated=True)
+            snapshot["overview"] = {
+                "tenant_count": len(snapshot["tenants"]),
+                "customer_tenant_count": sum(1 for item in snapshot["tenants"] if item["tenant_id"] != "legacy"),
+                "user_count": snapshot["user_count"],
+                "office_count": snapshot["office_count"],
+                "usage_group_count": len(usage),
+                "usage_month": usage_month,
+            }
+            response = jsonify(**snapshot)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except Exception:
+            current_app.logger.exception("Platform administration overview failed")
+            return jsonify(error="تعذر تحميل لوحة إدارة المنصة."), 503
 
     @bp.route("/api/admin/usage/summary", methods=["GET"])
     def admin_usage_summary():

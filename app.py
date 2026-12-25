@@ -1175,6 +1175,9 @@ def init_db(db_path=None):
                 approver_role TEXT,
                 created_at TEXT NOT NULL,
                 decided_at TEXT,
+                result_sha256 TEXT NOT NULL DEFAULT '',
+                execution_status TEXT NOT NULL DEFAULT 'pending',
+                execution_finished_at TEXT,
                 FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
             )"""
         )
@@ -1373,6 +1376,9 @@ def init_db(db_path=None):
         for table, col, typ in (
             ("institutional_lessons", "approved_by", "TEXT"),
             ("institutional_lessons", "approved_at", "TEXT"),
+            ("human_approvals", "result_sha256", "TEXT NOT NULL DEFAULT ''"),
+            ("human_approvals", "execution_status", "TEXT NOT NULL DEFAULT 'pending'"),
+            ("human_approvals", "execution_finished_at", "TEXT"),
             ("quality_evaluations", "hallucination_status", "TEXT NOT NULL DEFAULT 'not_evaluated'"),
             ("quality_evaluations", "critical_error_status", "TEXT NOT NULL DEFAULT 'not_evaluated'"),
             ("quality_evaluations", "evidence", "TEXT"),
@@ -1386,6 +1392,17 @@ def init_db(db_path=None):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         # Existing unapproved lessons must not become active guidance after migration.
         conn.execute("UPDATE institutional_lessons SET active=0 WHERE approved_at IS NULL")
+        # Bind legacy pending human approvals to the exact persisted result; never infer a hash at decision time.
+        for approval_row in conn.execute(
+            """SELECT h.task_id,t.result_json FROM human_approvals h
+               JOIN tasks t ON t.id=h.task_id
+               WHERE h.result_sha256='' AND h.status='pending' AND t.result_json IS NOT NULL"""
+        ).fetchall():
+            result_hash = hashlib.sha256(str(approval_row["result_json"]).encode("utf-8")).hexdigest()
+            conn.execute(
+                "UPDATE human_approvals SET result_sha256=? WHERE task_id=? AND result_sha256=''",
+                (result_hash, approval_row["task_id"]),
+            )
         for row in conn.execute("SELECT id FROM offices").fetchall():
             ensure_agents(conn, row["id"])
         init_files_tables(conn)
@@ -5041,15 +5058,18 @@ def run_pipeline(task_id, initial_reservation_id=None):
             with db() as approval_conn:
                 approval_conn.execute(
                     """INSERT INTO human_approvals
-                       (task_id,scope,reason,status,requester_id,created_at)
-                       VALUES(?,?,?,'pending',?,?)
+                       (task_id,scope,reason,status,requester_id,created_at,result_sha256,execution_status)
+                       VALUES(?,?,?,'pending',?,?,?,'pending')
                        ON CONFLICT(task_id) DO UPDATE SET
                          scope=excluded.scope, reason=excluded.reason, status='pending',
                          requester_id=excluded.requester_id, approver_id=NULL,
-                         approver_role=NULL, created_at=excluded.created_at, decided_at=NULL""",
+                         approver_role=NULL, created_at=excluded.created_at, decided_at=NULL,
+                         result_sha256=excluded.result_sha256, execution_status='pending',
+                         execution_finished_at=NULL""",
                     (
                         task_id, f"task:{task_id}:office:{office['slug']}", critical_reason,
                         str(task.get("created_by") or "system"), now,
+                        hashlib.sha256(json.dumps(structured, ensure_ascii=False).encode("utf-8")).hexdigest(),
                     ),
                 )
                 log_event(
@@ -5952,6 +5972,7 @@ def list_human_approvals():
     with db() as conn:
         rows = conn.execute(
             """SELECT h.task_id,h.scope,h.reason,h.status,h.requester_id,h.created_at,
+                      h.result_sha256,h.execution_status,
                       t.title,t.description,t.stage
                FROM human_approvals h JOIN tasks t ON t.id=h.task_id
                WHERE h.status=? ORDER BY h.id DESC LIMIT 100""",
@@ -5982,26 +6003,38 @@ def resolve_task_human_approval(task_id):
     decision = str(data.get("decision") or "").strip().lower()
     if decision not in ("approve", "reject"):
         return jsonify(error="القرار يجب أن يكون approve أو reject."), 400
+    expected_result_sha = str(data.get("result_sha256") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_result_sha):
+        return jsonify(error="بصمة نتيجة المهمة مطلوبة قبل اتخاذ القرار."), 400
     now = now_iso()
-    approver_id = str(
-        session.get("tenant_user_id") or session.get("username") or "authenticated-owner"
-    )
+    approver_id = str(session.get("tenant_user_id") or session.get("username") or "authenticated-owner")
     task_output = None
     office = None
     atts = []
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         approval = conn.execute(
             "SELECT * FROM human_approvals WHERE task_id=? AND status='pending'",
             (task_id,),
         ).fetchone()
         if not approval:
             return jsonify(error="لا توجد موافقة بشرية معلّقة لهذه المهمة."), 404
+        task_row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not task_row or not task_row["result_json"]:
+            return jsonify(error="نتيجة المهمة غير متاحة؛ لا يمكن اعتمادها."), 409
+        actual_result_sha = hashlib.sha256(str(task_row["result_json"]).encode("utf-8")).hexdigest()
+        if (not hmac.compare_digest(expected_result_sha, str(approval["result_sha256"] or ""))
+                or not hmac.compare_digest(actual_result_sha, str(approval["result_sha256"] or ""))):
+            return jsonify(error="تغيرت نتيجة المهمة بعد عرضها؛ أعد تحميل الطلب قبل اتخاذ القرار."), 409
         status = "approved" if decision == "approve" else "rejected"
         conn.execute(
-            """UPDATE human_approvals SET status=?,approver_id=?,approver_role=?,decided_at=?
-               WHERE task_id=? AND status='pending'""",
-            (status, approver_id, role, now, task_id),
+            """UPDATE human_approvals SET status=?,approver_id=?,approver_role=?,decided_at=?,
+               execution_status=? WHERE task_id=? AND status='pending' AND result_sha256=?""",
+            (status, approver_id, role, now, "executing" if decision == "approve" else "rejected",
+             task_id, approval["result_sha256"]),
         )
+        if conn.execute("SELECT changes()").fetchone()[0] != 1:
+            return jsonify(error="تم تغيير حالة الاعتماد بالتزامن؛ أعد تحميل الطلب."), 409
         conn.execute(
             "UPDATE tasks SET approved=?,stage=?,published_at=? WHERE id=?",
             (1 if decision == "approve" else 0,
@@ -6009,13 +6042,14 @@ def resolve_task_human_approval(task_id):
              now if decision == "approve" else None, task_id),
         )
         if decision == "approve":
-            task_row = conn.execute(
-                "SELECT * FROM tasks WHERE id=?", (task_id,)
-            ).fetchone()
-            if task_row and task_row["result_json"]:
-                task_output = dict(task_row)
-                office = check_office_exists(conn, task_output["desk_id"])
-                atts = attachments_for(conn, task_id)
+            task_output = dict(task_row)
+            office = check_office_exists(conn, task_output["desk_id"])
+            atts = attachments_for(conn, task_id)
+            if not atts:
+                conn.execute(
+                    "UPDATE human_approvals SET execution_status='not_required' WHERE task_id=?",
+                    (task_id,),
+                )
         log_event(
             conn, task_id, "human_approval_" + status,
             "بوابة الاعتماد البشري",
@@ -6033,12 +6067,21 @@ def resolve_task_human_approval(task_id):
                 task_output.get("result", ""), draft_output, atts, profile,
             )
             deliverables_status = "created"
+            with db() as conn:
+                conn.execute(
+                    "UPDATE human_approvals SET execution_status='completed',execution_finished_at=? WHERE task_id=? AND execution_status='executing'",
+                    (now_iso(), task_id),
+                )
         except Exception as exc:
             app.logger.exception("تعذر إنشاء المخرجات بعد الاعتماد البشري")
             with db() as conn:
                 log_event(
                     conn, task_id, "human_approved_deliverables_failed",
                     "بوابة الاعتماد البشري", type(exc).__name__,
+                )
+                conn.execute(
+                    "UPDATE human_approvals SET execution_status='failed',execution_finished_at=? WHERE task_id=? AND execution_status='executing'",
+                    (now_iso(), task_id),
                 )
             deliverables_status = "failed"
     return jsonify(

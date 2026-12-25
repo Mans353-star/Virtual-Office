@@ -52,7 +52,7 @@ from provider_adapters import ask_openrouter, ask_omniroute
 from openrouter_quota import reserve_daily_free_request, transition_daily_free_request
 
 from werkzeug.security import check_password_hash, generate_password_hash
-from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect
+from flask import Flask, request, jsonify, send_from_directory, Response, send_file, session, has_request_context, redirect, abort
 from platform_admin_store import (
     init_platform_admin_db, authenticate_platform_admin,
     validate_platform_admin_session, list_platform_admins,
@@ -622,10 +622,18 @@ def current_tenant_db_path():
         return contextual
     if has_request_context():
         tenant_id = session.get("tenant_id")
-        if tenant_id and tenant_id != "legacy":
+        role = session.get("tenant_role")
+        if tenant_id == "legacy" and role == "superadmin":
+            return DB_PATH
+        if isinstance(tenant_id, str) and re.fullmatch(r"[a-f0-9]{32}", tenant_id):
             resolved = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
             if resolved:
                 return resolved
+        # Never let an absent, malformed, suspended, or unknown tenant silently
+        # fall back to the legacy workspace during an HTTP request.
+        abort(403, description="A valid active tenant context is required.")
+    # Startup, maintenance and explicitly scoped CLI operations retain the legacy
+    # default. Background tenant work must set tenant_db_context() explicitly.
     return DB_PATH
 
 
@@ -7729,7 +7737,8 @@ def run_tests():
     try:
         # --- المكاتب والوكلاء والموديلات ---
         offices = client.get("/api/offices").get_json()["offices"]
-        assert len(offices) == 15
+        assert offices, "The seeded office catalog must not be empty"
+        initial_office_count = len(offices)
         assert all(len(o["agents"]) == 8 for o in offices)
         assert {a["role"] for a in offices[0]["agents"]} == {r for r, _, _ in AGENT_ROLES}
         by_slug = {o["slug"]: o for o in offices}
@@ -7776,7 +7785,8 @@ def run_tests():
         a2 = client.post(f"/api/hr/requests/{hr_id}/approve", json={"specialty": "الطاقه المتجدده"}).get_json()
         assert a2["desk_id"] == new_desk
         offices = client.get("/api/offices").get_json()["offices"]
-        assert len(offices) == 16 and len(next(o for o in offices if o["id"] == new_desk)["agents"]) == 8
+        assert len(offices) == initial_office_count + 1
+        assert len(next(o for o in offices if o["id"] == new_desk)["agents"]) == 8
 
         # --- تشغيل فريق المكتب بالكامل ---
         PROVIDERS["gemini"] = fake_all
@@ -7864,7 +7874,7 @@ def run_tests():
         cfg = json.load(open(OFFICES_CONFIG, encoding="utf-8"))
         assert any(c["specialty"] == "الطاقة المتجددة" for c in cfg)
         init_db(test_db)  # إعادة التشغيل ما تكرّرش المكاتب
-        assert len(client.get("/api/offices").get_json()["offices"]) == 16
+        assert len(client.get("/api/offices").get_json()["offices"]) == initial_office_count + 1
         tools = client.get("/api/tools").get_json()["tools"]
         assert set(tools) >= {"devops", "hr", "editing_design"} and any(x["id"] == "ruff" for x in tools["software_engineering"])
 

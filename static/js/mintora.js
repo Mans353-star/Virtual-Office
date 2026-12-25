@@ -151,10 +151,11 @@ async function loadApprovalCenter(){
   panel.classList.toggle("hidden", !admin);
   if(!admin) return;
   try{
-    const [data, approvedData, brainData, lessonData] = await Promise.all([
+    const [data, approvedData, brainData, ingestionData, lessonData] = await Promise.all([
       api("/api/approval-center/requests?status=pending"),
       api("/api/approval-center/requests?status=approved"),
       api("/api/company-brain/entries?status=pending"),
+      api("/api/company-brain/ingestion?status=quarantined"),
       canApproveSensitive() ? api("/api/learning/lessons?status=pending") : Promise.resolve({lessons: []})
     ]);
     const genericHtml = (data.requests || []).map(item => {
@@ -182,6 +183,16 @@ async function loadApprovalCenter(){
         <button class="primary" data-approved-execute="1" data-approval-id="${esc(item.approval_id)}" data-approval-sha="${esc(item.action_sha256)}">تنفيذ الإجراء المعتمد</button>
       </article>`;
     }).join("");
+    const ingestionHtml = (ingestionData.items || []).map(item => `<article class="dcard mt-10">
+      <div class="pct">مصدر خارجي قيد العزل · ${esc(item.source_type)} · ${esc(item.created_at)}</div>
+      <h3>${esc(item.title)}</h3>
+      <p class="hint">مرجع المصدر: ${esc(item.source_ref)} · بصمة المحتوى: <code dir="ltr">${esc(item.content_sha256)}</code></p>
+      <p>المحتوى معزول عن سياق الذكاء الاصطناعي حتى انتهاء المراجعة.</p>
+      <div class="actions">
+        <button class="primary" data-ingestion-decision="promote" data-ingestion-id="${esc(item.id)}">نقل إلى Company Brain للمراجعة</button>
+        <button class="danger" data-ingestion-decision="reject" data-ingestion-id="${esc(item.id)}">رفض المصدر</button>
+      </div>
+    </article>`).join("");
     const brainHtml = (brainData.entries || []).map(item => `<article class="dcard mt-10">
       <div class="pct">Company Brain · ${esc(item.kind)} · مقدم الطلب: ${esc(item.created_by)}</div>
       <h3>${esc(item.title)}</h3><p>${esc(item.content)}</p>
@@ -199,6 +210,7 @@ async function loadApprovalCenter(){
     panel.innerHTML =
       (genericHtml ? '<h4>طلبات الإجراءات العامة</h4>' + genericHtml : '') +
       (executableHtml ? '<h4 class="mt-10">إجراءات معتمدة وجاهزة للتنفيذ</h4>' + executableHtml : '') +
+      (ingestionHtml ? '<h4 class="mt-10">مصادر خارجية قيد المراجعة والعزل</h4>' + ingestionHtml : '') +
       (brainHtml ? '<h4 class="mt-10">معلومات Company Brain</h4>' + brainHtml : '') +
       (lessonHtml ? '<h4 class="mt-10">الدروس المؤسسية</h4>' + lessonHtml : '') ||
       '<div class="empty">لا توجد طلبات اعتماد معلّقة.</div>';
@@ -1896,6 +1908,23 @@ $("approvalRequestBtn")?.addEventListener("click", async () => {
   finally{ button.disabled = false; }
 });
 $("approvalCenterList")?.addEventListener("click", async event => {
+  const ingestionButton = event.target.closest("[data-ingestion-decision]");
+  if(ingestionButton){
+    const decision = ingestionButton.dataset.ingestionDecision;
+    const prompt = decision === "promote"
+      ? "نقل المحتوى المعزول إلى Company Brain كعنصر معلّق للمراجعة الثانية؟"
+      : "رفض المصدر وإغلاق مراجعته؟";
+    if(!confirm(prompt)) return;
+    try{
+      await api("/api/company-brain/ingestion/" + encodeURIComponent(ingestionButton.dataset.ingestionId) + "/decision", {
+        method:"POST", body:JSON.stringify({decision})
+      });
+      notify(decision === "promote" ? "تم النقل إلى Company Brain، وما زال يحتاج اعتمادًا منفصلًا." : "تم رفض المصدر.");
+      await loadApprovalCenter();
+      await loadCompanyBrain();
+    }catch(error){ notify(error.message); }
+    return;
+  }
   const executeButton = event.target.closest("[data-approved-execute]");
   if(executeButton){
     if(!confirm("تنفيذ الإجراء المحلي المعتمد بالبصمة المعروضة؟ لا يمكن إعادة استخدام هذا الاعتماد.")) return;

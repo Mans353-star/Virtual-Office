@@ -1234,10 +1234,22 @@ function renderImageModelPrice(){
   if(!item){ $("imageModelPrice").textContent = "لا يوجد موديل صور متاح بسعر موثق."; return; }
   const providerCost = Number(item.estimated_cost_usd || 0);
   const customerCost = providerCost * 1.2;
+  const resolution = $("imageResolution");
+  if(item.resolutions && item.resolutions.length){
+    resolution.disabled = false;
+    const current = resolution.value;
+    resolution.innerHTML = item.resolutions.map(value => '<option value="' + esc(value) + '">' + esc(value) + '</option>').join("");
+    resolution.value = item.resolutions.includes(current) ? current : item.resolutions[0];
+  }else{
+    resolution.disabled = true;
+    resolution.value = "1K";
+  }
+  $("imageAspectRatio").disabled = item.supports_aspect_ratio === false;
   $("imageModelPrice").textContent =
     (item.free ? "تكلفة المزود: صفر (تظل الحصة خاضعة لقيودها)." : "تكلفة المزود التقديرية للصورة: $" + providerCost.toFixed(5)) +
     " — تقدير العميل شامل هامش 20%: $" + customerCost.toFixed(5) +
-    " — " + (item.pricing_source || "سعر مرجعي");
+    " — " + (item.pricing_source || "سعر مرجعي") +
+    (resolution.disabled ? " — الدقة يحددها الموديل تلقائيًا." : "");
 }
 async function loadImageStudioModels(){
   const select = $("imageModel");

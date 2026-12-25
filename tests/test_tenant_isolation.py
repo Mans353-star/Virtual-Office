@@ -847,7 +847,7 @@ def test_human_task_approval_rejects_result_changed_after_review_display(tenant_
 def test_external_source_requires_quarantine_then_two_human_reviews_before_ai_context(tenant_environment):
     admin = mintora_app.app.test_client()
     admin_headers = _login(admin, "admin", "legacy-admin-password")
-    _create_tenant(admin, admin_headers, "Ingestion Tenant", "ingestion@example.test", "Ingestion-Tenant-password-1")
+    tenant = _create_tenant(admin, admin_headers, "Ingestion Tenant", "ingestion@example.test", "Ingestion-Tenant-password-1")
     client = mintora_app.app.test_client()
     headers = _login(client, "ingestion@example.test", "Ingestion-Tenant-password-1")
 
@@ -883,14 +883,10 @@ def test_external_source_requires_quarantine_then_two_human_reviews_before_ai_co
         headers=headers,
     )
     assert approved.status_code == 200, approved.get_json()
-    with mintora_app.tenant_db_context(
-        mintora_tenants.resolve_tenant_db_path(
-            mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR,
-            _create_tenant.__name__ and mintora_tenants.authenticate_user(
-                mintora_app.TENANT_REGISTRY_PATH, "ingestion@example.test", "Ingestion-Tenant-password-1"
-            )["tenant_id"],
-        )
-    ):
+    db_path = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(db_path):
         with mintora_app.db() as conn:
             context = mintora_app.build_company_brain_context(conn)
     assert "Returns are accepted within 30 days." in context

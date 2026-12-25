@@ -174,11 +174,24 @@ def audit_api_request(response):
         return response
     if session.get("platform_admin_id"):
         try:
+            admin_request_id = str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128]
             record_platform_admin_audit(
                 PLATFORM_ADMIN_DB_PATH, admin_id=session.get("platform_admin_id"),
                 action="api_request", method=request.method, route=request.path,
-                status_code=response.status_code,
-                request_id=str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128],
+                status_code=response.status_code, request_id=admin_request_id,
+            )
+            with db(DB_PATH) as admin_audit_conn:
+                admin_event_hash = append_request_event(
+                    admin_audit_conn, tenant_id="legacy",
+                    actor_user_id=session.get("platform_admin_id"),
+                    actor_email=session.get("tenant_email"), actor_role="superadmin",
+                    method=request.method, path=request.path, status_code=response.status_code,
+                    request_id=admin_request_id, body=b"",
+                    client_ip=request.remote_addr or "",
+                )
+            record_audit_checkpoint(
+                PLATFORM_ADMIN_DB_PATH, tenant_id="legacy",
+                event_hash=admin_event_hash, signing_key=app.config["SECRET_KEY"],
             )
             response.headers["X-Mintora-Admin-Audit-Status"] = "recorded"
         except Exception:
@@ -300,13 +313,17 @@ def record_failed_login_audit(username, status_code):
         from compliance_audit import append_request_event
         identity_hash = hashlib.sha256(str(username or "").strip().lower().encode("utf-8")).hexdigest()
         with db(DB_PATH) as conn:
-            append_request_event(
+            auth_event_hash = append_request_event(
                 conn, tenant_id="auth", actor_user_id=None,
                 actor_email="sha256:" + identity_hash, actor_role="anonymous",
                 method="POST", path="/api/auth/login", status_code=status_code,
                 request_id=token_urlsafe(16), body=b"",
                 client_ip=request.remote_addr or "",
             )
+        record_audit_checkpoint(
+            PLATFORM_ADMIN_DB_PATH, tenant_id="auth",
+            event_hash=auth_event_hash, signing_key=app.config["SECRET_KEY"],
+        )
         record_platform_admin_audit(
             PLATFORM_ADMIN_DB_PATH, admin_id=None, action="login_failed",
             method="POST", route="/api/auth/login", status_code=status_code,
@@ -445,10 +462,23 @@ def admin_audit_integrity(tenant_id):
                    FROM audit_events ORDER BY id"""
             ).fetchall()]
         chain_valid = verify_audit_chain(rows)
-        checkpoints = verify_audit_checkpoints(
-            PLATFORM_ADMIN_DB_PATH, tenant_id=tenant_id,
-            signing_key=app.config["SECRET_KEY"],
-        )
+        if tenant_id == "legacy":
+            checkpoint_groups = [
+                verify_audit_checkpoints(
+                    PLATFORM_ADMIN_DB_PATH, tenant_id=scope,
+                    signing_key=app.config["SECRET_KEY"],
+                ) for scope in ("legacy", "auth")
+            ]
+            checkpoints = {
+                "valid": all(item["valid"] for item in checkpoint_groups),
+                "verified": sum(item["verified"] for item in checkpoint_groups),
+                "count": sum(item["count"] for item in checkpoint_groups),
+            }
+        else:
+            checkpoints = verify_audit_checkpoints(
+                PLATFORM_ADMIN_DB_PATH, tenant_id=tenant_id,
+                signing_key=app.config["SECRET_KEY"],
+            )
         return jsonify(
             tenant_id=tenant_id, event_count=len(rows),
             hash_chain_valid=chain_valid, signed_checkpoints=checkpoints,

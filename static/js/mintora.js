@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, freeModelCatalogData = null, openrouterCatalogVisibleCount = 60;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, freeModelCatalogData = null, platformRateCardData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -146,7 +146,7 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog, freeModelCatalog] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog, freeModelCatalog, rateCard] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -167,6 +167,7 @@ async function loadAll(){
       api("/api/wallet/policy").catch(() => null),
       api("/api/openrouter/models").catch(() => null),
       platformAdminAccess ? api("/api/admin/models/free-catalog").catch(() => null) : Promise.resolve(null),
+      platformAdminAccess ? api("/api/admin/pricing/rate-card").catch(() => null) : Promise.resolve(null),
     ]);
     offices = o.offices;
     tasks = t.tasks;
@@ -181,6 +182,7 @@ async function loadAll(){
     catalog = m.models;
     openrouterCatalogData = openrouterCatalog;
     freeModelCatalogData = freeModelCatalog;
+    platformRateCardData = rateCard?.rate_card || null;
     renderTaskModelOptions($("modelSelect")?.value || "");
     logs = lg.events;
     toolsBy = tl.tools;
@@ -646,12 +648,64 @@ function renderFreeModelReviewCatalog(){
   list.innerHTML = '<h4>OpenRouter — الموديلات المجانية لدى المزوّد (' + rows.length + ')</h4>' + (openrouterHtml || '<div class="empty">لا توجد موديلات OpenRouter مجانية مطابقة.</div>') +
     '<h4 class="mt-10">Gemini — موديلات الهدية اليومية (' + geminiRows.length + ')</h4>' + (geminiHtml || '<div class="empty">لا توجد موديلات Gemini مطابقة.</div>');
 }
+
+function renderModelRateEditor(){
+  const panel = $("modelRateEditorPanel");
+  const history = $("modelRateHistory");
+  if(!panel || !history) return;
+  panel.classList.toggle("hidden", !isPlatformAdmin());
+  if(!isPlatformAdmin()) return;
+  const card = platformRateCardData;
+  if(!card || !card.providers){
+    history.innerHTML = '<div class="empty">تعذر تحميل بطاقة الأسعار. اضغط تحديث الأسعار.</div>';
+    return;
+  }
+  const providerSelect = $("modelRateProvider");
+  const modelSelect = $("modelRateModel");
+  const providers = Object.keys(card.providers).sort();
+  const currentProvider = providers.includes(providerSelect.value) ? providerSelect.value : (providers[0] || "");
+  providerSelect.innerHTML = providers.map(provider => '<option value="' + esc(provider) + '">' + esc(provider) + '</option>').join("");
+  providerSelect.value = currentProvider;
+  const models = Object.keys(card.providers[currentProvider] || {}).sort();
+  const currentModel = models.includes(modelSelect.value) ? modelSelect.value : (models[0] || "");
+  modelSelect.innerHTML = models.map(model => '<option value="' + esc(model) + '">' + esc(model) + '</option>').join("");
+  modelSelect.value = currentModel;
+  const rows = [];
+  for(const [provider, modelMap] of Object.entries(card.providers)){
+    for(const [model, rates] of Object.entries(modelMap || {})){
+      const latest = (rates || []).slice().sort((a,b) => String(b.effective_from).localeCompare(String(a.effective_from)))[0];
+      if(latest) rows.push({provider, model, rate:latest, count:(rates || []).length});
+    }
+  }
+  history.innerHTML = '<div class="hint">إصدار بطاقة الأسعار: <code dir="ltr">' + esc(card.version || "—") + '</code></div>' +
+    '<div class="table-scroll"><table class="usage-table"><thead><tr><th>المزوّد</th><th>الموديل</th><th>إدخال / مليون</th><th>إخراج / مليون</th><th>سريان من</th><th>سجل الأسعار</th></tr></thead><tbody>' +
+    rows.map(row => '<tr><td>' + esc(row.provider) + '</td><td dir="ltr">' + esc(row.model) + '</td><td dir="ltr">$ ' + esc(row.rate.input_usd_per_million) + '</td><td dir="ltr">$ ' + esc(row.rate.output_usd_per_million) + '</td><td dir="ltr">' + esc(row.rate.effective_from) + '</td><td>' + row.count + '</td></tr>').join("") +
+    '</tbody></table></div>';
+  fillModelRateForm();
+}
+function fillModelRateForm(){
+  const card = platformRateCardData;
+  if(!card) return;
+  const provider = $("modelRateProvider").value;
+  const model = $("modelRateModel").value;
+  const rates = card.providers?.[provider]?.[model] || [];
+  const today = new Date().toISOString().slice(0,10);
+  const active = rates.find(rate => rate.effective_from <= today && (!rate.effective_to || rate.effective_to >= today))
+    || rates.slice().sort((a,b) => String(b.effective_from).localeCompare(String(a.effective_from)))[0];
+  $("modelRateInput").value = active?.input_usd_per_million ?? "";
+  $("modelRateOutput").value = active?.output_usd_per_million ?? "";
+  $("modelRateCached").value = active?.cached_input_usd_per_million ?? "";
+  if(!$("modelRateEffective").value || $("modelRateEffective").value < today) $("modelRateEffective").value = today;
+  $("modelRateStatus").textContent = active ? "يعرض آخر سعر مسجل للموديل." : "موديل جديد — أدخل الأسعار.";
+}
+
 function renderAll(){
   renderStats();
   renderWallet();
   renderWalletPolicy();
   renderOpenRouterCatalog();
   renderFreeModelReviewCatalog();
+  renderModelRateEditor();
   renderPlatformUsage();
   renderPlatformDirectory();
   renderPlatformAdminAudit();
@@ -1449,6 +1503,37 @@ if($("platformTenantCreateForm")) $("platformTenantCreateForm").addEventListener
     notify("تم إنشاء مساحة العميل العادية بنجاح.");
     await loadAll();
   }catch(error){ notify(error.message); }
+});
+
+if($("modelRateProvider")) $("modelRateProvider").addEventListener("change", renderModelRateEditor);
+if($("modelRateModel")) $("modelRateModel").addEventListener("change", fillModelRateForm);
+if($("modelRateRefreshBtn")) $("modelRateRefreshBtn").addEventListener("click", async () => {
+  try{
+    const data = await api("/api/admin/pricing/rate-card");
+    platformRateCardData = data.rate_card;
+    renderModelRateEditor();
+    notify("تم تحديث بطاقة أسعار الموديلات.");
+  }catch(error){ notify(error.message); }
+});
+if($("modelRateForm")) $("modelRateForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("modelRateForm").querySelector("button[type='submit']");
+  button.disabled = true;
+  try{
+    const result = await api("/api/admin/pricing/rate-card", {method:"PUT", body:JSON.stringify({
+      provider:$("modelRateProvider").value,
+      model:$("modelRateModel").value,
+      input_usd_per_million:$("modelRateInput").value,
+      cached_input_usd_per_million:$("modelRateCached").value || null,
+      output_usd_per_million:$("modelRateOutput").value,
+      effective_from:$("modelRateEffective").value
+    })});
+    const refreshed = await api("/api/admin/pricing/rate-card");
+    platformRateCardData = refreshed.rate_card;
+    renderModelRateEditor();
+    notify("تم حفظ سعر الموديل. " + result.version);
+  }catch(error){ notify(error.message); }
+  finally{ button.disabled = false; }
 });
 if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/trends?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
 if($("usageMonth")) $("usageMonth").addEventListener("change", async () => { try { platformUsageData = await api("/api/admin/usage/trends?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });

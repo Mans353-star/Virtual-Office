@@ -54,6 +54,7 @@ def normalize_model(item):
             "completion_usd_per_million": round(completion * 1_000_000, 8),
         },
         "free": prompt == 0 and completion == 0,
+        **(classify_free_model(model_id, item.get("name"), item.get("description")) if prompt == 0 and completion == 0 else {}),
         "request_mode": "text_only",
         "supports_file_upload": False,
         "pricing_source": "openrouter_live_catalog",
@@ -101,3 +102,24 @@ def clear_catalog_cache():
         _CACHE["models"] = None
         _CACHE["retrieved_at"] = None
         _CACHE["expires_at"] = 0.0
+
+
+def classify_free_model(model, label="", description=""):
+    """Suggest a Mintora token-equivalence tier for provider-free models.
+    This is a review suggestion only; it does not create a USD price or enable billing.
+    """
+    text = " ".join(str(value or "") for value in (model, label, description)).casefold()
+    high_terms = ("reasoning", "deepseek-r1", "opus", "pro", "large", "70b", "72b", "405b")
+    low_terms = ("lite", "mini", "nano", "tiny", "small", "haiku", "1b", "3b")
+    if any(term in text for term in high_terms):
+        tier, multiplier, units = "high", 1.5, 1_500_000
+    elif any(term in text for term in low_terms):
+        tier, multiplier, units = "low", 0.8, 800_000
+    else:
+        tier, multiplier, units = "medium", 1.0, 1_000_000
+    return {
+        "mintora_tier_suggestion": tier,
+        "mintora_token_multiplier": multiplier,
+        "mintora_units_per_provider_million": units,
+        "classification_status": "suggested_pending_platform_review",
+    }

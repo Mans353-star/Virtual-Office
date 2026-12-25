@@ -24,6 +24,26 @@ def test_normalize_openrouter_model_preserves_separate_live_input_output_prices(
     assert model["pricing_is_mintora_tariff"] is False
 
 
+def test_free_model_classification_suggests_high_medium_and_low_without_usd_price():
+    from openrouter_catalog import classify_free_model
+
+    assert classify_free_model("vendor/model-pro")["mintora_units_per_provider_million"] == 1_500_000
+    assert classify_free_model("vendor/model-mini")["mintora_units_per_provider_million"] == 800_000
+    assert classify_free_model("vendor/model-base")["mintora_units_per_provider_million"] == 1_000_000
+
+
+def test_free_openrouter_model_includes_review_tier_but_zero_provider_price():
+    model = normalize_model({
+        "id": "vendor/model-mini", "name": "Model Mini",
+        "architecture": {"output_modalities": ["text"]},
+        "pricing": {"prompt": "0", "completion": "0"},
+    })
+    assert model["free"] is True
+    assert model["mintora_tier_suggestion"] == "low"
+    assert model["mintora_units_per_provider_million"] == 800_000
+    assert model["pricing"]["prompt_usd_per_million"] == 0
+    assert model["pricing_is_mintora_tariff"] is False
+
 def test_normalize_openrouter_model_rejects_missing_prices_and_non_text_outputs():
     assert normalize_model({"id": "x/y", "pricing": {"prompt": "0"}}) is None
     assert normalize_model({

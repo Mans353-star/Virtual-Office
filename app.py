@@ -46,7 +46,7 @@ from wallet_spend_approvals import (
     decide_spend_approval, claim_approved_spend,
     mark_spend_submitted, complete_spend_approval,
 )
-from openrouter_catalog import fetch_openrouter_models
+from openrouter_catalog import fetch_openrouter_models, classify_free_model
 from provider_adapters import ask_openrouter, ask_omniroute
 from openrouter_quota import reserve_daily_free_request, transition_daily_free_request
 
@@ -2429,6 +2429,10 @@ def openrouter_model_catalog():
         models = fetch_openrouter_models()
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 503
+    platform_admin = session.get("tenant_id") == "legacy" and session.get("tenant_role") == "superadmin"
+    if not platform_admin:
+        # Provider-free models stay in the platform review catalog until the GM sets Mintora rates.
+        models = [item for item in models if not item.get("free")]
     retrieved_at = models[0].get("pricing_retrieved_at") if models else None
     return jsonify(
         provider="openrouter",
@@ -2441,6 +2445,45 @@ def openrouter_model_catalog():
         execution_notice="تنفيذ موديلات OpenRouter غير مفعّل حتى اعتماد تعريفة Mintora وربطها بمحرك التسعير والتسوية وتسجيل موافقة العميل.",
     )
 
+
+@app.route("/api/admin/models/free-catalog", methods=["GET"])
+def platform_free_model_review_catalog():
+    """Platform-admin-only review catalog; free models have no USD tariff until GM review."""
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    try:
+        openrouter_models = [item for item in fetch_openrouter_models() if item.get("free")]
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 503
+    openrouter_rows = []
+    for item in openrouter_models:
+        openrouter_rows.append({
+            **item,
+            "provider_cost_usd_per_million": None,
+            "mintora_price_configured": False,
+            "review_status": "awaiting_platform_review",
+            "gift_mode": "provider_free",
+        })
+    gemini_rows = []
+    for model, label in FREE_GEMINI_MODELS:
+        tier = classify_free_model(model, label)
+        gemini_rows.append({
+            "provider": "gemini", "model": model, "label": label,
+            "free": True, "gift_mode": "daily_gift_eligible",
+            "provider_cost_usd_per_million": None,
+            "mintora_price_configured": False,
+            "review_status": "awaiting_platform_review",
+            "request_mode": "text_and_files",
+            **tier,
+        })
+    rows = openrouter_rows + gemini_rows
+    return jsonify(
+        models=rows, count=len(rows),
+        openrouter_free_count=len(openrouter_rows), gemini_gift_count=len(gemini_rows),
+        pricing_notice="لا توجد أسعار بالدولار لهذه الموديلات في الكتالوج الإداري. التصنيف ومعامل وحدات Mintora مقترحان للمراجعة فقط، ولا يفعّلان الخصم.",
+        classification_rules={"high": {"multiplier": 1.5, "units_per_million": 1500000}, "medium": {"multiplier": 1.0, "units_per_million": 1000000}, "low": {"multiplier": 0.8, "units_per_million": 800000}},
+    )
 
 @app.route("/api/wallet/policy", methods=["GET"])
 def wallet_policy_status():

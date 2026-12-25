@@ -63,6 +63,7 @@ def api_client(tmp_path):
         "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
         "UPLOAD_DIR": mintora_app.UPLOAD_DIR,
         "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
+        "PLATFORM_ADMIN_DB_PATH": mintora_app.PLATFORM_ADMIN_DB_PATH,
     }
     config_keys = ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING")
     original_config = {key: mintora_app.app.config.get(key) for key in config_keys}
@@ -72,12 +73,14 @@ def api_client(tmp_path):
     mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
     mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
     mintora_app.OUTPUT_DIR = str(tmp_path / "outputs")
+    mintora_app.PLATFORM_ADMIN_DB_PATH = str(tmp_path / "platform-admin.sqlite3")
     mintora_app.app.config.update(
         SECRET_KEY="attack-surface-test-session-secret",
         ADMIN_USERNAME="admin",
         ADMIN_PASSWORD_HASH=generate_password_hash("attack-surface-test-password"),
         TESTING=False,
     )
+    mintora_app.init_platform_admin_db(mintora_app.PLATFORM_ADMIN_DB_PATH, "admin", mintora_app.app.config["ADMIN_PASSWORD_HASH"])
 
     try:
         mintora_app.init_db()

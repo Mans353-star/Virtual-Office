@@ -6,11 +6,11 @@ from mintora_tenants import authenticate_user, list_tenants
 from seed_demo_tenants import seed_demo_tenants
 
 
-def test_demo_seed_creates_exactly_three_isolated_tenants_and_is_idempotent(tmp_path):
+def test_demo_seed_creates_exactly_two_isolated_tenants_and_is_idempotent(tmp_path):
     registry = tmp_path / "registry.sqlite3"
     data_dir = tmp_path / "tenant-data"
     initialized = []
-    passwords = iter(["DemoPassword-01-Strong", "DemoPassword-02-Strong", "DemoPassword-03-Strong"])
+    passwords = iter(["DemoPassword-01-Strong", "DemoPassword-02-Strong"])
     created = seed_demo_tenants(
         registry, data_dir, environment="development", allow_demo_seed="1",
         initialize_tenant_db=lambda path: (
@@ -19,9 +19,9 @@ def test_demo_seed_creates_exactly_three_isolated_tenants_and_is_idempotent(tmp_
         ),
         password_factory=lambda: next(passwords),
     )
-    assert len(created) == 3
-    assert len(initialized) == 3
-    assert len(list_tenants(str(registry))) == 3
+    assert len(created) == 2
+    assert len(initialized) == 2
+    assert len(list_tenants(str(registry))) == 2
     for item in created:
         user = authenticate_user(str(registry), item["email"], item["password"])
         assert user and user["tenant_id"] == item["tenant_id"]

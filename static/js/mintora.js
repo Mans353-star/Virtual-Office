@@ -1232,8 +1232,6 @@ function renderImageModelPrice(){
   const picked = selectedImageModel();
   const item = imageStudioModels.find(row => row.provider === picked.provider && row.model === picked.model);
   if(!item){ $("imageModelPrice").textContent = "لا يوجد موديل صور متاح بسعر موثق."; return; }
-  const providerCost = Number((item.estimated_cost_usd_by_resolution || {})[$("imageResolution").value] || item.estimated_cost_usd || 0);
-  const customerCost = providerCost * 1.2;
   const resolution = $("imageResolution");
   if(item.resolutions && item.resolutions.length){
     resolution.disabled = false;
@@ -1245,6 +1243,8 @@ function renderImageModelPrice(){
     resolution.value = "1K";
   }
   $("imageAspectRatio").disabled = item.supports_aspect_ratio === false;
+  const providerCost = Number((item.estimated_cost_usd_by_resolution || {})[resolution.value] || item.estimated_cost_usd || 0);
+  const customerCost = providerCost * 1.2;
   $("imageModelPrice").textContent =
     (item.free ? "تكلفة المزود: صفر (تظل الحصة خاضعة لقيودها)." : "تكلفة المزود التقديرية للصورة: $" + providerCost.toFixed(5)) +
     " — تقدير العميل شامل هامش 20%: $" + customerCost.toFixed(5) +

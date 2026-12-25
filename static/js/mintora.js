@@ -1285,11 +1285,22 @@ $("generateImageBtn")?.addEventListener("click", async () => {
   $("imageStudioResult").innerHTML = "";
   try{
     $("imageStudioStatus").textContent = "بحسب تكلفة المزود ورصيد المحفظة...";
-    const quote = pendingImageQuote || await api("/api/images/quote", {
-      method:"POST",
-      body:JSON.stringify({prompt, provider:picked.provider, model:picked.model,
-        resolution:$("imageResolution").value, aspect_ratio:$("imageAspectRatio").value})
-    });
+    let quote = pendingImageQuote;
+    if(quote && (quote._prompt !== prompt || quote.provider !== picked.provider || quote.model !== picked.model ||
+       quote._resolution !== $("imageResolution").value || quote._aspect_ratio !== $("imageAspectRatio").value)){
+      pendingImageQuote = null;
+      quote = null;
+    }
+    if(!quote){
+      quote = await api("/api/images/quote", {
+        method:"POST",
+        body:JSON.stringify({prompt, provider:picked.provider, model:picked.model,
+          resolution:$("imageResolution").value, aspect_ratio:$("imageAspectRatio").value})
+      });
+      quote._prompt = prompt;
+      quote._resolution = $("imageResolution").value;
+      quote._aspect_ratio = $("imageAspectRatio").value;
+    }
     const summary = [
       "تأكيد إنشاء صورة واحدة:",
       "المزوّد: " + quote.provider + " / " + quote.model,

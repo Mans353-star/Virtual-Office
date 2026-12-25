@@ -193,6 +193,80 @@ def month_summary(path, month, *, include_simulated=False, tenant_id=None):
     return rows
 
 
+
+def usage_trends(path, month):
+    """Return provider-reported daily/monthly totals and customer-level usage for admin charts."""
+    try:
+        selected = datetime.strptime(str(month), "%Y-%m")
+    except ValueError as exc:
+        raise ValueError("month must use a valid YYYY-MM value") from exc
+    if selected.strftime("%Y-%m") != str(month):
+        raise ValueError("month must use a valid YYYY-MM value")
+
+    init_usage_db(path)
+    selected_start = selected.replace(day=1)
+    selected_end = datetime.strptime(_next_month(month), "%Y-%m")
+    monthly_start = selected_start
+    for _ in range(11):
+        monthly_start = (monthly_start.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+    def aggregate(period_format, start, end):
+        query = f"""SELECT {period_format} AS period,
+                    SUM(CASE WHEN tenant_id='legacy' THEN input_units ELSE 0 END) AS platform_input,
+                    SUM(CASE WHEN tenant_id='legacy' THEN output_units ELSE 0 END) AS platform_output,
+                    SUM(CASE WHEN tenant_id!='legacy' THEN input_units ELSE 0 END) AS customers_input,
+                    SUM(CASE WHEN tenant_id!='legacy' THEN output_units ELSE 0 END) AS customers_output
+                    FROM provider_usage_events
+                    WHERE occurred_at >= ? AND occurred_at < ?
+                      AND usage_source='provider_reported'
+                    GROUP BY period ORDER BY period"""
+        with _connect(path) as conn:
+            rows = [dict(row) for row in conn.execute(
+                query, (start.isoformat() + "T00:00:00", end.isoformat() + "T00:00:00")
+            ).fetchall()]
+        values = {row["period"]: row for row in rows}
+        periods = []
+        cursor = start
+        step = timedelta(days=1) if period_format == "substr(occurred_at,1,10)" else None
+        while cursor < end:
+            key = cursor.strftime("%Y-%m-%d" if step else "%Y-%m")
+            row = values.get(key, {})
+            platform_total = int(row.get("platform_input") or 0) + int(row.get("platform_output") or 0)
+            customers_total = int(row.get("customers_input") or 0) + int(row.get("customers_output") or 0)
+            periods.append({
+                "period": key,
+                "platform_total_units": platform_total,
+                "customers_total_units": customers_total,
+                "platform_input_units": int(row.get("platform_input") or 0),
+                "platform_output_units": int(row.get("platform_output") or 0),
+                "customers_input_units": int(row.get("customers_input") or 0),
+                "customers_output_units": int(row.get("customers_output") or 0),
+            })
+            if step:
+                cursor += step
+            else:
+                cursor = datetime.strptime(_next_month(cursor.strftime("%Y-%m")), "%Y-%m")
+        return periods
+
+    daily = aggregate("substr(occurred_at,1,10)", selected_start, selected_end)
+    monthly = aggregate("substr(occurred_at,1,7)", monthly_start, selected_end)
+
+    with _connect(path) as conn:
+        customer_rows = [dict(row) for row in conn.execute(
+            """SELECT tenant_id, SUM(input_units) AS input_units,
+                      SUM(output_units) AS output_units,
+                      SUM(estimated_cost) AS estimated_cost,
+                      COUNT(*) AS call_count,
+                      SUM(CASE WHEN estimated_cost IS NULL THEN 1 ELSE 0 END) AS unpriced_cost_calls
+               FROM provider_usage_events
+               WHERE occurred_at >= ? AND occurred_at < ?
+                 AND usage_source='provider_reported' AND tenant_id!='legacy'
+               GROUP BY tenant_id ORDER BY tenant_id""",
+            (selected_start.isoformat() + "T00:00:00",
+             selected_end.isoformat() + "T00:00:00"),
+        ).fetchall()]
+    return {"month": month, "daily": daily, "monthly": monthly, "customers": customer_rows}
+
 def _next_month(month):
     year, number = map(int, month.split("-"))
     return f"{year + (number == 12):04d}-{1 if number == 12 else number + 1:02d}"

@@ -6100,24 +6100,29 @@ def generate_image():
             file_id = cur.lastrowid
             log_event(conn, quote["task_id"], "image_generation_completed", "استوديو الصور",
                       f"{quote['provider']}/{quote['model']}; provider_cost_usd={actual_cost}; charged_units={actual_units}")
-        transition_wallet_reservation(
+        if not transition_wallet_reservation(
             WALLET_DB_PATH, reservation_id, "settled", actual_units=actual_units,
             usage_source="provider_reported",
-        )
-        complete_spend_approval(approval["approval_id"], execution_token)
-        record_platform_usage(
-            PLATFORM_USAGE_DB_PATH, tenant_id=tenant_id, task_id=quote["task_id"],
-            agent_role="image_generation", provider=quote["provider"], model=quote["model"],
-            input_units=provider_input_tokens or max(1, len(quote["prompt"]) // 4),
-            output_units=provider_output_tokens or quote.get("estimated_output_tokens", 1120),
-            total_units=(provider_input_tokens or max(1, len(quote["prompt"]) // 4)) + (provider_output_tokens or quote.get("estimated_output_tokens", 1120)),
-            provider_request_id=provider_request_id or None, event_id=str(uuid.uuid4()),
-            estimated_cost=str(actual_cost), currency="USD",
-            provider_input_cost_usd=None, provider_output_cost_usd=str(actual_cost),
-            mintora_input_units=0, mintora_output_units=actual_units,
-            mintora_total_units=actual_units, pricing_status="priced_image",
-            rate_version=quote["rate_version"], policy_version_id=quote["policy_version_id"],
-        )
+        ):
+            raise RuntimeError("Wallet settlement did not confirm; image charge remains under reconciliation.")
+        if not complete_spend_approval(approval["approval_id"], execution_token):
+            raise RuntimeError("Spend approval completion did not confirm after wallet settlement.")
+        try:
+            record_platform_usage(
+                PLATFORM_USAGE_DB_PATH, tenant_id=tenant_id, task_id=quote["task_id"],
+                agent_role="image_generation", provider=quote["provider"], model=quote["model"],
+                input_units=provider_input_tokens or max(1, len(quote["prompt"]) // 4),
+                output_units=provider_output_tokens or quote.get("estimated_output_tokens", 1120),
+                total_units=(provider_input_tokens or max(1, len(quote["prompt"]) // 4)) + (provider_output_tokens or quote.get("estimated_output_tokens", 1120)),
+                provider_request_id=provider_request_id or None, event_id=str(uuid.uuid4()),
+                estimated_cost=str(actual_cost), currency="USD",
+                provider_input_cost_usd=None, provider_output_cost_usd=str(actual_cost),
+                mintora_input_units=0, mintora_output_units=actual_units,
+                mintora_total_units=actual_units, pricing_status="priced_image",
+                rate_version=quote["rate_version"], policy_version_id=quote["policy_version_id"],
+            )
+        except Exception:
+            app.logger.exception("Image was generated and wallet-settled, but usage analytics recording failed.")
         session.pop("image_generation_quote", None)
         return jsonify(
             ok=True, task_id=quote["task_id"], file_id=file_id,

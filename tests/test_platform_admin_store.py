@@ -4,6 +4,7 @@ from werkzeug.security import generate_password_hash
 
 from platform_admin_store import (
     authenticate_platform_admin,
+    bootstrap_platform_admin,
     init_platform_admin_db,
     list_platform_admins,
     platform_directory_snapshot,
@@ -89,3 +90,17 @@ def test_platform_admin_audit_records_metadata_without_request_body(tmp_path):
             "SELECT action,method,path,status_code,request_id FROM platform_admin_audit"
         ).fetchone()
     assert row == ("login_failed", "POST", "/api/auth/login", 401, "request-1")
+
+
+def test_platform_admin_cli_bootstrap_allows_only_one_platform_admin(tmp_path):
+    path = tmp_path / "bootstrap.sqlite3"
+    init_platform_admin_db(path)
+    admin = bootstrap_platform_admin(path, "mintora-platform", "Strong-platform-password-2026")
+    assert admin["role"] == "superadmin"
+    assert authenticate_platform_admin(path, "mintora-platform", "Strong-platform-password-2026")
+    try:
+        bootstrap_platform_admin(path, "second-platform-admin", "Another-strong-password-2026")
+    except ValueError as exc:
+        assert "already exists" in str(exc)
+    else:
+        raise AssertionError("a second platform administrator must not be bootstrapped")

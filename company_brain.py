@@ -63,6 +63,7 @@ def init_company_brain_schema(conn: sqlite3.Connection):
         action_type TEXT NOT NULL,
         action_payload_json TEXT NOT NULL,
         action_sha256 TEXT NOT NULL,
+        approved_action_sha256 TEXT,
         reason TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending'
             CHECK(status IN ('pending','approved','rejected','expired')),
@@ -90,6 +91,26 @@ def init_company_brain_schema(conn: sqlite3.Connection):
         details_json TEXT NOT NULL,
         occurred_at TEXT NOT NULL
     );
+    CREATE TRIGGER IF NOT EXISTS company_brain_entry_content_immutable
+    BEFORE UPDATE OF kind,title,content,tags_json,source_ref,created_by,created_at,content_sha256
+    ON company_brain_entries BEGIN
+        SELECT RAISE(ABORT, 'Company Brain source content is immutable');
+    END;
+    CREATE TRIGGER IF NOT EXISTS company_approval_action_immutable
+    BEFORE UPDATE OF action_type,action_payload_json,action_sha256,requester_id,idempotency_key,created_at,expires_at
+    ON company_approval_requests BEGIN
+        SELECT RAISE(ABORT, 'approved action payload is immutable');
+    END;
+    CREATE TRIGGER IF NOT EXISTS company_approval_requests_no_delete
+    BEFORE DELETE ON company_approval_requests BEGIN
+        SELECT RAISE(ABORT, 'approval requests are append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS company_approval_decision_immutable
+    BEFORE UPDATE OF status,approver_id,approver_role,decision_reason,decided_at,approved_action_sha256
+    ON company_approval_requests
+    WHEN OLD.status <> 'pending' BEGIN
+        SELECT RAISE(ABORT, 'approval decision is immutable');
+    END;
     CREATE TRIGGER IF NOT EXISTS company_governance_events_no_update
     BEFORE UPDATE ON company_governance_events BEGIN
         SELECT RAISE(ABORT, 'company governance events are append-only');
@@ -101,6 +122,7 @@ def init_company_brain_schema(conn: sqlite3.Connection):
     """)
     approval_columns = {row["name"] for row in conn.execute("PRAGMA table_info(company_approval_requests)")}
     for column, definition in (
+        ("approved_action_sha256", "TEXT"),
         ("execution_status", "TEXT NOT NULL DEFAULT 'pending'"),
         ("execution_token", "TEXT"),
         ("execution_started_at", "TEXT"),
@@ -245,7 +267,7 @@ def list_approval_requests(conn, *, status="pending", limit=50):
     rows = conn.execute(
         """SELECT approval_id,action_type,action_payload_json,action_sha256,reason,status,
                   requester_id,approver_id,approver_role,decision_reason,idempotency_key,
-                  created_at,expires_at,decided_at,execution_status,
+                  created_at,expires_at,decided_at,approved_action_sha256,execution_status,
                   execution_started_at,execution_finished_at,execution_result_sha256
            FROM company_approval_requests WHERE status=? ORDER BY created_at,id LIMIT ?""",
         (status, min(max(int(limit), 1), 100)),
@@ -294,9 +316,10 @@ def decide_approval_request(conn, approval_id, *, approve, actor_id, actor_role,
     now = _now()
     conn.execute(
         """UPDATE company_approval_requests SET status=?,approver_id=?,approver_role=?,
-           decision_reason=?,decided_at=? WHERE approval_id=? AND status='pending' AND action_sha256=?""",
+           decision_reason=?,decided_at=?,approved_action_sha256=?
+           WHERE approval_id=? AND status='pending' AND action_sha256=?""",
         (status, str(actor_id), str(actor_role), str(reason or "")[:1000], now,
-         str(approval_id), row["action_sha256"]),
+         row["action_sha256"] if approve else None, str(approval_id), row["action_sha256"]),
     )
     if conn.execute("SELECT changes()").fetchone()[0] != 1:
         rollback_decision()
@@ -337,9 +360,11 @@ def claim_approved_action(conn, approval_id, *, tenant_id, expected_action_sha25
     if row is None:
         rollback()
         return None
-    if row["status"] != "approved" or row["execution_status"] != "pending":
+    if (row["status"] != "approved" or row["execution_status"] != "pending"
+            or not row["approved_action_sha256"]
+            or not hmac_compare(row["approved_action_sha256"], row["action_sha256"])):
         rollback()
-        raise ValueError("طلب الاعتماد غير معتمد أو سبق استهلاكه.")
+        raise ValueError("طلب الاعتماد غير معتمد أو أن بصمة الموافقة لا تطابق الإجراء.")
     if row["action_type"] not in set(supported_action_types or ()):
         rollback()
         raise ValueError("نوع الإجراء لا يملك منفذًا آمنًا معتمدًا.")
@@ -348,8 +373,10 @@ def claim_approved_action(conn, approval_id, *, tenant_id, expected_action_sha25
         raise ValueError("هوية وصلاحية المعتمد غير موثقتين.")
     if datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
         conn.execute(
-            "UPDATE company_approval_requests SET status='expired' WHERE approval_id=? AND status='approved'",
-            (str(approval_id),),
+            """UPDATE company_approval_requests
+               SET execution_status='expired',execution_finished_at=?
+               WHERE approval_id=? AND status='approved' AND execution_status='pending'""",
+            (_now(), str(approval_id)),
         )
         _event(conn, "approval", approval_id, "expired_before_execution", actor_id,
                "executor", {"action_sha256": row["action_sha256"]})

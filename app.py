@@ -6030,6 +6030,8 @@ def run_task(task_id):
             )
     if not office:
         return jsonify(error="المكتب المرتبط بالمهمة غير موجود."), 404
+    if not int(office.get("is_active", 1) or 0):
+        return jsonify(error="اشتراك المكتب ملغي؛ لا يمكن تشغيل مهام جديدة أو معلقة عليه."), 403
     wallet_denial = _consume_wallet_preflight(
         data, row["description"], wallet_provider, wallet_model, task_id=task_id,
     )

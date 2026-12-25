@@ -56,7 +56,7 @@ from flask import Flask, request, jsonify, send_from_directory, Response, send_f
 from platform_admin_store import (
     init_platform_admin_db, authenticate_platform_admin,
     validate_platform_admin_session, list_platform_admins,
-    record_platform_admin_audit, record_audit_checkpoint,
+    record_platform_admin_audit, record_audit_checkpoint, verify_audit_checkpoints,
     sync_platform_directory, platform_directory_snapshot,
 )
 from mintora_tenants import (
@@ -421,6 +421,43 @@ def admin_create_tenant():
         return jsonify(ok=True, tenant_id=tenant["tenant_id"], email=tenant["email"], name=tenant["name"]), 201
     except (ValueError, sqlite3.IntegrityError) as exc:
         return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/admin/audit-integrity/<tenant_id>", methods=["GET"])
+def admin_audit_integrity(tenant_id):
+    if session.get("tenant_id") != "legacy" or not session.get("platform_admin_id"):
+        return jsonify(error="فحص سلامة السجلات متاح لمسؤول المنصة فقط."), 403
+    if tenant_id == "legacy":
+        audit_db_path = DB_PATH
+    else:
+        if not re.fullmatch(r"[a-f0-9]{32}", str(tenant_id or "")):
+            return jsonify(error="معرّف مساحة العميل غير صالح."), 400
+        audit_db_path = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
+        if not audit_db_path:
+            return jsonify(error="مساحة العميل غير موجودة أو غير نشطة."), 404
+    try:
+        from compliance_audit import verify_audit_chain
+        with db(audit_db_path) as conn:
+            rows = [dict(row) for row in conn.execute(
+                """SELECT occurred_at,tenant_id,actor_user_id,actor_email,actor_role,
+                          method,path,status_code,request_id,request_body_sha256,
+                          client_ip_sha256,previous_hash,event_hash
+                   FROM audit_events ORDER BY id"""
+            ).fetchall()]
+        chain_valid = verify_audit_chain(rows)
+        checkpoints = verify_audit_checkpoints(
+            PLATFORM_ADMIN_DB_PATH, tenant_id=tenant_id,
+            signing_key=app.config["SECRET_KEY"],
+        )
+        return jsonify(
+            tenant_id=tenant_id, event_count=len(rows),
+            hash_chain_valid=chain_valid, signed_checkpoints=checkpoints,
+            integrity_valid=bool(chain_valid and checkpoints["valid"]
+                                  and checkpoints["verified"] == len(rows)),
+        )
+    except Exception:
+        app.logger.exception("Audit integrity verification failed for tenant %s", tenant_id)
+        return jsonify(error="تعذر التحقق من سلامة سجل التدقيق."), 503
 
 
 @app.route("/api/admin/tenants", methods=["GET"])

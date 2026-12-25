@@ -5917,6 +5917,10 @@ def quote_image_generation():
         return jsonify(error="راجع وصف الصورة أو المقاس أو الأبعاد المختارة."), 400
     if provider not in ("gemini", "openrouter"):
         return jsonify(error="مزود إنشاء الصور غير معتمد."), 400
+    if provider == "gemini" and not get_key(GEMINI_API_KEY, "GEMINI_API_KEY"):
+        return jsonify(error="مفتاح Gemini غير مضبوط في إعدادات الخادم؛ لم يتم إنشاء حجز أو طلب صورة."), 409
+    if provider == "openrouter" and not os.environ.get("OPENROUTER_API_KEY", "").strip():
+        return jsonify(error="مفتاح OpenRouter غير مضبوط في إعدادات الخادم؛ لم يتم إنشاء حجز أو طلب صورة."), 409
     try:
         item = _resolve_image_model(provider, model)
         if resolution not in (item.get("resolutions") or ["1K"]) and item.get("resolutions"):

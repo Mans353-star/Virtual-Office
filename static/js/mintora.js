@@ -1221,7 +1221,96 @@ $("saveVoiceBtn").addEventListener("click", async () => {
   catch(e){ notify(e.message); }
 });
 
+
+let imageStudioModels = [];
+function selectedImageModel(){
+  const [provider, ...rest] = ($("imageModel")?.value || "").split("|");
+  return {provider, model: rest.join("|")};
+}
+function renderImageModelPrice(){
+  const picked = selectedImageModel();
+  const item = imageStudioModels.find(row => row.provider === picked.provider && row.model === picked.model);
+  if(!item){ $("imageModelPrice").textContent = "لا يوجد موديل صور متاح بسعر موثق."; return; }
+  const providerCost = Number(item.estimated_cost_usd || 0);
+  const customerCost = providerCost * 1.2;
+  $("imageModelPrice").textContent =
+    (item.free ? "تكلفة المزود: صفر (تظل الحصة خاضعة لقيودها)." : "تكلفة المزود التقديرية للصورة: $" + providerCost.toFixed(5)) +
+    " — تقدير العميل شامل هامش 20%: $" + customerCost.toFixed(5) +
+    " — " + (item.pricing_source || "سعر مرجعي");
+}
+async function loadImageStudioModels(){
+  const select = $("imageModel");
+  if(!select) return;
+  $("imageStudioStatus").textContent = "جاري تحديث كتالوج الصور...";
+  try{
+    const data = await api("/api/images/models");
+    imageStudioModels = data.models || [];
+    select.innerHTML = imageStudioModels.map(item =>
+      '<option value="' + esc(item.provider + "|" + item.model) + '">' +
+      esc(item.label) + " — " + esc(item.provider.toUpperCase()) +
+      (item.free ? " — مجاني من المزود" : " — $" + Number(item.estimated_cost_usd || 0).toFixed(5) + "/صورة") +
+      "</option>"
+    ).join("");
+    if(!imageStudioModels.length) select.innerHTML = '<option value="">لا توجد موديلات صور متاحة</option>';
+    renderImageModelPrice();
+    $("imageStudioStatus").textContent = (data.free_image_models || []).length
+      ? "تم العثور على موديل صور مجاني؛ تفعيل حصته يتطلب ربطه بنظام الحصص."
+      : "لم يظهر حاليًا أي موديل إنشاء صور مجاني في OpenRouter. الموديلات المجانية النصية لا تنشئ صورًا.";
+  }catch(error){
+    $("imageStudioStatus").textContent = error.message || "تعذر تحميل موديلات الصور.";
+  }
+}
+$("imageModel")?.addEventListener("change", renderImageModelPrice);
+$("refreshImageModelsBtn")?.addEventListener("click", loadImageStudioModels);
+$("generateImageBtn")?.addEventListener("click", async () => {
+  const prompt = $("imagePrompt").value.trim();
+  const picked = selectedImageModel();
+  if(!prompt){ notify("اكتب وصف الصورة أولًا."); return; }
+  if(!picked.provider || !picked.model){ notify("اختار موديل صور متاحًا."); return; }
+  const button = $("generateImageBtn");
+  button.disabled = true;
+  $("imageStudioResult").innerHTML = "";
+  try{
+    $("imageStudioStatus").textContent = "بحسب تكلفة المزود ورصيد المحفظة...";
+    const quote = await api("/api/images/quote", {
+      method:"POST",
+      body:JSON.stringify({prompt, provider:picked.provider, model:picked.model,
+        resolution:$("imageResolution").value, aspect_ratio:$("imageAspectRatio").value})
+    });
+    const summary = [
+      "تأكيد إنشاء صورة واحدة:",
+      "المزوّد: " + quote.provider + " / " + quote.model,
+      "تكلفة المزود التقديرية: $" + Number(quote.provider_estimate_usd).toFixed(6),
+      "السعر شامل هامش Mintora 20%: $" + Number(quote.customer_estimate_usd).toFixed(6),
+      "حجز المحفظة الاحتياطي: " + Number(quote.reserve_units).toLocaleString("en-US") + " وحدة",
+      "الرصيد المتاح: " + Number(quote.available_units).toLocaleString("en-US") + " وحدة",
+      "السعر النهائي يُسوّى حسب تكلفة المزود الفعلية."
+    ].join("\n");
+    if(!window.confirm(summary)) { $("imageStudioStatus").textContent = "تم الإلغاء قبل الاتصال بالمزود."; return; }
+    $("imageStudioStatus").textContent = "جاري إنشاء الصورة...";
+    const result = await api("/api/images/generate", {
+      method:"POST", body:JSON.stringify({quote_id:quote.quote_id, accepted:true})
+    });
+    if(result.approval_required){
+      $("imageStudioStatus").textContent = result.message + " رقم طلب الاعتماد: " + result.approval_id + ". بعد اعتماد المدير العام اضغط إنشاء الصورة مرة أخرى بنفس التقدير إذا لم تنتهِ صلاحيته.";
+      return;
+    }
+    if(!result.ok) throw new Error(result.error || "تعذر إنشاء الصورة.");
+    $("imageStudioStatus").textContent = "تم إنشاء الصورة وتسوية التكلفة الفعلية: $" +
+      Number(result.provider_cost_usd).toFixed(6) + " + 20%، والخصم " +
+      Number(result.charged_units).toLocaleString("en-US") + " وحدة Mintora.";
+    $("imageStudioResult").innerHTML = '<img class="media-fluid" alt="الصورة المنشأة" src="' +
+      esc(result.image_url) + '"><p><a class="btn primary" href="' + esc(result.image_url) + '?download=1" download>تنزيل الصورة</a></p>';
+    loadAll();
+  }catch(error){
+    $("imageStudioStatus").textContent = "تعذر إنشاء الصورة: " + error.message;
+  }finally{
+    button.disabled = false;
+  }
+});
+
 function switchPage(name){
+  if(name === "image-studio") loadImageStudioModels();
   if(name === "voice") loadVoice();
   if(name === "mail") loadGmailInbox();
   if(name === "approvals") loadApprovals();

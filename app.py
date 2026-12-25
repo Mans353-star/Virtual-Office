@@ -172,6 +172,7 @@ def audit_api_request(response):
     """Record authenticated API operations without persisting request bodies or secrets."""
     if not request.path.startswith("/api/") or not session.get("mintora_authenticated"):
         return response
+    from compliance_audit import append_request_event
     if session.get("platform_admin_id"):
         try:
             admin_request_id = str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128]
@@ -199,7 +200,6 @@ def audit_api_request(response):
             response.headers["X-Mintora-Admin-Audit-Status"] = "failed"
         return response
     try:
-        from compliance_audit import append_request_event
         body = b""
         if request.mimetype == "application/json" and (request.content_length or 0) <= 1_048_576:
             body = request.get_data(cache=True)

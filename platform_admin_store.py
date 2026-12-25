@@ -61,6 +61,14 @@ def init_platform_admin_db(path: str, bootstrap_username: str = "", bootstrap_pa
             );
             CREATE INDEX IF NOT EXISTS idx_platform_admin_audit_created
                 ON platform_admin_audit(created_at);
+            CREATE TRIGGER IF NOT EXISTS platform_admin_audit_no_update
+            BEFORE UPDATE ON platform_admin_audit BEGIN
+                SELECT RAISE(ABORT, 'platform admin audit is append-only');
+            END;
+            CREATE TRIGGER IF NOT EXISTS platform_admin_audit_no_delete
+            BEFORE DELETE ON platform_admin_audit BEGIN
+                SELECT RAISE(ABORT, 'platform admin audit is append-only');
+            END;
             CREATE TABLE IF NOT EXISTS audit_chain_checkpoints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 tenant_id TEXT NOT NULL,

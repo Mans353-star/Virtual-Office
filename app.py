@@ -86,7 +86,8 @@ from gmail_oauth import (
 from company_brain import (
     init_company_brain_schema, create_brain_entry, list_brain_entries,
     decide_brain_entry, create_approval_request, list_approval_requests,
-    decide_approval_request,
+    decide_approval_request, claim_approved_action, complete_approved_action,
+    archive_brain_entry,
 )
 
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
@@ -118,7 +119,23 @@ init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
 
 @contextmanager
 def tenant_db_context(db_path):
-    token = _TENANT_DB_CONTEXT.set(os.path.realpath(db_path))
+    target = os.path.realpath(db_path)
+    if has_request_context():
+        tenant_id = session.get("tenant_id")
+        if tenant_id == "legacy" and session.get("platform_admin_id"):
+            expected = os.path.realpath(DB_PATH)
+        elif isinstance(tenant_id, str):
+            expected = resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id)
+        else:
+            expected = None
+        if not expected or target != os.path.realpath(expected):
+            abort(403, description="Tenant database context does not match the authenticated tenant.")
+    else:
+        allowed = {os.path.realpath(DB_PATH)}
+        allowed.update(os.path.realpath(path) for path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR))
+        if target not in allowed:
+            raise ValueError("Background tenant database context must resolve to an active registered tenant.")
+    token = _TENANT_DB_CONTEXT.set(target)
     try:
         yield
     finally:
@@ -5856,6 +5873,7 @@ def approval_center_create_request():
                 requester_id=str(session.get("tenant_user_id") or session.get("tenant_email") or ""),
                 idempotency_key=data.get("idempotency_key"),
                 expires_in_hours=data.get("expires_in_hours", 24),
+                tenant_id=str(session.get("tenant_id") or ""),
             )
         return jsonify(ok=True, request=row), 201
     except ValueError as exc:
@@ -5884,6 +5902,43 @@ def approval_center_decide_request(approval_id):
         row["action_payload"] = json.loads(row.pop("action_payload_json"))
         return jsonify(ok=True, request=row, execution_performed=False)
     except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+
+
+@app.route("/api/approval-center/requests/<approval_id>/execute", methods=["POST"])
+def approval_center_execute_request(approval_id):
+    role = session.get("tenant_role")
+    if role not in ("owner", "admin", "superadmin"):
+        return jsonify(error="تنفيذ الإجراءات المعتمدة متاح لمالك الحساب أو مديره فقط."), 403
+    data = request.get_json(silent=True) or {}
+    expected_sha = str(data.get("action_sha256") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_sha):
+        return jsonify(error="بصمة الإجراء مطلوبة بصيغة SHA-256 صحيحة."), 400
+    tenant_id = str(session.get("tenant_id") or "")
+    actor_id = str(session.get("tenant_user_id") or session.get("platform_admin_id") or "")
+    try:
+        with db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            claimed = claim_approved_action(
+                conn, approval_id, tenant_id=tenant_id,
+                expected_action_sha256=expected_sha, actor_id=actor_id,
+                supported_action_types={"company_brain.archive_entry"},
+            )
+            if claimed is None:
+                return jsonify(error="طلب الاعتماد غير موجود داخل مساحة العميل الحالية."), 404
+            payload = claimed["action_payload"]
+            if set(payload) != {"entry_id", "expected_version", "content_sha256"}:
+                raise ValueError("حمولة إجراء الأرشفة لا تطابق المخطط المعتمد.")
+            result = archive_brain_entry(
+                conn, payload["entry_id"], expected_version=payload["expected_version"],
+                expected_sha256=payload["content_sha256"], actor_id=actor_id,
+            )
+            result_sha = complete_approved_action(
+                conn, approval_id, execution_token=claimed["execution_token"], result=result,
+            )
+        return jsonify(ok=True, approval_id=approval_id, execution_status="completed",
+                       result=result, result_sha256=result_sha)
+    except (TypeError, ValueError) as exc:
         return jsonify(error=str(exc)), 409
 
 

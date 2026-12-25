@@ -110,12 +110,18 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
         endpoint_path = str(item.get("endpoints") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", model_id):
             continue
-        parsed = urlparse(OPENROUTER_BASE + endpoint_path if endpoint_path.startswith("/") else endpoint_path)
+        if endpoint_path.startswith("/api/v1/"):
+            endpoint_url = "https://openrouter.ai" + endpoint_path
+        elif endpoint_path.startswith("/"):
+            endpoint_url = OPENROUTER_BASE + endpoint_path
+        else:
+            endpoint_url = endpoint_path
+        parsed = urlparse(endpoint_url)
         if parsed.scheme != "https" or parsed.netloc != "openrouter.ai" or not parsed.path.startswith("/api/v1/images/models/"):
             continue
         try:
             endpoint_data = _request_json(
-                "https://openrouter.ai" + parsed.path,
+                endpoint_url,
                 headers={"Accept": "application/json", "User-Agent": "Mintora-Image-Catalog/1.0"},
                 opener=opener,
             )

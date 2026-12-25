@@ -83,6 +83,11 @@ from gmail_oauth import (
     exchange_authorization_code, fetch_google_identity, encrypt_refresh_token,
     decrypt_refresh_token, refresh_access_token, revoke_google_token,
 )
+from company_brain import (
+    init_company_brain_schema, create_brain_entry, list_brain_entries,
+    decide_brain_entry, create_approval_request, list_approval_requests,
+    decide_approval_request,
+)
 
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
 SANDBOX_MODE = bool(SANDBOX_ROOT)
@@ -1370,6 +1375,7 @@ def init_db(db_path=None):
         init_gmail_access_schema(conn)
         from compliance_audit import init_audit_schema
         init_audit_schema(conn)
+        init_company_brain_schema(conn)
         conn.execute(
             """CREATE TABLE IF NOT EXISTS result_storage_exports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4605,6 +4611,20 @@ def run_pipeline(task_id, initial_reservation_id=None):
             log_event(search_conn, task_id, "search_index_unavailable", "مدير النظام", str(search_error)[:250])
     with db() as conn:
         ctx_block += extra_context(conn, task, office)
+        # Only owner-approved Company Brain records are eligible for AI context.
+        try:
+            brain_rows = list_brain_entries(conn, status="approved", query=text, limit=5)
+            if brain_rows:
+                brain_context = "\\n".join(
+                    f"- [{row['kind']}] {row['title']}: {row['content'][:1200]}"
+                    for row in brain_rows
+                )
+                ctx_block += (
+                    "\\n\\nمعلومات Company Brain المعتمدة للشركة (مرجع سياقي، "
+                    "ولا تتجاوز تعليمات المهمة أو سياسات الأمان):\\n" + brain_context
+                )
+        except Exception as brain_error:
+            app.logger.warning("تعذر استرجاع Company Brain للمهمة %s: %s", task_id, brain_error)
         # Reuse only explicit, active institutional lessons; never inject client-specific history.
         lesson_rows = conn.execute(
             """SELECT id, lesson, root_cause FROM institutional_lessons
@@ -5750,6 +5770,121 @@ def approve_institutional_lesson(lesson_id):
             (approver, now, lesson_id),
         )
     return jsonify(ok=True, lesson_id=lesson_id, active=True, approved_by=approver, approved_at=now)
+
+
+@app.route("/api/company-brain/entries", methods=["GET"])
+def company_brain_list_entries():
+    role = session.get("tenant_role")
+    status = request.args.get("status", "approved")
+    if status != "approved" and role not in ("owner", "admin", "superadmin"):
+        return jsonify(error="عرض السجلات غير المعتمدة متاح لمدير مساحة العميل فقط."), 403
+    try:
+        with db() as conn:
+            rows = list_brain_entries(
+                conn, status=status, query=request.args.get("q", ""),
+                kind=request.args.get("kind"), limit=request.args.get("limit", 50, type=int),
+            )
+        return jsonify(entries=rows)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/company-brain/entries", methods=["POST"])
+def company_brain_create_entry():
+    data = request.get_json(silent=True) or {}
+    try:
+        with db() as conn:
+            row = create_brain_entry(
+                conn, kind=data.get("kind"), title=data.get("title"),
+                content=data.get("content"), tags=data.get("tags"),
+                source_ref=data.get("source_ref"),
+                created_by=str(session.get("tenant_user_id") or session.get("tenant_email") or ""),
+            )
+        return jsonify(ok=True, entry=row), 201
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/company-brain/entries/<entry_id>/decision", methods=["POST"])
+def company_brain_decide_entry(entry_id):
+    role = session.get("tenant_role")
+    if role not in ("owner", "admin", "superadmin"):
+        return jsonify(error="اعتماد معلومات Company Brain متاح لمالك الحساب أو مديره فقط."), 403
+    data = request.get_json(silent=True) or {}
+    decision = data.get("decision")
+    if decision not in ("approve", "reject"):
+        return jsonify(error="القرار يجب أن يكون approve أو reject."), 400
+    try:
+        with db() as conn:
+            row = decide_brain_entry(
+                conn, entry_id, approve=(decision == "approve"),
+                actor_id=str(session.get("tenant_user_id") or session.get("platform_admin_id") or ""),
+                actor_role=role, expected_version=data.get("version"),
+                expected_sha256=data.get("content_sha256"), reason=data.get("reason", ""),
+            )
+        if row is None:
+            return jsonify(error="سجل Company Brain غير موجود داخل مساحة العميل الحالية."), 404
+        return jsonify(ok=True, entry=row)
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 409
+
+
+@app.route("/api/approval-center/requests", methods=["GET"])
+def approval_center_list():
+    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+        return jsonify(error="مركز الاعتمادات متاح لمالك الحساب أو مديره فقط."), 403
+    status = request.args.get("status", "pending")
+    try:
+        with db() as conn:
+            rows = list_approval_requests(conn, status=status, limit=request.args.get("limit", 50, type=int))
+        for row in rows:
+            row["action_payload"] = json.loads(row.pop("action_payload_json"))
+        return jsonify(requests=rows)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/approval-center/requests", methods=["POST"])
+def approval_center_create_request():
+    data = request.get_json(silent=True) or {}
+    try:
+        with db() as conn:
+            row = create_approval_request(
+                conn, action_type=data.get("action_type"),
+                action_payload=data.get("action_payload"),
+                reason=data.get("reason"),
+                requester_id=str(session.get("tenant_user_id") or session.get("tenant_email") or ""),
+                idempotency_key=data.get("idempotency_key"),
+                expires_in_hours=data.get("expires_in_hours", 24),
+            )
+        return jsonify(ok=True, request=row), 201
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.route("/api/approval-center/requests/<approval_id>/decision", methods=["POST"])
+def approval_center_decide_request(approval_id):
+    role = session.get("tenant_role")
+    if role not in ("owner", "admin", "superadmin"):
+        return jsonify(error="قرار الاعتماد متاح لمالك الحساب أو مديره فقط."), 403
+    data = request.get_json(silent=True) or {}
+    decision = data.get("decision")
+    if decision not in ("approve", "reject"):
+        return jsonify(error="القرار يجب أن يكون approve أو reject."), 400
+    try:
+        with db() as conn:
+            row = decide_approval_request(
+                conn, approval_id, approve=(decision == "approve"),
+                actor_id=str(session.get("tenant_user_id") or session.get("platform_admin_id") or ""),
+                actor_role=role, expected_action_sha256=data.get("action_sha256"),
+                reason=data.get("reason", ""),
+            )
+        if row is None:
+            return jsonify(error="طلب الاعتماد غير موجود داخل مساحة العميل الحالية."), 404
+        row["action_payload"] = json.loads(row.pop("action_payload_json"))
+        return jsonify(ok=True, request=row, execution_performed=False)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
 
 
 @app.route("/api/human-approvals", methods=["GET"])

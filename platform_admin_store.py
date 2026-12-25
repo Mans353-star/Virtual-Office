@@ -245,6 +245,8 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
                      str(user.get("role") or "")[:32], str(user.get("status") or "")[:24],
                      str(user.get("created_at") or ""), stamp),
                 )
+            if tenant.get("office_directory_complete", True):
+                conn.execute("DELETE FROM tenant_office_directory WHERE tenant_id=?", (tenant_id,))
             for office in tenant.get("offices") or []:
                 office_id = str(office.get("id") or "")
                 if not office_id:
@@ -262,7 +264,6 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
                 )
         conn.execute("DELETE FROM tenant_directory WHERE synced_at<>?", (stamp,))
         conn.execute("DELETE FROM tenant_user_directory WHERE synced_at<>?", (stamp,))
-        conn.execute("DELETE FROM tenant_office_directory WHERE synced_at<>?", (stamp,))
 
 
 def platform_directory_snapshot(path: str) -> dict:

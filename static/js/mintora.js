@@ -494,7 +494,7 @@ function renderPlatformUsage(){
     '</div><section class="usage-customer-review"><h4>مراجعة استهلاك العملاء — '+month+'</h4>'+
     (customers.length?
       '<div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>إجمالي الإدخال</th><th>إجمالي الإخراج</th><th>تكلفة المزوّد التقديرية ($)</th><th>خصم العميل (وحدات Mintora)</th><th>عدد الطلبات</th><th>حالة التسعير</th></tr></thead><tbody>'+
-      customers.map(row=>'<tr><td><strong>'+esc(row.tenant_name||row.tenant_id)+'</strong><div class="usage-tenant-id" dir="ltr">'+esc(row.tenant_id)+'</div></td><td>'+number(row.input_units)+'</td><td>'+number(row.output_units)+'</td><td dir="ltr">'+money(row.estimated_cost)+'</td><td>'+number(row.call_count)+'</td><td>'+
+      customers.map(row=>'<tr><td><strong>'+esc(row.tenant_name||row.tenant_id)+'</strong><div class="usage-tenant-id" dir="ltr">'+esc(row.tenant_id)+'</div></td><td>'+number(row.input_units)+'</td><td>'+number(row.output_units)+'</td><td dir="ltr">'+money(row.estimated_cost)+'</td><td>'+(row.mintora_total_units==null?"غير متاحة":number(row.mintora_total_units))+'</td><td>'+number(row.call_count)+'</td><td>'+
         ("تكلفة المزوّد: "+(row.cost_status==="complete"?"مكتملة":row.cost_status==="partial"?"جزئية":"غير متاحة")+" — خصم العميل: "+(row.mintora_status==="complete"?"مكتمل":row.mintora_status==="partial"?"جزئي":"غير متاح"))+
       '</td></tr>').join("")+
       '</tbody></table></div>':

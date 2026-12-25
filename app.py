@@ -56,7 +56,8 @@ from flask import Flask, request, jsonify, send_from_directory, Response, send_f
 from platform_admin_store import (
     init_platform_admin_db, authenticate_platform_admin,
     validate_platform_admin_session, list_platform_admins,
-    record_platform_admin_audit, sync_platform_directory, platform_directory_snapshot,
+    record_platform_admin_audit, record_audit_checkpoint,
+    sync_platform_directory, platform_directory_snapshot,
 )
 from mintora_tenants import (
     init_registry, provision_tenant, authenticate_user, resolve_tenant_db_path,
@@ -190,9 +191,10 @@ def audit_api_request(response):
         if request.mimetype == "application/json" and (request.content_length or 0) <= 1_048_576:
             body = request.get_data(cache=True)
         with db() as audit_conn:
-            append_request_event(
+            audit_tenant_id = str(session.get("tenant_id") or "legacy")
+            audit_event_hash = append_request_event(
                 audit_conn,
-                tenant_id=str(session.get("tenant_id") or "legacy"),
+                tenant_id=audit_tenant_id,
                 actor_user_id=session.get("tenant_user_id"),
                 actor_email=session.get("tenant_email"),
                 actor_role=session.get("tenant_role"),
@@ -203,6 +205,10 @@ def audit_api_request(response):
                 body=body,
                 client_ip=request.remote_addr or "",
             )
+        record_audit_checkpoint(
+            PLATFORM_ADMIN_DB_PATH, tenant_id=audit_tenant_id,
+            event_hash=audit_event_hash, signing_key=app.config["SECRET_KEY"],
+        )
         response.headers["X-Mintora-Audit-Status"] = "recorded"
     except Exception:
         app.logger.exception("تعذر تسجيل حدث تدقيق API للمسار %s", request.path)

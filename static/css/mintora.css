@@ -202,3 +202,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .openrouter-model-prices b{display:block;font-size:12px}
 .wallet-policy-warning{border-inline-start:3px solid var(--accent);padding:8px 10px;background:var(--sub);border-radius:6px}
 @media(max-width:760px){.openrouter-catalog-list{grid-template-columns:1fr}.wallet-policy-meta{align-items:flex-start}}
+
+/* Platform usage trends */
+.usage-charts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.usage-chart-card,.usage-customer-review{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px;margin:12px 0}
+.usage-chart-card h4,.usage-customer-review h4{margin:0 0 10px}
+.usage-chart-legend{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:8px}
+.usage-chart-legend span:before{content:"";display:inline-block;width:18px;height:3px;border-radius:2px;margin-inline-end:6px;vertical-align:middle;background:currentColor}
+.usage-legend-platform{color:var(--brand)}
+.usage-legend-customers{color:var(--blue-ink)}
+.usage-chart-scroll{width:100%;overflow-x:auto}
+.usage-line-chart{display:block;width:100%;min-width:520px;height:auto;color:var(--muted)}
+.usage-line-platform,.usage-line-customers{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.usage-line-platform{stroke:var(--brand)}
+.usage-line-customers{stroke:var(--blue-ink);stroke-dasharray:7 4}
+.usage-chart-axis{stroke:var(--line);stroke-width:1}
+.usage-chart-tick,.usage-chart-label{fill:var(--muted);font-size:10px}
+@media(max-width:900px){.usage-charts-grid{grid-template-columns:1fr}}

@@ -123,13 +123,13 @@ def test_usage_trends_split_platform_from_customer_totals_and_exclude_simulation
             output_units=4, total_units=14, estimated_cost=0.02)
     _record(path, event_id="customer-a-1", tenant_id="tenant-a",
             occurred_at="2026-12-05T09:00:00+00:00", input_units=100,
-            output_units=40, total_units=140, estimated_cost=0.10)
+            output_units=40, total_units=140, estimated_cost=0.10, mintora_total_units=12)
     _record(path, event_id="customer-a-2", tenant_id="tenant-a",
             occurred_at="2026-12-06T09:00:00+00:00", input_units=50,
             output_units=20, total_units=70, estimated_cost=None)
     _record(path, event_id="customer-b-1", tenant_id="tenant-b",
             occurred_at="2026-01-02T09:00:00+00:00", input_units=7,
-            output_units=3, total_units=10, estimated_cost=0.01)
+            output_units=3, total_units=10, estimated_cost=0.01, cached_units=0)
     _record(path, event_id="simulated-1", tenant_id="tenant-a",
             occurred_at="2026-12-05T10:00:00+00:00", usage_source="simulated",
             input_units=999, output_units=999, total_units=1998)
@@ -147,3 +147,5 @@ def test_usage_trends_split_platform_from_customer_totals_and_exclude_simulation
     assert customers["tenant-a"]["output_units"] == 60
     assert customers["tenant-a"]["estimated_cost"] == pytest.approx(0.10)
     assert customers["tenant-a"]["unpriced_cost_calls"] == 1
+    assert customers["tenant-a"]["mintora_total_units"] == 12
+    assert customers["tenant-a"]["unpriced_mintora_calls"] == 1

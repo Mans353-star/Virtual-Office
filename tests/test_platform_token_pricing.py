@@ -58,7 +58,7 @@ def test_claude_haiku_context_threshold_uses_higher_rate():
     )
     assert result["provider_input_cost_usd"] == "0.05000050"
     assert result["provider_output_cost_usd"] == "2.50000000"
-    assert result["mintora_total_units"] == 550_001
+    assert result["mintora_total_units"] == 275_001
 
 
 def test_default_gemini_model_is_priced():

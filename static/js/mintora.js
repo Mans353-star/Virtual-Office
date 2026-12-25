@@ -493,13 +493,13 @@ function renderPlatformUsage(){
       chart("الاستهلاك اليومي — "+month,daily)+chart("الاستهلاك الشهري — آخر 12 شهرًا",monthly)+
     '</div><section class="usage-customer-review"><h4>مراجعة استهلاك العملاء — '+month+'</h4>'+
     (customers.length?
-      '<div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>إجمالي الإدخال</th><th>إجمالي الإخراج</th><th>تكلفة المزوّد التقديرية</th><th>عدد الطلبات</th><th>حالة التكلفة</th></tr></thead><tbody>'+
+      '<div class="table-scroll"><table class="usage-table"><thead><tr><th>العميل</th><th>إجمالي الإدخال</th><th>إجمالي الإخراج</th><th>تكلفة المزوّد التقديرية ($)</th><th>خصم العميل (وحدات Mintora)</th><th>عدد الطلبات</th><th>حالة التسعير</th></tr></thead><tbody>'+
       customers.map(row=>'<tr><td><strong>'+esc(row.tenant_name||row.tenant_id)+'</strong><div class="usage-tenant-id" dir="ltr">'+esc(row.tenant_id)+'</div></td><td>'+number(row.input_units)+'</td><td>'+number(row.output_units)+'</td><td dir="ltr">'+money(row.estimated_cost)+'</td><td>'+number(row.call_count)+'</td><td>'+
-        (row.cost_status==="complete"?"مكتملة":row.cost_status==="partial"?"جزئية — توجد طلبات بلا تكلفة":"غير متاحة — لا توجد تكلفة موثقة")+
+        ("تكلفة المزوّد: "+(row.cost_status==="complete"?"مكتملة":row.cost_status==="partial"?"جزئية":"غير متاحة")+" — خصم العميل: "+(row.mintora_status==="complete"?"مكتمل":row.mintora_status==="partial"?"جزئي":"غير متاح"))+
       '</td></tr>').join("")+
       '</tbody></table></div>':
       '<div class="empty">لا يوجد استهلاك فعلي مسجل للعملاء خلال هذا الشهر.</div>')+
-    '<p class="hint">الجدول يعرض استهلاك العملاء الفعلي فقط ويستبعد المحاكاة. التكلفة بالدولار هي تكلفة المزوّد التقديرية؛ وإذا كانت بعض الطلبات بلا تكلفة موثقة فستظهر الحالة جزئية أو غير متاحة، ولن تُعامل كصفر.</p></section>';
+    '<p class="hint">الجدول يعرض استهلاك العملاء الفعلي فقط ويستبعد المحاكاة. التكلفة بالدولار هي تكلفة المزوّد التقديرية، وخصم العميل معروض منفصلًا بوحدات Mintora. أي قيمة غير موثقة تظهر كغير متاحة ولا تُعامل كصفر.</p></section>';
 }
 
 

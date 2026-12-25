@@ -2464,22 +2464,27 @@ def platform_free_model_review_catalog():
             "gift_mode": "provider_free",
         })
     gemini_rows = []
+    rate_card = load_rate_card()
+    pricing_date = datetime.now(timezone.utc).date().isoformat()
     for model, label in FREE_GEMINI_MODELS:
-        tier = classify_free_model(model, label)
+        pricing = calculate_usage_pricing(
+            provider="gemini", model=model, input_tokens=1_000_000, output_tokens=1_000_000,
+            occurred_on=pricing_date, rate_card=rate_card,
+        )
         gemini_rows.append({
             "provider": "gemini", "model": model, "label": label,
-            "free": True, "gift_mode": "daily_gift_planned",
-            "provider_cost_usd_per_million": None,
+            "free": False, "gift_mode": "daily_gift_planned",
+            "provider_input_cost_usd_per_million": pricing.get("provider_input_cost_usd"),
+            "provider_output_cost_usd_per_million": pricing.get("provider_output_cost_usd"),
+            "pricing_status": pricing.get("pricing_status"),
             "mintora_price_configured": False,
-            "review_status": "awaiting_platform_review",
+            "review_status": "priced_provider_model" if pricing.get("pricing_status") == "priced" else "awaiting_verified_provider_price",
             "request_mode": "text_and_files", "execution_enabled": False,
-            **tier,
         })
-    rows = openrouter_rows + gemini_rows
     return jsonify(
-        models=rows, count=len(rows),
-        openrouter_free_count=len(openrouter_rows), gemini_gift_count=len(gemini_rows),
-        pricing_notice="لا توجد أسعار بالدولار لهذه الموديلات في الكتالوج الإداري. التصنيف ومعامل وحدات Mintora مقترحان للمراجعة فقط، ولا يفعّلان الخصم.",
+        models=openrouter_rows, count=len(openrouter_rows),
+        gemini_gift_models=gemini_rows, gemini_gift_count=len(gemini_rows),
+        pricing_notice="موديلات OpenRouter المجانية لا يُنشأ لها سعر بالدولار أو تعريفة Mintora قبل مراجعتك. موديلات Gemini لها سعر مزوّد موثق عند توفره، وحصة الهدية اليومية ما زالت قيد التجهيز.",
         classification_rules={"high": {"multiplier": 1.5, "units_per_million": 1500000}, "medium": {"multiplier": 1.0, "units_per_million": 1000000}, "low": {"multiplier": 0.8, "units_per_million": 800000}},
     )
 

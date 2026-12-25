@@ -219,3 +219,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .usage-chart-axis{stroke:var(--line);stroke-width:1}
 .usage-chart-tick,.usage-chart-label{fill:var(--muted);font-size:10px}
 @media(max-width:900px){.usage-charts-grid{grid-template-columns:1fr}}
+\n.register-intro-note{text-align:center;margin-top:16px}\n

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -50,6 +49,12 @@ def init_ingestion_schema(conn: sqlite3.Connection) -> None:
     );
     CREATE INDEX IF NOT EXISTS idx_brain_ingestion_review
         ON company_brain_ingestion_items(status, created_at DESC);
+    CREATE TRIGGER IF NOT EXISTS company_brain_ingestion_content_immutable
+    BEFORE UPDATE OF source_type,source_ref,title,content,content_type,content_sha256,
+                     metadata_json,created_by,created_at
+    ON company_brain_ingestion_items BEGIN
+        SELECT RAISE(ABORT, 'ingestion source content is immutable');
+    END;
     CREATE TRIGGER IF NOT EXISTS company_brain_ingestion_no_update_after_review
     BEFORE UPDATE ON company_brain_ingestion_items
     WHEN OLD.status IN ('promoted','rejected')
@@ -79,7 +84,18 @@ def stage_external_item(conn, *, source_type, source_ref, title, content,
     if content_type not in _ALLOWED_TYPES:
         raise ValueError("نوع المحتوى غير مسموح به؛ نقبل النصوص فقط في مسار المراجعة.")
     safe_metadata = metadata if isinstance(metadata, dict) else {}
-    metadata_json = _canonical(safe_metadata)
+    allowed_metadata = {
+        "account_id", "file_id", "thread_id", "message_id", "modified_time",
+        "mime_type", "sender_hash", "received_at", "connector",
+    }
+    if set(safe_metadata) - allowed_metadata:
+        raise ValueError("بيانات المصدر الوصفية تحتوي حقولًا غير مسموح بتخزينها.")
+    if any(not isinstance(value, (str, int, float, bool, type(None))) for value in safe_metadata.values()):
+        raise ValueError("قيم بيانات المصدر الوصفية يجب أن تكون حقولًا بسيطة.")
+    metadata_json = _canonical({
+        str(key): str(value)[:500] if value is not None else None
+        for key, value in safe_metadata.items()
+    })
     if len(metadata_json) > _MAX_METADATA:
         raise ValueError("بيانات المصدر الوصفية أكبر من الحد.")
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()

@@ -590,26 +590,36 @@ function renderFreeModelReviewCatalog(){
     list.innerHTML = '<div class="empty">تعذر تحميل كتالوج الموديلات المجانية. حدّث الصفحة للمحاولة مرة أخرى.</div>';
     return;
   }
-  count.textContent = Number(data.count || 0).toLocaleString("en-US") + " موديل للمراجعة";
   const query = String($("freeModelReviewSearch")?.value || "").trim().toLowerCase();
-  const rows = data.models.filter(item => !query || (String(item.model || "") + " " + String(item.label || "")).toLowerCase().includes(query));
-  list.innerHTML = rows.map(item => {
+  const rows = (data.models || []).filter(item => !query || (String(item.model || "") + " " + String(item.label || "")).toLowerCase().includes(query));
+  const geminiRows = (data.gemini_gift_models || []).filter(item => !query || (String(item.model || "") + " " + String(item.label || "")).toLowerCase().includes(query));
+  count.textContent = (rows.length + geminiRows.length).toLocaleString("en-US") + " موديل للمراجعة";
+  const openrouterHtml = rows.map(item => {
     const tier = item.mintora_tier_suggestion || "medium";
     const tierLabel = tier === "high" ? "قوي" : tier === "low" ? "ضعيف" : "متوسط";
-    const units = Number(item.mintora_units_per_provider_million || (tier === "high" ? 1500000 : tier === "low" ? 800000 : 1000000));
-    const sourceLabel = item.provider === "openrouter" ? "OpenRouter مجاني لدى المزوّد" : "Gemini — الهدية اليومية مخطط لها";
+    const units = Number(item.mintora_units_per_provider_million || 1000000);
     return '<article class="openrouter-model-card">' +
-      '<div class="wallet-policy-meta"><span class="pill">' + esc(sourceLabel) + '</span><span class="pill">بانتظار مراجعة الإدارة</span></div>' +
+      '<div class="wallet-policy-meta"><span class="pill">OpenRouter مجاني لدى المزوّد</span><span class="pill">بانتظار مراجعة الإدارة</span></div>' +
       '<h4>' + esc(item.label || item.model) + '</h4><code dir="ltr">' + esc(item.model) + '</code>' +
       '<p class="hint">' + esc(item.description || "لا يوجد وصف متاح من المزوّد.") + '</p>' +
-      '<div class="openrouter-model-prices"><span>سعر المزوّد<b>غير مسعّر بالدولار</b></span><span>سعر Mintora<b>لم يُعتمد بعد</b></span></div>' +
-      '<p class="hint">التصنيف المقترح: <strong>' + tierLabel + '</strong> — ' + units.toLocaleString("en-US") + ' وحدة Mintora لكل مليون توكن من المزوّد. هذا اقتراح للمراجعة فقط ولا يفعّل الخصم.</p>' +
-      '<p class="hint">نمط الهدية: ' + (item.gift_mode === "daily_gift_planned" ? "هدية Gemini اليومية (قيد التجهيز)" : "مجاني لدى المزوّد") + '.</p>' +
-      '<p class="hint">' + (item.execution_enabled === false ? "عنصر للمراجعة فقط؛ غير متاح للتنفيذ الحالي." : "موديل نصي؛ ظهوره في كتالوج المراجعة لا يفعّل استخدامه للعملاء.") + '</p>' +
+      '<div class="openrouter-model-prices"><span>سعر المزوّد<b>صفر — لا تُنشأ تعريفة الآن</b></span><span>سعر Mintora<b>بانتظار مراجعتك</b></span></div>' +
+      '<p class="hint">التصنيف المقترح: <strong>' + tierLabel + '</strong> — ' + units.toLocaleString("en-US") + ' وحدة Mintora لكل مليون توكن من المزوّد. اقتراح للمراجعة فقط.</p>' +
     '</article>';
-  }).join("") || '<div class="empty">لا توجد موديلات مطابقة للبحث.</div>';
+  }).join("");
+  const geminiHtml = geminiRows.map(item => {
+    const priced = item.pricing_status === "priced";
+    const inputCost = item.provider_input_cost_usd_per_million;
+    const outputCost = item.provider_output_cost_usd_per_million;
+    return '<article class="openrouter-model-card">' +
+      '<div class="wallet-policy-meta"><span class="pill">Gemini — هدية يومية مخطط لها</span><span class="pill">' + (priced ? "سعر المزوّد موثق" : "لا يوجد سعر موثق — مخفي عن العميل") + '</span></div>' +
+      '<h4>' + esc(item.label || item.model) + '</h4><code dir="ltr">' + esc(item.model) + '</code>' +
+      '<div class="openrouter-model-prices"><span>إدخال / مليون<b dir="ltr">' + (priced ? "$ " + Number(inputCost || 0).toFixed(4) : "غير موثق") + '</b></span><span>إخراج / مليون<b dir="ltr">' + (priced ? "$ " + Number(outputCost || 0).toFixed(4) : "غير موثق") + '</b></span></div>' +
+      '<p class="hint">نظام الهدية اليومية لم يُفعّل بعد. الاستخدام خارج الهدية يتطلب التعريفة المعتادة للموديل.</p>' +
+    '</article>';
+  }).join("");
+  list.innerHTML = '<h4>OpenRouter — الموديلات المجانية لدى المزوّد (' + rows.length + ')</h4>' + (openrouterHtml || '<div class="empty">لا توجد موديلات OpenRouter مجانية مطابقة.</div>') +
+    '<h4 class="mt-10">Gemini — موديلات الهدية اليومية (' + geminiRows.length + ')</h4>' + (geminiHtml || '<div class="empty">لا توجد موديلات Gemini مطابقة.</div>');
 }
-
 function renderAll(){
   renderStats();
   renderWallet();

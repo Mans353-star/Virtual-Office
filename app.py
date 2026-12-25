@@ -25,7 +25,7 @@ import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
 from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_month_summary
 from platform_usage_routes import create_platform_usage_blueprint
-from platform_token_pricing import calculate_usage_pricing, load_rate_card
+from platform_token_pricing import calculate_usage_pricing, load_rate_card, update_model_rate
 from wallet_preflight import estimate_task_preflight
 from wallet_ledger import (
     WalletInsufficientBalance, tenant_wallet_balance, reserve_wallet_units,
@@ -2507,6 +2507,38 @@ def openrouter_model_catalog():
         execution_enabled=False,
         execution_notice="تنفيذ موديلات OpenRouter غير مفعّل حتى اعتماد تعريفة Mintora وربطها بمحرك التسعير والتسوية وتسجيل موافقة العميل.",
     )
+
+
+@app.route("/api/admin/pricing/rate-card", methods=["GET", "PUT"])
+def platform_admin_model_rate_card():
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    if request.method == "GET":
+        try:
+            return jsonify(rate_card=load_rate_card())
+        except (OSError, ValueError):
+            app.logger.exception("Platform model rate-card read failed")
+            return jsonify(error="تعذر تحميل بطاقة أسعار الموديلات."), 503
+
+    data = request.get_json(silent=True) or {}
+    try:
+        result = update_model_rate(
+            provider=data.get("provider"),
+            model=data.get("model"),
+            input_usd_per_million=data.get("input_usd_per_million"),
+            output_usd_per_million=data.get("output_usd_per_million"),
+            cached_input_usd_per_million=data.get("cached_input_usd_per_million"),
+            effective_from=data.get("effective_from"),
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    except OSError:
+        app.logger.exception("Platform model rate-card write failed")
+        return jsonify(error="تعذر حفظ أسعار الموديل؛ لم يتم تأكيد التغيير."), 503
+    return jsonify(ok=True, version=result["rate_card"].get("version"),
+                   provider=data.get("provider"), model=data.get("model"),
+                   rate=result["rate"], historical_rates_preserved=True), 200
 
 
 @app.route("/api/admin/models/free-catalog", methods=["GET"])

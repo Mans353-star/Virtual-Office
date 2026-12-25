@@ -20,6 +20,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 import hmac
 import hashlib
+from decimal import Decimal, ROUND_CEILING
 from secrets import token_hex, token_urlsafe
 import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
@@ -5847,6 +5848,274 @@ def resolve_task_human_approval(task_id):
         approver_id=approver_id, scope=approval["scope"],
         deliverables_status=deliverables_status,
     )
+
+
+
+def _image_cost_to_wallet_units(provider_cost_usd, policy, rate_card):
+    cost = Decimal(str(provider_cost_usd))
+    if not cost.is_finite() or cost < 0:
+        raise ValueError("تكلفة الصورة من المزود غير صالحة.")
+    affected = set(policy.get("affected_models") or [])
+    # Image generation always uses the user-approved 20% service margin.
+    margin = Decimal("1.20")
+    conversion = policy.get("usd_to_mintora_units_rate")
+    if provider_cost_usd is not None and conversion is not None:
+        conversion_rate = Decimal(str(conversion))
+        units = (cost * margin * conversion_rate).to_integral_value(rounding=ROUND_CEILING)
+    else:
+        project = rate_card.get("project_tokens") or {}
+        output_tariff = Decimal(str(project.get("output_usd_per_million") or "0"))
+        if output_tariff <= 0:
+            raise ValueError("تعريفة تحويل وحدات Mintora غير مهيأة.")
+        units = (cost * margin / output_tariff * Decimal("1000000")).to_integral_value(rounding=ROUND_CEILING)
+    return int(units)
+
+
+def _resolve_image_model(provider, model):
+    from image_generation import fetch_image_models
+    rows = fetch_image_models()
+    item = next((row for row in rows if row.get("provider") == provider and row.get("model") == model), None)
+    if not item:
+        raise ValueError("موديل الصور غير موجود في الكتالوج الحالي أو لا يملك سعرًا موثقًا.")
+    return item
+
+
+@app.route("/api/images/models", methods=["GET"])
+def image_generation_models():
+    if not session.get("tenant_id"):
+        return jsonify(error="يلزم تسجيل الدخول."), 401
+    try:
+        from image_generation import fetch_image_models
+        models = fetch_image_models()
+        return jsonify(
+            models=models,
+            free_image_models=[item for item in models if item.get("free") is True],
+            pricing_notice="السعر تقديري قبل التنفيذ؛ الخصم النهائي يعتمد على تكلفة المزود الفعلية + هامش 20%.",
+        )
+    except Exception:
+        app.logger.exception("Image model catalog lookup failed")
+        return jsonify(error="تعذر تحديث كتالوج موديلات الصور حاليًا."), 503
+
+
+@app.route("/api/images/quote", methods=["POST"])
+@rate_limit(10, 60)
+def quote_image_generation():
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    user_id = str(session.get("tenant_user_id") or "").strip()
+    if not tenant_id or not user_id:
+        return jsonify(error="يلزم تسجيل الدخول."), 401
+    if SANDBOX_MODE:
+        return jsonify(error="إنشاء الصور الخارجي متوقف داخل بيئة الاختبار المعزولة."), 403
+    if not _wallet_ledger_enforced_for_tenant(tenant_id):
+        return jsonify(error="إنشاء الصور يتطلب تفعيل محفظة Mintora الفعلية؛ لم نسمح بطلب غير محسوب."), 409
+    data = request.get_json(silent=True) or {}
+    prompt = str(data.get("prompt") or "").strip()
+    provider = str(data.get("provider") or "").strip().lower()
+    model = str(data.get("model") or "").strip()
+    resolution = str(data.get("resolution") or "1K").strip().upper()
+    aspect_ratio = str(data.get("aspect_ratio") or "1:1").strip()
+    if not prompt or len(prompt) > 4000 or resolution not in ("1K", "2K", "4K") or aspect_ratio not in ("1:1", "16:9", "9:16", "4:3", "3:4"):
+        return jsonify(error="راجع وصف الصورة أو المقاس أو الأبعاد المختارة."), 400
+    if provider not in ("gemini", "openrouter"):
+        return jsonify(error="مزود إنشاء الصور غير معتمد."), 400
+    try:
+        item = _resolve_image_model(provider, model)
+        if resolution not in (item.get("resolutions") or ["1K"]) and item.get("resolutions"):
+            return jsonify(error="المقاس غير مدعوم من الموديل المختار."), 400
+        if provider == "openrouter" and item.get("free") and Decimal(item["estimated_cost_usd"]) == 0:
+            # Free image quota is not wired into Mintora's shared quota ledger yet.
+            return jsonify(error="ظهر موديل صور مجاني، لكن حصته لم تُربط بعد بحماية الحصة المشتركة؛ لم نبدأ الطلب."), 409
+        policy_status = tenant_policy_status(tenant_id)
+        policy = policy_status.get("policy") or {}
+        if policy_status.get("acceptance_required") and model in (policy.get("affected_models") or []):
+            return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة قبل إنشاء الصور."), 409
+        if model in (policy.get("affected_models") or []) and policy.get("pricing_application_enabled") is not True:
+            return jsonify(error="تعريفة الموديل لم تُربط بمحرك التسعير بعد؛ أوقفنا الإنشاء."), 409
+        if model in (policy.get("affected_models") or []) and Decimal(str(policy.get("service_margin_percent") or "0")) != Decimal("20"):
+            return jsonify(error="هامش إنشاء الصور المعتمد يجب أن يكون 20% قبل تفعيل هذا الموديل."), 409
+        rate_card = load_rate_card()
+        provider_estimate = Decimal(str(item["estimated_cost_usd"]))
+        # 2x reserve protects against provider endpoint routing differences; final charge uses actual cost.
+        estimated_units = _image_cost_to_wallet_units(provider_estimate, policy, rate_card)
+        reserve_units = max(1, (estimated_units * 2))
+        wallet = tenant_wallet_balance(WALLET_DB_PATH, tenant_id)
+        if wallet["available_units"] < reserve_units:
+            return jsonify(error="رصيد وحدات Mintora غير كافٍ لتغطية تقدير الصورة والحجز الاحتياطي.", code="insufficient_wallet_balance",
+                           estimated_provider_cost_usd=str(provider_estimate), estimated_units=estimated_units,
+                           required_reserve_units=reserve_units, available_units=wallet["available_units"]), 402
+        with db() as conn:
+            office = conn.execute("SELECT id FROM offices WHERE slug='editing_design' AND COALESCE(is_active,1)=1 LIMIT 1").fetchone()
+            if not office:
+                return jsonify(error="مكتب المونتاج والتصميم غير متاح حاليًا."), 409
+            task_id = create_task_row(conn, "إنشاء صورة: " + prompt[:240], office["id"], "طلب إنشاء صورة من استوديو الصور", "image_generation")
+            log_event(conn, task_id, "image_generation_quoted", "استوديو الصور", f"{provider}/{model}; estimate={provider_estimate} USD; reserve={reserve_units} units")
+        _bind_wallet_policy_snapshot(task_id, policy, rate_card)
+        quote_id = token_urlsafe(24)
+        prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        quote_payload = {
+            "tenant_id": tenant_id, "user_id": user_id, "task_id": int(task_id),
+            "quote_id": quote_id, "prompt": prompt, "prompt_sha256": prompt_hash,
+            "provider": provider, "model": model, "resolution": resolution,
+            "aspect_ratio": aspect_ratio, "provider_estimate_usd": str(provider_estimate),
+            "estimated_units": estimated_units, "reserve_units": reserve_units,
+            "policy_version_id": str(policy.get("policy_version_id") or f"wallet-policy-v{int(policy.get('version') or 0)}"),
+            "rate_version": str(rate_card.get("version") or "unknown"),
+            "rate_card_sha256": _rate_card_digest(rate_card),
+            "expires_at": time.time() + 300,
+        }
+        session["image_generation_quote"] = quote_payload
+        return jsonify(
+            quote_id=quote_id, task_id=task_id, provider=provider, model=model,
+            provider_estimate_usd=str(provider_estimate),
+            customer_estimate_usd=str((provider_estimate * Decimal("1.20")).quantize(Decimal("0.00000001"))),
+            estimated_units=estimated_units, reserve_units=reserve_units,
+            available_units=wallet["available_units"],
+            margin_percent=20, expires_in_seconds=300, requires_confirmation=True,
+        )
+    except (ValueError, AIError) as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        app.logger.exception("Image generation quote failed")
+        return jsonify(error="تعذر حساب تكلفة الصورة أو التحقق من المحفظة؛ لم يبدأ أي اتصال بالمزود."), 503
+
+
+@app.route("/api/images/generate", methods=["POST"])
+@rate_limit(5, 60)
+def generate_image():
+    tenant_id = str(session.get("tenant_id") or "").strip()
+    user_id = str(session.get("tenant_user_id") or "").strip()
+    if not tenant_id or not user_id:
+        return jsonify(error="يلزم تسجيل الدخول."), 401
+    if SANDBOX_MODE or not _wallet_ledger_enforced_for_tenant(tenant_id):
+        return jsonify(error="إنشاء الصور متوقف حتى تكون محفظة Mintora الفعلية مفعّلة."), 409
+    data = request.get_json(silent=True) or {}
+    quote = session.get("image_generation_quote") or {}
+    if (
+        data.get("quote_id") != quote.get("quote_id")
+        or quote.get("tenant_id") != tenant_id or quote.get("user_id") != user_id
+        or quote.get("expires_at", 0) < time.time()
+        or data.get("accepted") is not True
+    ):
+        return jsonify(error="تقدير الصورة غير صالح أو انتهت صلاحيته؛ أعد حساب السعر ووافق عليه."), 409
+    try:
+        current_policy_status = tenant_policy_status(tenant_id)
+        policy = current_policy_status.get("policy") or {}
+        current_rate_card = load_rate_card()
+        policy_id = str(policy.get("policy_version_id") or f"wallet-policy-v{int(policy.get('version') or 0)}")
+        if policy_id != quote.get("policy_version_id") or _rate_card_digest(current_rate_card) != quote.get("rate_card_sha256"):
+            session.pop("image_generation_quote", None)
+            return jsonify(error="تغيرت سياسة المحفظة أو بطاقة الأسعار؛ أعد عرض التكلفة."), 409
+        if current_policy_status.get("acceptance_required") and quote["model"] in (policy.get("affected_models") or []):
+            return jsonify(error="موافقة مسؤول الحساب على التعريفة الجديدة مطلوبة."), 409
+        if quote["model"] in (policy.get("affected_models") or []) and (
+            policy.get("pricing_application_enabled") is not True
+            or Decimal(str(policy.get("service_margin_percent") or "0")) != Decimal("20")
+        ):
+            return jsonify(error="تعريفة الصور لا تطابق هامش Mintora المعتمد 20%."), 409
+        item = _resolve_image_model(quote["provider"], quote["model"])
+        current_estimate = Decimal(str(item["estimated_cost_usd"]))
+        if current_estimate != Decimal(quote["provider_estimate_usd"]):
+            session.pop("image_generation_quote", None)
+            return jsonify(error="تغير سعر المزود؛ أعد عرض التقدير قبل الإنشاء."), 409
+        quote_sha = hashlib.sha256(json.dumps({
+            "task_id": quote["task_id"], "prompt_sha256": quote["prompt_sha256"],
+            "provider": quote["provider"], "model": quote["model"],
+            "resolution": quote["resolution"], "aspect_ratio": quote["aspect_ratio"],
+            "provider_estimate_usd": quote["provider_estimate_usd"],
+            "rate_version": quote["rate_version"],
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        approval = create_or_get_spend_approval(
+            tenant_id=tenant_id, task_id=quote["task_id"], agent_role="image_generation",
+            provider=quote["provider"], model=quote["model"],
+            estimated_units=quote["reserve_units"],
+            estimated_input_tokens=max(1, len(quote["prompt"]) // 4),
+            estimated_output_tokens=1120,
+            policy_version_id=quote["policy_version_id"],
+            rate_version=quote["rate_version"], quote_sha256=quote_sha,
+            requester_id=user_id,
+        )
+        if approval.get("status") == "pending_gm":
+            return jsonify(ok=False, approval_required=True, approval_id=approval["approval_id"],
+                           task_id=quote["task_id"], message="الصورة تنتظر موافقة المدير العام على الإنفاق قبل الاتصال بالمزود."), 202
+        if approval.get("status") != "approved":
+            return jsonify(error="طلب الإنفاق ليس معتمدًا أو سبق استخدامه؛ لم نكرر الطلب."), 409
+        reservation_id = f"{tenant_id}:image:{quote['task_id']}"
+        reserve_wallet_units(
+            WALLET_DB_PATH, tenant_id, reservation_id, quote["reserve_units"],
+            task_id=quote["task_id"], agent_role="image_generation",
+            model=quote["model"], policy_version_id=quote["policy_version_id"],
+        )
+        claim = claim_approved_spend(approval["approval_id"])
+        if not claim:
+            transition_wallet_reservation(WALLET_DB_PATH, reservation_id, "released")
+            return jsonify(error="تعذر حجز موافقة المدير العام؛ قد تكون استُخدمت بالفعل."), 409
+        execution_token = claim["execution_token"]
+        if not transition_wallet_reservation(WALLET_DB_PATH, reservation_id, "submitted"):
+            return jsonify(error="تعذر تثبيت حجز المحفظة؛ لم نرسل طلب الصورة."), 409
+        if not mark_spend_submitted(approval["approval_id"], execution_token):
+            return jsonify(error="تعذر تثبيت موافقة الإنفاق؛ لم نرسل طلب الصورة."), 409
+
+        from image_generation import generate_gemini_image, generate_openrouter_image
+        if quote["provider"] == "gemini":
+            image_bytes, media_type, actual_cost, provider_request_id = generate_gemini_image(
+                quote["prompt"], resolution=quote["resolution"], aspect_ratio=quote["aspect_ratio"],
+            )
+        else:
+            image_bytes, media_type, actual_cost, provider_request_id = generate_openrouter_image(
+                quote["model"], quote["prompt"], resolution=quote["resolution"],
+                aspect_ratio=quote["aspect_ratio"],
+            )
+        actual_units = _image_cost_to_wallet_units(actual_cost, policy, current_rate_card)
+        if actual_units <= 0:
+            actual_units = 1
+        ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[media_type]
+        output_dir = tenant_storage_path("outputs")
+        os.makedirs(output_dir, exist_ok=True)
+        output_name = "mintora-image-" + str(quote["task_id"]) + "." + ext
+        output_path = os.path.join(output_dir, uuid.uuid4().hex + "." + ext)
+        with open(output_path, "wb") as handle:
+            handle.write(image_bytes)
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO task_files (task_id,name,ext,kind,path,source_name,created_at) VALUES(?,?,?,?,?,?,?)",
+                (quote["task_id"], output_name, ext, "image", output_path, "Mintora Image Studio", now_iso()),
+            )
+            file_id = cur.lastrowid
+            log_event(conn, quote["task_id"], "image_generation_completed", "استوديو الصور",
+                      f"{quote['provider']}/{quote['model']}; provider_cost_usd={actual_cost}; charged_units={actual_units}")
+        transition_wallet_reservation(
+            WALLET_DB_PATH, reservation_id, "settled", actual_units=actual_units,
+            usage_source="provider_reported",
+        )
+        complete_spend_approval(approval["approval_id"], execution_token)
+        record_platform_usage(
+            PLATFORM_USAGE_DB_PATH, tenant_id=tenant_id, task_id=quote["task_id"],
+            agent_role="image_generation", provider=quote["provider"], model=quote["model"],
+            input_units=max(1, len(quote["prompt"]) // 4), output_units=1120,
+            total_units=max(1, len(quote["prompt"]) // 4) + 1120,
+            provider_request_id=provider_request_id or None, event_id=str(uuid.uuid4()),
+            estimated_cost=str(actual_cost), currency="USD",
+            provider_input_cost_usd=None, provider_output_cost_usd=str(actual_cost),
+            mintora_input_units=0, mintora_output_units=actual_units,
+            mintora_total_units=actual_units, pricing_status="priced_image",
+            rate_version=quote["rate_version"], policy_version_id=quote["policy_version_id"],
+        )
+        session.pop("image_generation_quote", None)
+        return jsonify(
+            ok=True, task_id=quote["task_id"], file_id=file_id,
+            image_url=f"/api/files/output/{file_id}",
+            provider=quote["provider"], model=quote["model"],
+            provider_cost_usd=str(actual_cost),
+            customer_cost_usd=str((actual_cost * Decimal("1.20")).quantize(Decimal("0.00000001"))),
+            charged_units=actual_units, margin_percent=20,
+        )
+    except WalletInsufficientBalance as exc:
+        return jsonify(error=str(exc)), 402
+    except Exception:
+        app.logger.exception("Image generation failed")
+        # Once the provider request may have been submitted, retain the submitted
+        # reservation for reconciliation rather than releasing a potentially billed call.
+        return jsonify(error="تعذر إكمال إنشاء الصورة. تم الاحتفاظ بالحجز للمراجعة منعًا لخصم غير موثق أو تكرار الطلب."), 502
 
 
 @app.route("/api/media/jobs", methods=["POST"])

@@ -1,4 +1,4 @@
-"""Explicitly seed three isolated demo tenants in development/test only.
+"""Explicitly seed two isolated demo tenants in development/test only.
 
 Run with MINTORA_ENV=development and MINTORA_ALLOW_DEMO_TENANTS=1.
 Generated passwords are printed once to stdout and only password hashes are stored.
@@ -18,7 +18,6 @@ from mintora_tenants import init_registry, provision_tenant
 DEMO_TENANTS = (
     ("Mintora Demo Studio 1", "demo-owner-1@mintora.invalid"),
     ("Mintora Demo Agency 2", "demo-owner-2@mintora.invalid"),
-    ("Mintora Demo Creator 3", "demo-owner-3@mintora.invalid"),
 )
 
 
@@ -86,4 +85,4 @@ if __name__ == "__main__":
                 f"tenant_id={item['tenant_id']}"
             )
     else:
-        print("All three demo tenant identities already exist; no credentials were rotated.")
+        print("Both demo tenant identities already exist; no credentials were rotated.")

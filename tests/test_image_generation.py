@@ -90,3 +90,44 @@ def test_generate_openrouter_image_requires_provider_reported_cost(monkeypatch):
     assert request_id == "req-image-1"
     assert input_tokens == 0
     assert output_tokens == 0
+
+
+
+def test_generate_gemini_image_uses_interactions_api_and_reports_usage(monkeypatch):
+    from image_generation import generate_gemini_image
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    image = b"\x89PNG\r\n\x1a\n"
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return json.dumps({
+                "id": "interaction-image-1",
+                "output_image": {
+                    "data": base64.b64encode(image).decode(),
+                    "mime_type": "image/png",
+                },
+                "usage": {"input_tokens": 20, "output_tokens": 1680},
+            }).encode()
+
+    def opener(request, timeout):
+        assert request.full_url.endswith("/v1beta/interactions")
+        assert request.get_header("x-goog-api-key") == "test-gemini-key"
+        payload = json.loads(request.data.decode())
+        assert payload["model"] == "gemini-3.1-flash-image"
+        assert payload["response_format"]["image_size"] == "2K"
+        return Response()
+
+    image_bytes, media_type, cost, request_id, input_tokens, output_tokens = generate_gemini_image(
+        "A cinematic landscape", resolution="2K", aspect_ratio="16:9", opener=opener,
+    )
+    assert image_bytes == image
+    assert media_type == "image/png"
+    assert cost == Decimal("0.10001")
+    assert request_id == "interaction-image-1"
+    assert input_tokens == 20
+    assert output_tokens == 1680

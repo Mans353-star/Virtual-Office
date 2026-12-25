@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, freeModelCatalogData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -146,7 +146,7 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog, freeModelCatalog] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -166,6 +166,7 @@ async function loadAll(){
       platformAdminAccess ? api("/api/admin/usage/summary?month=" + encodeURIComponent(usageMonth)) : Promise.resolve(null),
       api("/api/wallet/policy").catch(() => null),
       api("/api/openrouter/models").catch(() => null),
+      platformAdminAccess ? api("/api/admin/models/free-catalog").catch(() => null) : Promise.resolve(null),
     ]);
     offices = o.offices;
     tasks = t.tasks;
@@ -179,6 +180,7 @@ async function loadAll(){
     walletAdminSpendApprovals = walletSpendApprovals.approvals || [];
     catalog = m.models;
     openrouterCatalogData = openrouterCatalog;
+    freeModelCatalogData = freeModelCatalog;
     renderTaskModelOptions($("modelSelect")?.value || "");
     logs = lg.events;
     toolsBy = tl.tools;
@@ -575,11 +577,44 @@ function renderOpenRouterCatalog(){
   }
 }
 
+function renderFreeModelReviewCatalog(){
+  const panel = $("freeModelReviewPanel");
+  const list = $("freeModelReviewList");
+  const count = $("freeModelReviewCount");
+  if(!panel || !list || !count) return;
+  panel.classList.toggle("hidden", !isPlatformAdmin());
+  if(!isPlatformAdmin()) return;
+  const data = freeModelCatalogData;
+  if(!data || !Array.isArray(data.models)){
+    count.textContent = "غير متاح";
+    list.innerHTML = '<div class="empty">تعذر تحميل كتالوج الموديلات المجانية. حدّث الصفحة للمحاولة مرة أخرى.</div>';
+    return;
+  }
+  count.textContent = Number(data.count || 0).toLocaleString("en-US") + " موديل للمراجعة";
+  const query = String($("freeModelReviewSearch")?.value || "").trim().toLowerCase();
+  const rows = data.models.filter(item => !query || (String(item.model || "") + " " + String(item.label || "")).toLowerCase().includes(query));
+  list.innerHTML = rows.map(item => {
+    const tier = item.mintora_tier_suggestion || "medium";
+    const tierLabel = tier === "high" ? "قوي" : tier === "low" ? "ضعيف" : "متوسط";
+    const units = Number(item.mintora_units_per_provider_million || (tier === "high" ? 1500000 : tier === "low" ? 800000 : 1000000));
+    const sourceLabel = item.provider === "openrouter" ? "OpenRouter مجاني لدى المزوّد" : "Gemini — مؤهل لحصة الهدية اليومية";
+    return '<article class="openrouter-model-card">' +
+      '<div class="wallet-policy-meta"><span class="pill">' + esc(sourceLabel) + '</span><span class="pill">بانتظار مراجعة الإدارة</span></div>' +
+      '<h4>' + esc(item.label || item.model) + '</h4><code dir="ltr">' + esc(item.model) + '</code>' +
+      '<p class="hint">' + esc(item.description || "لا يوجد وصف متاح من المزوّد.") + '</p>' +
+      '<div class="openrouter-model-prices"><span>سعر المزوّد<b>غير مسعّر بالدولار</b></span><span>سعر Mintora<b>لم يُعتمد بعد</b></span></div>' +
+      '<p class="hint">التصنيف المقترح: <strong>' + tierLabel + '</strong> — ' + units.toLocaleString("en-US") + ' وحدة Mintora لكل مليون توكن من المزوّد. هذا اقتراح للمراجعة فقط ولا يفعّل الخصم.</p>' +
+      '<p class="hint">نمط الهدية: ' + (item.gift_mode === "daily_gift_eligible" ? "حصة Gemini اليومية" : "مجاني لدى المزوّد") + '.</p>' +
+    '</article>';
+  }).join("") || '<div class="empty">لا توجد موديلات مطابقة للبحث.</div>';
+}
+
 function renderAll(){
   renderStats();
   renderWallet();
   renderWalletPolicy();
   renderOpenRouterCatalog();
+  renderFreeModelReviewCatalog();
   renderPlatformUsage();
   renderPlatformDirectory();
   renderPlatformAdminAudit();
@@ -1193,6 +1228,7 @@ if($("walletPolicyCustomerAction")) $("walletPolicyCustomerAction").addEventList
 });
 
 if($("openrouterCatalogSearch")) $("openrouterCatalogSearch").addEventListener("input", () => { openrouterCatalogVisibleCount = 60; renderOpenRouterCatalog(); });
+if($("freeModelReviewSearch")) $("freeModelReviewSearch").addEventListener("input", renderFreeModelReviewCatalog);
 if($("openrouterCatalogList")) $("openrouterCatalogList").addEventListener("click", event => {
   if(!event.target.closest("#openrouterCatalogMoreBtn")) return;
   openrouterCatalogVisibleCount += 60;

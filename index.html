@@ -221,11 +221,11 @@
         <section id="openrouterCatalogPanel" class="panel openrouter-catalog-panel" aria-labelledby="openrouterCatalogTitle">
           <div class="toolbar toolbar--responsive">
             <div><h3 id="openrouterCatalogTitle" class="heading-reset">كتالوج موديلات OpenRouter</h3>
-              <p class="hint">قائمة مباشرة بالموديلات النصية وأسعار المزود بالدولار لكل مليون توكن. السعر المرجعي ليس سعر Mintora.</p></div>
+              <p class="hint">قائمة الموديلات المدفوعة المتاحة للعميل وأسعار مرجع المزوّد. موديلات المزوّد المجانية تظهر في كتالوج مراجعة الإدارة فقط.</p></div>
             <span id="openrouterCatalogCount" class="pill">جاري التحميل</span>
           </div>
           <input id="openrouterCatalogSearch" type="search" placeholder="ابحث باسم الموديل أو الشركة..." aria-label="البحث في موديلات OpenRouter">
-          <div id="openrouterCatalogNotice" class="hint">يتم عرض الموديلات المجانية والمدفوعة معًا. التنفيذ المالي يظل معطلاً حتى اعتماد تعريفة Mintora وموافقة العميل.</div>
+          <div id="openrouterCatalogNotice" class="hint">الموديلات المجانية مخفية عن العميل حتى مراجعتها واعتماد تعريفتها. التنفيذ المالي يظل خاضعًا لاعتماد المنصة وموافقة العميل.</div>
           <div id="openrouterCatalogList" class="openrouter-catalog-list"><div class="empty">جاري تحميل كتالوج OpenRouter...</div></div>
         </section>
         <div id="walletContacts" class="wallet-contacts"></div>
@@ -239,6 +239,15 @@
           <button class="secondary" id="platformDirectoryRefreshBtn" type="button">↻ تحديث الدليل</button>
           <button class="secondary" type="button" data-page="wallet">إدارة الكتالوج والأسعار والمحفظة</button>
         </div>
+        <section id="freeModelReviewPanel" class="panel mt-10 hidden" aria-labelledby="freeModelReviewTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h4 id="freeModelReviewTitle">كتالوج الموديلات المجانية — مراجعة المنصة</h4><p class="hint">كل موديلات OpenRouter المجانية وموديلات Gemini المؤهلة لحصة الهدية. لا تُسجّل لها أسعار بالدولار قبل مراجعتك واعتمادك.</p></div>
+            <span id="freeModelReviewCount" class="pill">جاري التحميل</span>
+          </div>
+          <input id="freeModelReviewSearch" type="search" placeholder="ابحث باسم الموديل أو المزوّد..." aria-label="البحث في كتالوج الموديلات المجانية">
+          <p class="hint">معامل وحدات Mintora المقترح: قوي 1.5 مليون، متوسط مليون، ضعيف 800 ألف لكل مليون توكن من المزوّد. التصنيف مبدئي ولا يفعّل أي خصم.</p>
+          <div id="freeModelReviewList" class="openrouter-catalog-list"><div class="empty">جاري تحميل كتالوج الموديلات...</div></div>
+        </section>
         <div id="platformDirectoryStats" class="usage-totals"><div class="empty">جاري تحميل دليل المنصة...</div></div>
         <section class="panel">
           <h4>إنشاء مساحة عميل عادية</h4>

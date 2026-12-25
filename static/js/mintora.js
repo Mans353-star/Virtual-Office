@@ -494,6 +494,8 @@ function renderWalletPolicy(){
     action.innerHTML = "";
   }
   adminPanel.classList.toggle("hidden", !data.can_submit);
+  const priceEditor = $("walletPolicyPricesInput")?.closest(".field");
+  if(priceEditor) priceEditor.classList.toggle("hidden", !isPlatformAdmin());
   if(proposalsPanel) proposalsPanel.classList.toggle("hidden", !data.can_manage);
   if(data.can_manage && proposalsPanel){
     const proposals = data.proposals || [];
@@ -1090,6 +1092,27 @@ if($("walletPolicySubmitBtn")) $("walletPolicySubmitBtn").addEventListener("clic
   const margin = marginRaw === "" ? null : Number(marginRaw);
   const conversionRaw = $("walletPolicyConversionInput").value.trim();
   const conversion = conversionRaw === "" ? null : Number(conversionRaw);
+  const priceRows = [];
+  if(isPlatformAdmin()){
+    const rawPriceRows = $("walletPolicyPricesInput")?.value || "";
+    for(const [index, line] of rawPriceRows.split(/\n+/).entries()){
+      if(!line.trim()) continue;
+      const parts = line.split("|").map(value => value.trim());
+      if(parts.length !== 3){
+        notify("سطر السعر رقم " + (index + 1) + " لازم يكون: model-id | input | output.");
+        return;
+      }
+      const [model, inputPriceRaw, outputPriceRaw] = parts;
+      const inputPrice = Number(inputPriceRaw), outputPrice = Number(outputPriceRaw);
+      if(!/^[A-Za-z0-9._:-]{1,160}$/.test(model) || model.includes("/") ||
+         !affectedModels.includes(model) || !Number.isFinite(inputPrice) || inputPrice < 0 ||
+         !Number.isFinite(outputPrice) || outputPrice < 0){
+        notify("راجع سطر السعر رقم " + (index + 1) + ": الموديل لازم يكون ضمن القائمة والأسعار أرقامًا غير سالبة. أسعار OpenRouter تأتي تلقائيًا.");
+        return;
+      }
+      priceRows.push({model, prompt_usd_per_million:inputPrice, completion_usd_per_million:outputPrice, source:"platform_admin_manual_rate"});
+    }
+  }
   if(!title || !summary || !affectedModels.length || (margin !== null && (!Number.isFinite(margin) || margin < 0 || margin > 100)) || (conversion !== null && (!Number.isFinite(conversion) || conversion <= 0))){
     notify("أكمل عنوان التحديث وملخصه والموديلات، وتأكد من نسبة الهامش إن أدخلتها.");
     return;
@@ -1097,12 +1120,13 @@ if($("walletPolicySubmitBtn")) $("walletPolicySubmitBtn").addEventListener("clic
   try{
     await api("/api/wallet/policy/proposals", {method:"POST", body:JSON.stringify({
       title, summary, affected_models:affectedModels, service_margin_percent:margin,
-      usd_to_mintora_units_rate:conversion,
+      usd_to_mintora_units_rate:conversion, model_price_snapshot:priceRows,
       effective_at:$("walletPolicyEffectiveInput").value.trim()
     })});
     $("walletPolicyTitleInput").value = "";
     $("walletPolicySummaryInput").value = "";
     $("walletPolicyModelsInput").value = "";
+    if($("walletPolicyPricesInput")) $("walletPolicyPricesInput").value = "";
     $("walletPolicyMarginInput").value = "";
     $("walletPolicyConversionInput").value = "";
     $("walletPolicyEffectiveInput").value = "";

@@ -116,7 +116,7 @@ def test_generate_gemini_image_uses_interactions_api_and_reports_usage(monkeypat
 
     def opener(request, timeout):
         assert request.full_url.endswith("/v1beta/interactions")
-        assert request.get_header("x-goog-api-key") == "test-gemini-key"
+        assert request.get_header("X-goog-api-key") == "test-gemini-key"
         payload = json.loads(request.data.decode())
         assert payload["model"] == "gemini-3.1-flash-image"
         assert payload["response_format"]["image_size"] == "2K"

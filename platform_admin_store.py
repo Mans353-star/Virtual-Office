@@ -224,6 +224,9 @@ def sync_platform_directory(path: str, tenants: list[dict]) -> None:
                      str(office.get("specialty") or "")[:160],
                      str(office.get("provider") or "")[:80], str(office.get("model") or "")[:160], stamp),
                 )
+        conn.execute("DELETE FROM tenant_directory WHERE synced_at<>?", (stamp,))
+        conn.execute("DELETE FROM tenant_user_directory WHERE synced_at<>?", (stamp,))
+        conn.execute("DELETE FROM tenant_office_directory WHERE synced_at<>?", (stamp,))
 
 
 def platform_directory_snapshot(path: str) -> dict:

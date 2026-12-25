@@ -295,3 +295,65 @@ def test_non_superadmin_cannot_access_platform_wallet_admin_operations(api_clien
         assert response.status_code == 403, (
             f"tenant owner {method} {path} returned {response.status_code}, expected 403"
         )
+
+
+
+def test_platform_admin_can_cancel_and_reactivate_customer_office_without_deleting_history(api_client):
+    tenant = mintora_tenants.provision_tenant(
+        mintora_app.TENANT_REGISTRY_PATH,
+        mintora_app.TENANT_DATA_DIR,
+        "Office Subscription Customer",
+        "office-subscription@example.test",
+        "Office-Subscription-Password-1",
+    )
+    mintora_app.init_db(tenant["db_path"])
+    with mintora_app.db(tenant["db_path"]) as conn:
+        office_cursor = conn.execute(
+            """INSERT INTO offices (slug,specialty,provider,model,created_at,is_active)
+               VALUES(?,?,?,?,?,1)""",
+            ("subscription_test_office", "مكتب اختبار الاشتراك", "gemini", "test-model", mintora_app.now_iso()),
+        )
+        office_id = office_cursor.lastrowid
+        task_cursor = conn.execute(
+            """INSERT INTO tasks (desk_id,title,description,status,progress,created_at)
+               VALUES(?,?,?,'new',0,?)""",
+            (office_id, "مهمة محفوظة", "اختبار الاحتفاظ بالمهمة بعد إلغاء الاشتراك", mintora_app.now_iso()),
+        )
+        task_id = task_cursor.lastrowid
+
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    set_role(api_client, "owner")
+    denied = api_client.patch(
+        f"/api/admin/tenants/{tenant['tenant_id']}/offices/{office_id}/subscription",
+        json={"status": "cancelled"}, headers=headers,
+    )
+    assert denied.status_code == 403
+
+    set_role(api_client, "superadmin")
+    cancelled = api_client.patch(
+        f"/api/admin/tenants/{tenant['tenant_id']}/offices/{office_id}/subscription",
+        json={"status": "cancelled"}, headers=headers,
+    )
+    assert cancelled.status_code == 200, cancelled.get_json()
+    assert cancelled.get_json()["wallet_unchanged"] is True
+    assert cancelled.get_json()["historical_tasks_preserved"] is True
+
+    with mintora_app.db(tenant["db_path"]) as conn:
+        office = conn.execute("SELECT is_active FROM offices WHERE id=?", (office_id,)).fetchone()
+        task = conn.execute("SELECT id FROM tasks WHERE id=? AND desk_id=?", (task_id, office_id)).fetchone()
+    assert office["is_active"] == 0
+    assert task["id"] == task_id
+
+    overview = api_client.get("/api/admin/overview", headers=headers)
+    assert overview.status_code == 200, overview.get_json()
+    customer = next(item for item in overview.get_json()["tenants"] if item["tenant_id"] == tenant["tenant_id"])
+    listed_office = next(item for item in customer["offices"] if item["office_id"] == str(office_id))
+    assert listed_office["is_active"] == 0
+
+    reactivated = api_client.patch(
+        f"/api/admin/tenants/{tenant['tenant_id']}/offices/{office_id}/subscription",
+        json={"status": "active"}, headers=headers,
+    )
+    assert reactivated.status_code == 200, reactivated.get_json()
+    with mintora_app.db(tenant["db_path"]) as conn:
+        assert conn.execute("SELECT is_active FROM offices WHERE id=?", (office_id,)).fetchone()["is_active"] == 1

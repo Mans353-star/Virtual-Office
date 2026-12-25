@@ -12,7 +12,8 @@ from platform_admin_store import (
     record_platform_admin_audit,
     sync_platform_directory,
     set_platform_admin_password,
-    validate_platform_admin_session,
+    validate_platform_admin_session, record_audit_checkpoint,
+    verify_audit_checkpoints,
 )
 
 
@@ -108,3 +109,28 @@ def test_platform_admin_cli_bootstrap_allows_only_one_platform_admin(tmp_path):
         assert "already exists" in str(exc)
     else:
         raise AssertionError("a second platform administrator must not be bootstrapped")
+
+
+
+def test_audit_checkpoints_are_hmac_signed_append_only_and_detect_tampering(tmp_path):
+    path = tmp_path / "platform-audit.sqlite3"
+    signing_key = "x" * 48
+    init_platform_admin_db(path)
+    record_audit_checkpoint(
+        path, tenant_id="tenant-a", event_hash="a" * 64, signing_key=signing_key,
+    )
+    record_audit_checkpoint(
+        path, tenant_id="tenant-a", event_hash="b" * 64, signing_key=signing_key,
+    )
+    assert verify_audit_checkpoints(
+        path, tenant_id="tenant-a", signing_key=signing_key,
+    ) == {"valid": True, "verified": 2, "count": 2}
+    assert verify_audit_checkpoints(
+        path, tenant_id="tenant-a", signing_key="y" * 48,
+    )["valid"] is False
+    import sqlite3
+    with sqlite3.connect(path) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM audit_chain_checkpoints WHERE tenant_id='tenant-a'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE audit_chain_checkpoints SET event_hash=? WHERE tenant_id='tenant-a'", ("c" * 64,))

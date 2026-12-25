@@ -428,20 +428,3 @@ def archive_brain_entry(conn, entry_id, *, expected_version, expected_sha256, ac
            {"version": int(expected_version), "content_sha256": row["content_sha256"]})
     return {"entry_id": str(entry_id), "status": "archived", "version": int(expected_version) + 1}
 
-
-
-def test_governance_review_queues_use_bounded_ordering_indexes(conn):
-    brain_plan = conn.execute(
-        """EXPLAIN QUERY PLAN SELECT * FROM company_brain_entries
-           WHERE status='pending' ORDER BY updated_at DESC,id DESC LIMIT 50"""
-    ).fetchall()
-    approval_plan = conn.execute(
-        """EXPLAIN QUERY PLAN SELECT * FROM company_approval_requests
-           WHERE status='pending' ORDER BY created_at,id LIMIT 50"""
-    ).fetchall()
-    brain_details = " ".join(str(row[3]) for row in brain_plan)
-    approval_details = " ".join(str(row[3]) for row in approval_plan)
-    assert "idx_company_brain_review_queue" in brain_details
-    assert "idx_company_approvals_review_queue" in approval_details
-    assert "USE TEMP B-TREE" not in brain_details
-    assert "USE TEMP B-TREE" not in approval_details

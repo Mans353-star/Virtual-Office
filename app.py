@@ -2429,10 +2429,8 @@ def openrouter_model_catalog():
         models = fetch_openrouter_models()
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 503
-    platform_admin = session.get("tenant_id") == "legacy" and session.get("tenant_role") == "superadmin"
-    if not platform_admin:
-        # Provider-free models stay in the platform review catalog until the GM sets Mintora rates.
-        models = [item for item in models if not item.get("free") and item.get("request_mode") == "text_only"]
+    # Free-provider models are exposed only through the dedicated platform-admin review catalog.
+    models = [item for item in models if not item.get("free") and item.get("request_mode") == "text_only"]
     retrieved_at = models[0].get("pricing_retrieved_at") if models else None
     return jsonify(
         provider="openrouter",

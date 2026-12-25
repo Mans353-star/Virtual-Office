@@ -260,15 +260,25 @@ def auth_session():
 
 
 def record_failed_login_audit(username, status_code):
-    """Record login failures in the isolated platform-admin audit store without credentials."""
+    """Record privacy-preserving login failures in both operational and platform audit stores."""
     try:
+        from compliance_audit import append_request_event
+        identity_hash = hashlib.sha256(str(username or "").strip().lower().encode("utf-8")).hexdigest()
+        with db(DB_PATH) as conn:
+            append_request_event(
+                conn, tenant_id="auth", actor_user_id=None,
+                actor_email="sha256:" + identity_hash, actor_role="anonymous",
+                method="POST", path="/api/auth/login", status_code=status_code,
+                request_id=token_urlsafe(16), body=b"",
+                client_ip=request.remote_addr or "",
+            )
         record_platform_admin_audit(
             PLATFORM_ADMIN_DB_PATH, admin_id=None, action="login_failed",
             method="POST", route="/api/auth/login", status_code=status_code,
             request_id=token_urlsafe(16),
         )
     except Exception:
-        app.logger.exception("تعذر تسجيل محاولة دخول فاشلة في سجل إدارة المنصة.")
+        app.logger.exception("تعذر تسجيل محاولة دخول فاشلة في سجلات الامتثال والإدارة.")
 
 
 @app.route("/api/auth/login", methods=["POST"])

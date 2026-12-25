@@ -205,7 +205,7 @@ async function loadApprovalCenter(){
     const lessonHtml = (lessonData.lessons || []).map(item => `<article class="dcard mt-10">
       <div class="pct">درس مؤسسي · ${esc(item.created_at)} · المكتب: ${esc(item.office_id ?? "عام")}</div>
       <p>${esc(item.lesson)}</p><p class="hint">السبب الجذري: ${esc(item.root_cause || "غير محدد")}</p>
-      <button class="primary" data-lesson-center-approval="${Number(item.id)}">اعتماد الدرس</button>
+      <button class="primary" data-lesson-center-approval="${Number(item.id)}" data-lesson-sha="${esc(item.content_sha256)}">اعتماد الدرس</button>
     </article>`).join("");
     panel.innerHTML =
       (genericHtml ? '<h4>طلبات الإجراءات العامة</h4>' + genericHtml : '') +
@@ -1956,7 +1956,9 @@ $("approvalCenterList")?.addEventListener("click", async event => {
   if(lessonButton){
     if(!confirm("اعتماد هذا الدرس المؤسسي وإتاحته كسياق للمكاتب؟")) return;
     try{
-      await api("/api/learning/lessons/" + Number(lessonButton.dataset.lessonCenterApproval) + "/approve", {method:"POST", body:"{}"});
+      await api("/api/learning/lessons/" + Number(lessonButton.dataset.lessonCenterApproval) + "/approve", {
+        method:"POST", body:JSON.stringify({content_sha256:lessonButton.dataset.lessonSha})
+      });
       notify("تم اعتماد الدرس المؤسسي.");
       await loadApprovalCenter();
     }catch(error){ notify(error.message); }

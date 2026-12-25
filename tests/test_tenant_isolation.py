@@ -561,3 +561,24 @@ def test_wallet_topups_are_bound_to_authenticated_tenant(tenant_environment, tmp
     assert all(row["tenant_id"] == tenant_b["tenant_id"] for row in tenant_b_rows)
     refreshed_b = client_b.get("/api/wallet/topup-requests", headers=headers_b).get_json()["requests"]
     assert {row["request_id"] for row in refreshed_b} == {"wallet-b-existing"}
+
+def test_request_tenant_context_fails_closed_instead_of_falling_back_to_legacy():
+    from flask import session
+    from werkzeug.exceptions import Forbidden
+
+    with mintora_app.app.test_request_context("/api/tasks"):
+        with pytest.raises(Forbidden):
+            mintora_app.current_tenant_db_path()
+
+        session["tenant_id"] = "../outside"
+        session["tenant_role"] = "owner"
+        with pytest.raises(Forbidden):
+            mintora_app.current_tenant_db_path()
+
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "owner"
+        with pytest.raises(Forbidden):
+            mintora_app.current_tenant_db_path()
+
+        session["tenant_role"] = "superadmin"
+        assert mintora_app.current_tenant_db_path() == mintora_app.DB_PATH

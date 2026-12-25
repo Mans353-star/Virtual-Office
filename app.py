@@ -5933,8 +5933,10 @@ def quote_image_generation():
         if model in (policy.get("affected_models") or []) and Decimal(str(policy.get("service_margin_percent") or "0")) != Decimal("20"):
             return jsonify(error="هامش إنشاء الصور المعتمد يجب أن يكون 20% قبل تفعيل هذا الموديل."), 409
         rate_card = load_rate_card()
+        estimated_output_tokens = {"1K": 1120, "2K": 1680, "4K": 2520}.get(resolution, 1120)
         provider_estimate = Decimal(str(item["estimated_cost_usd"]))
         if provider == "gemini":
+            provider_estimate = Decimal(estimated_output_tokens) * Decimal("60") / Decimal("1000000")
             provider_estimate += Decimal(max(1, len(prompt) // 4)) * Decimal("0.50") / Decimal("1000000")
         # 2x reserve protects against provider endpoint routing differences; final charge uses actual cost.
         estimated_units = _image_cost_to_wallet_units(provider_estimate, policy, rate_card, model)
@@ -5960,6 +5962,7 @@ def quote_image_generation():
             "aspect_ratio": aspect_ratio, "supports_aspect_ratio": bool(item.get("supports_aspect_ratio", True)),
             "supports_resolution": bool(item.get("resolutions")), "provider_estimate_usd": str(provider_estimate),
             "estimated_units": estimated_units, "reserve_units": reserve_units,
+            "estimated_output_tokens": estimated_output_tokens,
             "policy_version_id": str(policy.get("policy_version_id") or f"wallet-policy-v{int(policy.get('version') or 0)}"),
             "rate_version": str(rate_card.get("version") or "unknown"),
             "rate_card_sha256": _rate_card_digest(rate_card),
@@ -6016,6 +6019,7 @@ def generate_image():
         item = _resolve_image_model(quote["provider"], quote["model"])
         current_estimate = Decimal(str(item["estimated_cost_usd"]))
         if quote["provider"] == "gemini":
+            current_estimate = Decimal(quote.get("estimated_output_tokens") or 1120) * Decimal("60") / Decimal("1000000")
             current_estimate += Decimal(max(1, len(quote["prompt"]) // 4)) * Decimal("0.50") / Decimal("1000000")
         if current_estimate != Decimal(quote["provider_estimate_usd"]):
             session.pop("image_generation_quote", None)
@@ -6032,7 +6036,7 @@ def generate_image():
             provider=quote["provider"], model=quote["model"],
             estimated_units=quote["reserve_units"],
             estimated_input_tokens=max(1, len(quote["prompt"]) // 4),
-            estimated_output_tokens=1120,
+            estimated_output_tokens=quote.get("estimated_output_tokens", 1120),
             policy_version_id=quote["policy_version_id"],
             rate_version=quote["rate_version"], quote_sha256=quote_sha,
             requester_id=user_id,
@@ -6060,11 +6064,11 @@ def generate_image():
 
         from image_generation import generate_gemini_image, generate_openrouter_image
         if quote["provider"] == "gemini":
-            image_bytes, media_type, actual_cost, provider_request_id = generate_gemini_image(
+            image_bytes, media_type, actual_cost, provider_request_id, provider_input_tokens, provider_output_tokens = generate_gemini_image(
                 quote["prompt"], resolution=quote["resolution"], aspect_ratio=quote["aspect_ratio"],
             )
         else:
-            image_bytes, media_type, actual_cost, provider_request_id = generate_openrouter_image(
+            image_bytes, media_type, actual_cost, provider_request_id, provider_input_tokens, provider_output_tokens = generate_openrouter_image(
                 quote["model"], quote["prompt"], resolution=quote["resolution"],
                 aspect_ratio=quote["aspect_ratio"],
                 supports_resolution=quote.get("supports_resolution", False),
@@ -6098,8 +6102,9 @@ def generate_image():
         record_platform_usage(
             PLATFORM_USAGE_DB_PATH, tenant_id=tenant_id, task_id=quote["task_id"],
             agent_role="image_generation", provider=quote["provider"], model=quote["model"],
-            input_units=max(1, len(quote["prompt"]) // 4), output_units=1120,
-            total_units=max(1, len(quote["prompt"]) // 4) + 1120,
+            input_units=provider_input_tokens or max(1, len(quote["prompt"]) // 4),
+            output_units=provider_output_tokens or quote.get("estimated_output_tokens", 1120),
+            total_units=(provider_input_tokens or max(1, len(quote["prompt"]) // 4)) + (provider_output_tokens or quote.get("estimated_output_tokens", 1120)),
             provider_request_id=provider_request_id or None, event_id=str(uuid.uuid4()),
             estimated_cost=str(actual_cost), currency="USD",
             provider_input_cost_usd=None, provider_output_cost_usd=str(actual_cost),

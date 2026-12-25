@@ -125,7 +125,7 @@ def create_brain_entry(conn, *, kind, title, content, created_by, tags=None, sou
         """INSERT INTO company_brain_entries
            (entry_id,kind,title,content,tags_json,source_ref,status,version,content_sha256,
             created_by,created_at,updated_at)
-           VALUES(?,?,?,?,?,'pending',1,?,?,?,?,?)""".replace("?,?,?,?,?,'pending',1,?,?,?,?,?", "?,?,?,?,?,'pending',1,?,?,?,?"),
+           VALUES(?,?,?,?,?,?,'pending',1,?,?,?,?)""",
         (entry_id, kind, title, content, _canonical(tags), source_ref, _digest(payload), actor, now, now),
     )
     _event(conn, "brain_entry", entry_id, "created_pending", actor, "submitter", {"sha256": _digest(payload)})

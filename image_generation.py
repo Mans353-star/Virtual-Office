@@ -85,6 +85,7 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
         },
         "free": False,
         "supports_aspect_ratio": True,
+        "aspect_ratios": ["1:1", "16:9", "9:16", "4:3", "3:4"],
         "resolutions": ["1K", "2K", "4K"],
         "pricing_source": "Google published token pricing; 1K output estimate",
     }]
@@ -136,6 +137,7 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
             continue
         resolution_values = ["1K"] if "1K" in all_resolution_values else []
         supports_aspect_ratio = "aspect_ratio" in supported
+        aspect_ratio_values = (supported.get("aspect_ratio") or {}).get("values") or []
         rows.append({
             "provider": "openrouter",
             "model": model_id,
@@ -143,6 +145,7 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
             "estimated_cost_usd": str(price.quantize(Decimal("0.00000001"))),
             "free": model_id.endswith(":free") and price == 0,
             "supports_aspect_ratio": supports_aspect_ratio,
+            "aspect_ratios": list(aspect_ratio_values),
             "resolutions": list(resolution_values),
             "pricing_source": "OpenRouter live per-endpoint output-image price",
         })

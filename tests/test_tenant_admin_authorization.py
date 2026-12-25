@@ -1,6 +1,7 @@
 """Role-based authorization tests for tenant administration endpoints."""
 import app as mintora_app
 import mintora_security
+import mintora_tenants
 import pytest
 
 
@@ -12,6 +13,9 @@ def api_client(tmp_path, monkeypatch):
         "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
         "UPLOAD_DIR": mintora_app.UPLOAD_DIR,
         "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
+        "TENANT_DATA_DIR": mintora_app.TENANT_DATA_DIR,
+        "TENANT_REGISTRY_PATH": mintora_app.TENANT_REGISTRY_PATH,
+        "PLATFORM_ADMIN_DB_PATH": mintora_app.PLATFORM_ADMIN_DB_PATH,
     }
     previous_rate_db = mintora_security.RATE_LIMIT_DB
     monkeypatch.setattr(mintora_security, "RATE_LIMIT_DB", str(tmp_path / "rate-limits.sqlite3"))
@@ -19,7 +23,12 @@ def api_client(tmp_path, monkeypatch):
     mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
     mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
     mintora_app.OUTPUT_DIR = str(tmp_path / "outputs")
+    mintora_app.TENANT_DATA_DIR = str(tmp_path / "tenants")
+    mintora_app.TENANT_REGISTRY_PATH = str(tmp_path / "registry.sqlite3")
+    mintora_app.PLATFORM_ADMIN_DB_PATH = str(tmp_path / "platform-admin.sqlite3")
     mintora_app.app.config["TESTING"] = False
+    mintora_tenants.init_registry(mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR)
+    mintora_app.init_platform_admin_db(mintora_app.PLATFORM_ADMIN_DB_PATH)
     mintora_app.init_db()
     with mintora_app.app.test_client() as client:
         yield client
@@ -27,6 +36,21 @@ def api_client(tmp_path, monkeypatch):
     mintora_app.app.config["TESTING"] = previous_testing
     for name, value in previous_paths.items():
         setattr(mintora_app, name, value)
+
+
+def test_platform_directory_is_platform_admin_only_and_omits_credentials(api_client):
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    denied = api_client.get("/api/admin/directory", headers=headers)
+    assert denied.status_code == 403
+
+    set_role(api_client, "superadmin")
+    allowed = api_client.get("/api/admin/directory", headers=headers)
+    assert allowed.status_code == 200, allowed.get_json()
+    payload = allowed.get_json()
+    assert "tenants" in payload
+    assert all("password_hash" not in user for tenant in payload["tenants"] for user in tenant["users"])
+    assert api_client.get("/api/admin/audit", headers=headers).status_code == 200
 
 
 def set_role(client, role):

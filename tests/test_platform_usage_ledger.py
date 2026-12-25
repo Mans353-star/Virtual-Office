@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from platform_usage_ledger import create_month_archive, month_summary, record_usage
+from platform_usage_ledger import create_month_archive, month_summary, record_usage, usage_trends
 
 
 def _record(path, **overrides):
@@ -113,3 +113,37 @@ def test_provider_usage_event_pins_policy_version(tmp_path):
             ("policy-event-1",),
         ).fetchone()
     assert row[0] == "wallet-policy-v7-immutable"
+
+
+
+def test_usage_trends_split_platform_from_customer_totals_and_exclude_simulation(tmp_path):
+    path = tmp_path / "usage-trends.sqlite3"
+    _record(path, event_id="platform-1", tenant_id="legacy",
+            occurred_at="2026-12-05T08:00:00+00:00", input_units=10,
+            output_units=4, total_units=14, estimated_cost=0.02)
+    _record(path, event_id="customer-a-1", tenant_id="tenant-a",
+            occurred_at="2026-12-05T09:00:00+00:00", input_units=100,
+            output_units=40, total_units=140, estimated_cost=0.10)
+    _record(path, event_id="customer-a-2", tenant_id="tenant-a",
+            occurred_at="2026-12-06T09:00:00+00:00", input_units=50,
+            output_units=20, total_units=70, estimated_cost=None)
+    _record(path, event_id="customer-b-1", tenant_id="tenant-b",
+            occurred_at="2026-01-02T09:00:00+00:00", input_units=7,
+            output_units=3, total_units=10, estimated_cost=0.01)
+    _record(path, event_id="simulated-1", tenant_id="tenant-a",
+            occurred_at="2026-12-05T10:00:00+00:00", usage_source="simulated",
+            input_units=999, output_units=999, total_units=1998)
+
+    result = usage_trends(path, "2026-12")
+    assert len(result["daily"]) == 31
+    assert len(result["monthly"]) == 12
+    dec5 = next(row for row in result["daily"] if row["period"] == "2026-12-05")
+    assert dec5["platform_total_units"] == 14
+    assert dec5["customers_total_units"] == 140
+    assert sum(row["customers_total_units"] for row in result["monthly"]) == 210
+    customers = {row["tenant_id"]: row for row in result["customers"]}
+    assert set(customers) == {"tenant-a"}
+    assert customers["tenant-a"]["input_units"] == 150
+    assert customers["tenant-a"]["output_units"] == 60
+    assert customers["tenant-a"]["estimated_cost"] == pytest.approx(0.10)
+    assert customers["tenant-a"]["unpriced_cost_calls"] == 1

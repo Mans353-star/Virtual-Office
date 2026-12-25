@@ -115,14 +115,17 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
         price = _image_endpoint_price(endpoint_data)
         if price is None:
             continue
+        supported = item.get("supported_parameters") or {}
+        resolution_values = (supported.get("resolution") or {}).get("values") or []
+        supports_aspect_ratio = "aspect_ratio" in supported
         rows.append({
             "provider": "openrouter",
             "model": model_id,
             "label": str(item.get("name") or model_id)[:240],
             "estimated_cost_usd": str(price.quantize(Decimal("0.00000001"))),
             "free": model_id.endswith(":free") and price == 0,
-            "supports_aspect_ratio": "aspect_ratio" in (item.get("supported_parameters") or {}),
-            "resolutions": list((item.get("supported_parameters") or {}).get("resolution", {}).get("values") or []),
+            "supports_aspect_ratio": supports_aspect_ratio,
+            "resolutions": list(resolution_values),
             "pricing_source": "OpenRouter live per-endpoint output-image price",
         })
     rows.sort(key=lambda x: (x["provider"] != "openrouter", Decimal(x["estimated_cost_usd"]), x["label"].casefold()))
@@ -132,7 +135,7 @@ def fetch_image_models(*, force_refresh=False, opener=None, now=None):
     return [dict(item) for item in rows]
 
 
-def generate_openrouter_image(model, prompt, *, resolution="1K", aspect_ratio="1:1", opener=None):
+def generate_openrouter_image(model, prompt, *, resolution="1K", aspect_ratio="1:1", supports_resolution=True, supports_aspect_ratio=True, opener=None):
     import os
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not key:
@@ -141,11 +144,13 @@ def generate_openrouter_image(model, prompt, *, resolution="1K", aspect_ratio="1
         "model": model,
         "prompt": prompt,
         "n": 1,
-        "resolution": resolution,
-        "aspect_ratio": aspect_ratio,
         "response_format": "b64_json",
         "provider": {"sort": "price"},
     }
+    if supports_resolution:
+        payload["resolution"] = resolution
+    if supports_aspect_ratio:
+        payload["aspect_ratio"] = aspect_ratio
     result = _request_json(
         OPENROUTER_BASE + "/images",
         method="POST",

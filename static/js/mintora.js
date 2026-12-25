@@ -24,7 +24,7 @@
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
 let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
-let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
+let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, walletPolicyData = null, openrouterCatalogData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
@@ -57,6 +57,8 @@ function applyRoleUi(){
   const owner = canApproveSensitive();
   const usageButton = $("platformUsageNav");
   if(usageButton) usageButton.classList.toggle("hidden", !isPlatformAdmin());
+  const platformAdminButton = $("platformAdminNav");
+  if(platformAdminButton) platformAdminButton.classList.toggle("hidden", !isPlatformAdmin());
   const reviewsButton = document.querySelector("[data-page='reviews']");
   if(reviewsButton) reviewsButton.classList.toggle("hidden", !admin);
   const hrButton = document.querySelector("[data-page='hr']");
@@ -183,6 +185,16 @@ async function loadAll(){
     files = fl;
     skills = sk.skills;
     platformUsageData = usage;
+    if(platformAdminAccess){
+      try{
+        platformDirectoryData = await api("/api/admin/directory");
+      }catch(directoryError){
+        platformDirectoryData = null;
+        notify("تعذر تحديث دليل المنصة: " + directoryError.message);
+      }
+    }else{
+      platformDirectoryData = null;
+    }
     walletPolicyData = walletPolicy;
   }catch(e){
     notify("تعذر تحميل البيانات من السيرفر: " + e.message);
@@ -364,6 +376,49 @@ function renderWallet(){
   $("walletContacts").innerHTML = contacts.join("") || '<span class="wallet-demo-label">قنوات الدعم لم تُضبط بعد.</span>';
 }
 
+function renderPlatformDirectory(){
+  const stats = $("platformDirectoryStats");
+  const panel = $("platformDirectoryList");
+  if(!stats || !panel || !isPlatformAdmin()) return;
+  if(!platformDirectoryData){
+    stats.innerHTML = '<div class="empty">تعذر تحميل دليل المنصة. اضغط تحديث للمحاولة مرة أخرى.</div>';
+    panel.innerHTML = "";
+    return;
+  }
+  const tenants = platformDirectoryData.tenants || [];
+  const customers = tenants.filter(item => item.tenant_id !== "legacy");
+  const users = Number(platformDirectoryData.user_count || 0);
+  const offices = Number(platformDirectoryData.office_count || 0);
+  stats.innerHTML = `
+    <div class="usage-total"><span>مساحات العملاء</span><strong>${customers.length.toLocaleString("en-US")}</strong></div>
+    <div class="usage-total"><span>حسابات المستخدمين</span><strong>${users.toLocaleString("en-US")}</strong></div>
+    <div class="usage-total"><span>المكاتب المسجلة</span><strong>${offices.toLocaleString("en-US")}</strong></div>`;
+  panel.innerHTML = tenants.map(tenant => {
+    const id = String(tenant.tenant_id || "");
+    const isPlatform = id === "legacy";
+    const tenantUsers = tenant.users || [];
+    const tenantOffices = tenant.offices || [];
+    const status = String(tenant.status || "unknown");
+    const nextStatus = status === "active" ? "suspended" : "active";
+    return `<article class="dcard mt-10">
+      <div class="toolbar toolbar--responsive">
+        <div><h3>${esc(tenant.name || id)} ${isPlatform ? '<span class="pill on">إدارة المنصة</span>' : ""}</h3>
+          <div class="hint" dir="ltr">${esc(id)}</div>
+          <div class="pct">الحالة: ${status === "active" ? "نشط" : status === "suspended" ? "موقوف" : esc(status)} | المستخدمون: ${Number(tenant.user_count || tenantUsers.length).toLocaleString("en-US")} | المكاتب: ${Number(tenant.office_count || tenantOffices.length).toLocaleString("en-US")}</div>
+          <div class="pct">تاريخ الإنشاء: ${esc(tenant.created_at || "—")} | التجربة: ${esc(tenant.trial_status || "غير محدد")} | تنتهي: ${esc(tenant.trial_expires_at || "—")} | أول اشتراك مدفوع: ${esc(tenant.first_paid_at || "—")}</div>
+        </div>
+        ${!isPlatform ? `<button class="${nextStatus === "suspended" ? "danger" : "secondary"}" type="button" data-platform-tenant-status="${esc(id)}" data-next-status="${nextStatus}">${nextStatus === "suspended" ? "إيقاف الحساب" : "إعادة تفعيل الحساب"}</button>` : ""}
+      </div>
+      <details class="mt-8"><summary class="pct cursor-pointer">المستخدمون (${tenantUsers.length})</summary>
+        ${tenantUsers.length ? tenantUsers.map(user => `<div class="pct row row--spread-wrap"><span>${esc(user.email)} — ${esc(user.role)}</span><span class="pill">${esc(user.status)}</span></div>`).join("") : '<div class="empty">لا توجد حسابات مستخدمين مسجلة.</div>'}
+      </details>
+      <details class="mt-8"><summary class="pct cursor-pointer">المكاتب (${tenantOffices.length})</summary>
+        ${tenantOffices.length ? tenantOffices.map(office => `<div class="pct"><strong>${esc(office.specialty)}</strong> <span class="hint" dir="ltr">${esc(office.slug)}</span><div class="hint" dir="ltr">${esc(office.provider || "—")} / ${esc(office.model || "—")}</div></div>`).join("") : '<div class="empty">لا توجد مكاتب مسجلة في هذه المساحة.</div>'}
+      </details>
+    </article>`;
+  }).join("") || '<div class="empty">لا توجد حسابات مسجلة حتى الآن.</div>';
+}
+
 function renderPlatformUsage(){
   const panel = $("platformUsageSummary");
   if(!panel || !isPlatformAdmin()) return;
@@ -500,6 +555,7 @@ function renderAll(){
   renderWalletPolicy();
   renderOpenRouterCatalog();
   renderPlatformUsage();
+  renderPlatformDirectory();
   renderOffices();
   renderTasks();
   renderResults();
@@ -1214,6 +1270,41 @@ if($("walletAdminReservations")) $("walletAdminReservations").addEventListener("
   }catch(error){ notify(error.message); }
 });
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
+if($("platformDirectoryRefreshBtn")) $("platformDirectoryRefreshBtn").addEventListener("click", async () => {
+  try{ platformDirectoryData = await api("/api/admin/directory"); renderPlatformDirectory(); notify("اتحدّث دليل المنصة."); }
+  catch(error){ notify(error.message); }
+});
+if($("platformDirectoryList")) $("platformDirectoryList").addEventListener("click", async event => {
+  const button = event.target.closest("[data-platform-tenant-status]");
+  if(!button) return;
+  const tenantId = button.dataset.platformTenantStatus;
+  const status = button.dataset.nextStatus;
+  const label = status === "suspended" ? "إيقاف حساب العميل" : "إعادة تفعيل حساب العميل";
+  if(!window.confirm(label + "؟ سيتم إبطال جلسات المستخدمين الحالية.")) return;
+  try{
+    await api("/api/admin/tenants/" + encodeURIComponent(tenantId) + "/status", {
+      method:"PATCH", body:JSON.stringify({status}),
+    });
+    notify(status === "suspended" ? "تم إيقاف مساحة العميل." : "تمت إعادة تفعيل مساحة العميل.");
+    await loadAll();
+  }catch(error){ notify(error.message); }
+});
+if($("platformTenantCreateForm")) $("platformTenantCreateForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if(!isPlatformAdmin()) return;
+  const name = $("platformTenantName").value.trim();
+  const email = $("platformTenantEmail").value.trim();
+  const password = $("platformTenantPassword").value;
+  if(password.length < 12){ notify("كلمة المرور لازم تكون 12 حرفًا على الأقل."); return; }
+  try{
+    await api("/api/admin/tenants", {
+      method:"POST", body:JSON.stringify({name,email,password}),
+    });
+    $("platformTenantCreateForm").reset();
+    notify("تم إنشاء مساحة العميل العادية بنجاح.");
+    await loadAll();
+  }catch(error){ notify(error.message); }
+});
 if($("usageRefreshBtn")) $("usageRefreshBtn").addEventListener("click", async () => { try { platformUsageData = await api("/api/admin/usage/summary?month=" + encodeURIComponent($("usageMonth").value)); renderPlatformUsage(); } catch(error) { notify(error.message); } });
 if($("usageMonth")) $("usageMonth").addEventListener("change", () => { const month = encodeURIComponent($("usageMonth").value); if($("usageArchiveLink")) $("usageArchiveLink").href = "/api/admin/usage/monthly-export?month=" + month; if($("complianceArchiveLink")) $("complianceArchiveLink").href = "/api/admin/compliance/monthly-export?month=" + month; });
 $("refreshBtn").addEventListener("click", loadAll);

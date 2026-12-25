@@ -256,8 +256,10 @@ def usage_trends(path, month):
             """SELECT tenant_id, SUM(input_units) AS input_units,
                       SUM(output_units) AS output_units,
                       SUM(estimated_cost) AS estimated_cost,
+                      SUM(mintora_total_units) AS mintora_total_units,
                       COUNT(*) AS call_count,
-                      SUM(CASE WHEN estimated_cost IS NULL THEN 1 ELSE 0 END) AS unpriced_cost_calls
+                      SUM(CASE WHEN estimated_cost IS NULL THEN 1 ELSE 0 END) AS unpriced_cost_calls,
+                      SUM(CASE WHEN mintora_total_units IS NULL THEN 1 ELSE 0 END) AS unpriced_mintora_calls
                FROM provider_usage_events
                WHERE occurred_at >= ? AND occurred_at < ?
                  AND usage_source='provider_reported' AND tenant_id!='legacy'

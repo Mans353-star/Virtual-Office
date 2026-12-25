@@ -55,3 +55,14 @@ def test_wallet_office_frontend_uses_server_review_and_stays_inside_wallet_page(
     assert "officeReview.ledger_review?.provider_reported_debits_units" in js
     assert "officeReview.ledger_review?.available_units" in js
     assert "automatic_model_switch" not in js
+
+
+
+def test_platform_directory_exposes_reversible_office_subscription_controls():
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    assert "data-platform-office-subscription" in js
+    assert "إلغاء الاشتراك" in js
+    assert "إعادة التفعيل" in js
+    assert "/subscription" in js
+    assert "الخط ثابت عند الصفر" in js
+    assert "Math.max(1,...values)" in js

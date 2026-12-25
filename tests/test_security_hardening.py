@@ -28,6 +28,7 @@ def secured_client(tmp_path):
         "OFFICES_CONFIG": mintora_app.OFFICES_CONFIG,
         "UPLOAD_DIR": mintora_app.UPLOAD_DIR,
         "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
+        "PLATFORM_ADMIN_DB_PATH": mintora_app.PLATFORM_ADMIN_DB_PATH,
         "SECRET_KEY": mintora_app.app.config.get("SECRET_KEY"),
         "ADMIN_USERNAME": mintora_app.app.config.get("ADMIN_USERNAME"),
         "ADMIN_PASSWORD_HASH": mintora_app.app.config.get("ADMIN_PASSWORD_HASH"),
@@ -39,12 +40,14 @@ def secured_client(tmp_path):
     mintora_app.OFFICES_CONFIG = str(tmp_path / "offices.json")
     mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
     mintora_app.OUTPUT_DIR = str(tmp_path / "outputs")
+    mintora_app.PLATFORM_ADMIN_DB_PATH = str(tmp_path / "platform-admin.sqlite3")
     mintora_app.app.config.update(
         SECRET_KEY="security-test-session-secret",
         ADMIN_USERNAME="admin",
         ADMIN_PASSWORD_HASH=generate_password_hash("security-test-password"),
         TESTING=False,
     )
+    mintora_app.init_platform_admin_db(mintora_app.PLATFORM_ADMIN_DB_PATH, "admin", mintora_app.app.config["ADMIN_PASSWORD_HASH"])
     mintora_app.init_db()
     with mintora_app.app.test_client() as client:
         response = client.post(
@@ -60,6 +63,7 @@ def secured_client(tmp_path):
     mintora_app.OFFICES_CONFIG = old["OFFICES_CONFIG"]
     mintora_app.UPLOAD_DIR = old["UPLOAD_DIR"]
     mintora_app.OUTPUT_DIR = old["OUTPUT_DIR"]
+    mintora_app.PLATFORM_ADMIN_DB_PATH = old["PLATFORM_ADMIN_DB_PATH"]
     for key in ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING"):
         mintora_app.app.config[key] = old[key]
 

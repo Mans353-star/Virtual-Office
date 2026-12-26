@@ -371,7 +371,7 @@ def assign_role(
             """INSERT INTO audit_logs
                (actor_user_id,event_type,action,resource_type,resource_id,outcome,
                 organization_id,location_id,department_id,created_at)
-               VALUES(?,'authorization','role_assigned','user',?,'success',?,?,?,?,?)""",
+               VALUES(?,'authorization','role_assigned','user',?,'success',?,?,?,?)""",
             (assigned_by, user_id, *supplied, stamp),
         )
         return role_id

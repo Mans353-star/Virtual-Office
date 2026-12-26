@@ -3271,7 +3271,7 @@ def wallet_admin_reconciliation():
                 "unpriced_groups": 0,
             })
             aggregate["provider_reported_calls"] += int(item.get("call_count") or 0)
-            if item.get("pricing_status") == "priced":
+            if item.get("pricing_status") in ("priced", "priced_image"):
                 aggregate["provider_reported_units"] += int(item.get("mintora_total_units") or 0)
             else:
                 aggregate["unpriced_groups"] += 1

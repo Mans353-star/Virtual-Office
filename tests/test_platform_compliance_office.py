@@ -3,17 +3,20 @@ import json
 import app as mintora_app
 
 
+from security_test_helpers import set_platform_admin_session
 def _login_as(client, role, tenant=None):
+    if tenant is None and role == "superadmin":
+        return set_platform_admin_session(client, mintora_app, "test-csrf")
     with client.session_transaction() as session:
+        session.clear()
         session["mintora_authenticated"] = True
         session["mintora_csrf"] = "test-csrf"
-        session["tenant_id"] = tenant["tenant_id"] if tenant else "legacy"
+        session["tenant_id"] = tenant["tenant_id"]
         session["tenant_role"] = role
-        session["tenant_email"] = (tenant["email"] if tenant else role + "@mintora.invalid")
-        if tenant:
-            session["tenant_user_id"] = tenant["user_id"]
-            session["tenant_token_version"] = 0
-            session["tenant_name"] = tenant["name"]
+        session["tenant_email"] = tenant["email"]
+        session["tenant_user_id"] = tenant["user_id"]
+        session["tenant_token_version"] = 0
+        session["tenant_name"] = tenant["name"]
 
 
 def test_internal_compliance_office_is_visible_only_to_platform_superadmin(tmp_path, monkeypatch):
@@ -55,8 +58,13 @@ def test_internal_compliance_office_is_visible_only_to_platform_superadmin(tmp_p
 
 def test_only_platform_superadmin_can_read_or_export_platform_usage(tmp_path, monkeypatch):
     monkeypatch.setattr(mintora_app, "PLATFORM_USAGE_DB_PATH", str(tmp_path / "platform-usage.sqlite3"))
+    tenant = mintora_tenants.provision_tenant(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR,
+        "Compliance owner", "compliance-owner-2@example.test", "Compliance-Owner-Password-2",
+    )
+    mintora_app.init_db(tenant["db_path"])
     with mintora_app.app.test_client() as client:
-        _login_as(client, "owner")
+        _login_as(client, "owner", tenant)
         assert client.get("/api/admin/usage/summary?month=2026-12").status_code == 403
         assert client.get("/api/admin/usage/monthly-export?month=2026-12").status_code == 403
 

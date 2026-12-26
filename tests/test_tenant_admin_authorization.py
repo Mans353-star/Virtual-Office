@@ -574,3 +574,50 @@ def test_office_factory_requires_explicit_approval_confirmation(api_client):
         headers=headers,
     )
     assert approved.status_code == 201
+
+
+def test_office_factory_sandbox_endpoint_runs_all_seven_roles_without_external_calls(api_client, monkeypatch):
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_id": "sandbox_api_test",
+            "office_title": "مكتب اختبار Sandbox",
+            "purpose": "اختبار مخرجات الأدوار قبل الاعتماد.",
+            "task_types": ["تحليل الطلب", "تنفيذ المهمة", "مراجعة الجودة"],
+            "boundaries": ["لا ترسل رسائل خارجية.", "لا تنفذ عمليات مالية."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    draft_id = created.get_json()["draft_id"]
+    response = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/sandbox-test",
+        json={},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.get_json()
+    report = response.get_json()["report"]
+    assert report["passed"] is True
+    assert report["passed_roles"] == 7
+    assert report["external_calls"] == 0
+    assert report["side_effects"] == 0
+    with mintora_app.db() as conn:
+        status = conn.execute(
+            "SELECT status FROM office_factory_drafts WHERE id=?",
+            (draft_id,),
+        ).fetchone()["status"]
+    assert status == "draft"
+
+
+def test_office_factory_sandbox_endpoint_is_hidden_outside_sandbox(api_client, monkeypatch):
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", False)
+    set_role(api_client, "owner")
+    response = api_client.post(
+        "/api/office-factory/drafts/1/sandbox-test",
+        json={},
+        headers={"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"},
+    )
+    assert response.status_code == 404

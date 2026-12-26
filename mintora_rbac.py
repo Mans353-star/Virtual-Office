@@ -148,6 +148,31 @@ def init_rbac_db(path: str) -> None:
                 FOREIGN KEY(assigned_by) REFERENCES users(id) ON DELETE SET NULL
             );
 
+            CREATE TABLE IF NOT EXISTS legacy_identity_links (
+                id TEXT PRIMARY KEY,
+                legacy_tenant_id TEXT NOT NULL,
+                legacy_user_id TEXT NOT NULL,
+                legacy_token_version INTEGER NOT NULL CHECK(legacy_token_version >= 0),
+                rbac_user_id TEXT NOT NULL UNIQUE,
+                role_key TEXT NOT NULL CHECK(role_key IN
+                    ('organization_admin','location_manager','client_worker')),
+                organization_id TEXT NOT NULL,
+                location_id TEXT,
+                department_id TEXT,
+                linked_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(legacy_tenant_id, legacy_user_id),
+                FOREIGN KEY(rbac_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+                FOREIGN KEY(organization_id) REFERENCES organizations(id) ON DELETE RESTRICT,
+                FOREIGN KEY(location_id, organization_id)
+                    REFERENCES locations(id, organization_id) ON DELETE RESTRICT,
+                FOREIGN KEY(department_id, organization_id, location_id)
+                    REFERENCES departments(id, organization_id, location_id) ON DELETE RESTRICT,
+                FOREIGN KEY(linked_by) REFERENCES users(id) ON DELETE RESTRICT
+            );
+            CREATE INDEX IF NOT EXISTS idx_legacy_identity_links_rbac_user
+                ON legacy_identity_links(rbac_user_id);
+
             CREATE TABLE IF NOT EXISTS audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 actor_user_id TEXT,

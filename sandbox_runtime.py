@@ -96,9 +96,20 @@ def seed_sandbox_workspace(registry_path, data_dir, initialize_tenant_db, enviro
     manager_email = "manager@mintora.invalid"
     hr_email = "hr@mintora.invalid"
     client_email = "client@mintora.invalid"
-    manager_password = env.get("MINTORA_SANDBOX_MANAGER_PASSWORD") or "MintoraSandbox-Admin-2026!"
-    hr_password = env.get("MINTORA_SANDBOX_HR_PASSWORD") or "MintoraSandbox-HR-2026!"
-    client_password = env.get("MINTORA_SANDBOX_CLIENT_PASSWORD") or "MintoraSandbox-Client-2026!"
+    passwords = {
+        "manager": str(env.get("MINTORA_SANDBOX_MANAGER_PASSWORD") or ""),
+        "hr": str(env.get("MINTORA_SANDBOX_HR_PASSWORD") or ""),
+        "client": str(env.get("MINTORA_SANDBOX_CLIENT_PASSWORD") or ""),
+    }
+    if any(len(value) < 20 for value in passwords.values()):
+        raise RuntimeError(
+            "Sandbox account creation requires three explicit passwords of at least 20 characters."
+        )
+    if len(set(passwords.values())) != len(passwords):
+        raise RuntimeError("Sandbox account passwords must be unique.")
+    manager_password = passwords["manager"]
+    hr_password = passwords["hr"]
+    client_password = passwords["client"]
     init_registry(registry_path, data_dir)
     tenant = provision_tenant(
         registry_path, data_dir, "Mintora Ephemeral Sandbox",

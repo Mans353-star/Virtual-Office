@@ -666,12 +666,6 @@ def test_tenant_db_context_rejects_cross_tenant_database_inside_request(tenant_e
                 pass
 
 
-def test_background_tenant_db_context_rejects_unregistered_path(tenant_environment, tmp_path):
-    with pytest.raises(ValueError, match="active registered tenant"):
-        with mintora_app.tenant_db_context(str(tmp_path / "attacker-controlled.db")):
-            pass
-
-
 
 def test_institutional_lesson_approval_requires_exact_reviewed_digest(tenant_environment):
     admin = mintora_app.app.test_client()

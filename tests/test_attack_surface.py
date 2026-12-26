@@ -134,3 +134,29 @@ def test_all_registered_state_changing_api_methods_require_csrf(api_client):
                 f"(registered as {rule.rule}) returned {response.status_code}, "
                 "expected 403"
             )
+
+
+def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(api_client, monkeypatch):
+    """A valid legacy tenant login is not proof of org/location/department scope."""
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        mintora_app, "resolve_tenant_db_path",
+        lambda *args, **kwargs: "/tmp/registered-legacy-tenant-test/office.db",
+    )
+    with api_client.session_transaction() as sess:
+        sess.update({
+            "mintora_authenticated": True,
+            "tenant_id": "a" * 32,
+            "tenant_user_id": "b" * 32,
+            "tenant_token_version": 0,
+            "tenant_role": "owner",
+            "tenant_email": "owner@example.test",
+        })
+
+    response = api_client.get("/api/tasks", headers=_HOST_HEADERS)
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "legacy_rbac_migration_required"
+
+    # Session introspection and logout are deliberately retained as recovery paths.
+    assert api_client.get("/api/auth/session", headers=_HOST_HEADERS).status_code == 200
+    assert api_client.post("/api/auth/logout", headers=_HOST_HEADERS).status_code == 200

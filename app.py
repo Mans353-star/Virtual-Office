@@ -4669,6 +4669,11 @@ def approve_hr_request(request_id):
 @app.route("/api/tasks", methods=["GET"])
 def list_tasks():
     desk = request.args.get("desk_id", type=int)
+    limit = request.args.get("limit", default=50, type=int)
+    limit = min(max(limit or 50, 1), 100)
+    before_id = request.args.get("before_id", type=int)
+    if before_id is not None and before_id <= 0:
+        return jsonify(error="مؤشر الصفحة غير صالح."), 400
     with db() as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS task_ai_settings (
@@ -4678,12 +4683,27 @@ def list_tasks():
                 created_at TEXT NOT NULL
             )"""
         )
-        if desk is None:
-            rows = conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
+        if desk is None and before_id is None:
+            rows = conn.execute(
+                "SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit + 1,)
+            ).fetchall()
+        elif desk is None:
+            rows = conn.execute(
+                "SELECT * FROM tasks WHERE id < ? ORDER BY id DESC LIMIT ?",
+                (before_id, limit + 1),
+            ).fetchall()
+        elif before_id is None:
+            rows = conn.execute(
+                "SELECT * FROM tasks WHERE desk_id=? ORDER BY id DESC LIMIT ?",
+                (desk, limit + 1),
+            ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM tasks WHERE desk_id=? ORDER BY id DESC", (desk,)
+                "SELECT * FROM tasks WHERE desk_id=? AND id < ? ORDER BY id DESC LIMIT ?",
+                (desk, before_id, limit + 1),
             ).fetchall()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
         items = []
         for row in rows:
             item = dict(row)
@@ -4700,7 +4720,10 @@ def list_tasks():
                         conn, item["id"], office,
                     )
             items.append(item)
-    return jsonify(tasks=items)
+    next_cursor = items[-1]["id"] if has_more and items else None
+    return jsonify(
+        tasks=items, has_more=has_more, next_cursor=next_cursor, limit=limit,
+    )
 
 
 # ===================== إعدادات التشغيل =====================

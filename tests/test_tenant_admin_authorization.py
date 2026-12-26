@@ -7,6 +7,7 @@ import mintora_tenants
 import pytest
 
 
+from security_test_helpers import set_platform_admin_session
 @pytest.fixture
 def api_client(tmp_path, monkeypatch):
     previous_testing = mintora_app.app.config.get("TESTING", False)
@@ -65,6 +66,8 @@ def test_platform_directory_is_platform_admin_only_and_omits_credentials(api_cli
 
 def set_role(client, role):
     tenant = getattr(client, "_mintora_test_tenant", None)
+    if role == "superadmin":
+        return set_platform_admin_session(client, mintora_app, "tenant-admin-csrf")
     with client.session_transaction(base_url="http://127.0.0.1") as current:
         current["mintora_authenticated"] = True
         current["tenant_id"] = tenant["tenant_id"] if tenant and role != "superadmin" else "legacy"

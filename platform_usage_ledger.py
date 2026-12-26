@@ -47,6 +47,7 @@ def init_usage_db(path):
                 """CREATE TABLE IF NOT EXISTS provider_usage_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_id TEXT NOT NULL UNIQUE,
+                    usage_event_id TEXT,
                     occurred_at TEXT NOT NULL,
                     tenant_id TEXT NOT NULL,
                     task_id INTEGER,
@@ -74,6 +75,7 @@ def init_usage_db(path):
             )
             existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(provider_usage_events)")}
             migrations = {
+                "usage_event_id": "TEXT",
                 "provider_input_cost_usd": "REAL",
                 "provider_output_cost_usd": "REAL",
                 "mintora_input_units": "INTEGER",
@@ -86,6 +88,7 @@ def init_usage_db(path):
             for column, column_type in migrations.items():
                 if column not in existing_columns:
                     conn.execute(f"ALTER TABLE provider_usage_events ADD COLUMN {column} {column_type}")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_usage_event_id_unique ON provider_usage_events(usage_event_id) WHERE usage_event_id IS NOT NULL")
             conn.execute(
                 """CREATE INDEX IF NOT EXISTS idx_provider_usage_month
                    ON provider_usage_events(occurred_at, provider, model, usage_unit)"""
@@ -114,7 +117,7 @@ def record_usage(
     occurred_at=None, estimated_cost=None, currency=None, event_id=None,
     provider_input_cost_usd=None, provider_output_cost_usd=None,
     mintora_input_units=None, mintora_output_units=None, mintora_total_units=None,
-    pricing_status=None, rate_version=None, policy_version_id="",
+    pricing_status=None, rate_version=None, policy_version_id="", usage_event_id=None,
 ):
     init_usage_db(path)
     values = [input_units, output_units, cached_units]
@@ -137,16 +140,19 @@ def record_usage(
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     stamp = occurred_at or now
     event_id = event_id or str(uuid.uuid4())
+    usage_event_id = str(usage_event_id or event_id).strip()
+    if not usage_event_id or len(usage_event_id) > 200:
+        raise ValueError("usage_event_id must be non-empty and length-limited")
     with _connect(path) as conn:
         cursor = conn.execute(
             """INSERT OR IGNORE INTO provider_usage_events
-               (event_id,occurred_at,tenant_id,task_id,agent_role,provider,model,usage_unit,
+               (event_id,usage_event_id,occurred_at,tenant_id,task_id,agent_role,provider,model,usage_unit,
                 input_units,output_units,cached_units,total_units,provider_request_id,
                 usage_source,estimated_cost,currency,provider_input_cost_usd,
                 provider_output_cost_usd,mintora_input_units,mintora_output_units,
                 mintora_total_units,pricing_status,rate_version,policy_version_id,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (event_id, stamp, tenant_id, task_id, agent_role, provider, model, "tokens",
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (event_id, usage_event_id, stamp, tenant_id, task_id, agent_role, provider, model, "tokens",
              input_units, output_units, cached_units, total, provider_request_id,
              usage_source, estimated_cost, currency, provider_input_cost_usd,
              provider_output_cost_usd, mintora_input_units, mintora_output_units,

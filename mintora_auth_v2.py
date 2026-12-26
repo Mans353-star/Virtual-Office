@@ -449,10 +449,10 @@ def approve_pending_user(user_id: str, *, role_key: str, organization_id: str,
             (stamp, organization_id),
         )
         conn.execute(
-            """INSERT INTO audit_logs(event_type,action,resource_type,resource_id,
-               outcome,organization_id,location_id,department_id,details_json,created_at)
-               VALUES('authorization','user_approved','user',?,'success',?,?,?,?,?)""",
-            (user_id, organization_id, location_id, department_id,
+            """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
+               resource_id,outcome,organization_id,location_id,department_id,details_json,created_at)
+               VALUES(?,'authorization','user_approved','user',?,'success',?,?,?,?,?)""",
+            (actor_admin_id, user_id, organization_id, location_id, department_id,
              '{"role":"' + role_key + '","approved_by":"' + actor_admin_id + '"}', stamp),
         )
 
@@ -505,6 +505,7 @@ def login():
     password = str(data.get("password") or "")
     place_name = str(data.get("place_name") or "")
     if not email or not password:
+        _audit("login_failed", "failure", details={"reason": "missing_credentials"})
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
     platform_admin = authenticate_platform_admin(
         current_app.config["PLATFORM_ADMIN_DB_PATH"], email, password

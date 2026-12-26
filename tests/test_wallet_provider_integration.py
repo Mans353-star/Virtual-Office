@@ -11,6 +11,7 @@ from wallet_ledger import (
     tenant_wallet_balance,
     tenant_wallet_transactions,
 )
+from budget_ledger import set_tenant_budget_policy
 from wallet_spend_approvals import decide_spend_approval, list_spend_approvals
 
 
@@ -43,6 +44,11 @@ def _configure_live_wallet(monkeypatch, tmp_path, tenant_id="tenant-wallet"):
     monkeypatch.setattr(mintora_app, "current_search_tenant_id", lambda: tenant_id)
     monkeypatch.setattr(mintora_app, "reserve_ai_tokens", lambda *_args, **_kwargs: 12)
     monkeypatch.setattr(mintora_app, "transition_ai_reservation", lambda *_args, **_kwargs: True)
+    set_tenant_budget_policy(
+        wallet_path, tenant_id,
+        daily_limit_units=100_000_000, monthly_limit_units=1_000_000_000,
+        actor_user_id="platform-test-admin", reason="explicit test budget policy",
+    )
     init_usage_db(usage_path)
     return wallet_path, usage_path
 

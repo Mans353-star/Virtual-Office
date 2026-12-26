@@ -107,7 +107,9 @@ def test_free_local_model_benchmark_against_sandbox_golden_cases():
     except (OSError, urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
         pytest.skip("Free local benchmark skipped: local Ollama service is unavailable.")
     if actual_digest != expected_digest:
-        pytest.skip("Free local benchmark skipped: installed model digest does not match the verified pin.")
+        pytest.skip(
+            "Free local benchmark skipped: installed model digest does not match the verified pin."
+        )
 
     report = run_model_benchmark(
         "ollama_local",

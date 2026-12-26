@@ -511,6 +511,7 @@ def login():
         current_app.config["PLATFORM_ADMIN_DB_PATH"], email, password
     )
     if platform_admin:
+        _sync_platform_admin_identity()
         session.clear()
         session.permanent = True
         session["mintora_authenticated"] = True

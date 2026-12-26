@@ -1,0 +1,32 @@
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local Mintora runtime data (never commit customer data or credentials)
+office.db
+office.db-*
+test_office_temp.db
+uploads/
+outputs/
+offices_config.json
+
+# Python and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Tenant registry and customer-isolated databases (sensitive runtime data)
+tenants/
+tenant_registry.sqlite3*
+
+# Platform-wide usage ledger (operational metadata only; never commit runtime database)
+platform_usage.sqlite3
+platform_usage.sqlite3-*
+platform_wallet.sqlite3
+platform_wallet.sqlite3-*

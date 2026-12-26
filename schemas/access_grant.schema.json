@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mintora.local/schemas/access_grant.schema.json",
+  "title": "Mintora Scoped Cloud Access Grant",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["grant_id", "tenant_id", "task_id", "office_id", "agent_id", "provider", "object_id", "permission", "expires_at", "revocable"],
+  "properties": {
+    "grant_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "tenant_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+    "task_id": {"type": "string", "minLength": 1},
+    "office_id": {"type": "string", "minLength": 1},
+    "agent_id": {"type": "string", "minLength": 1},
+    "provider": {"enum": ["google_drive", "s3", "r2", "signed_url"]},
+    "object_id": {"type": "string", "minLength": 1},
+    "permission": {"enum": ["read", "write"]},
+    "token": {"type": "string", "minLength": 32, "writeOnly": true},
+    "expires_at": {"type": "string", "format": "date-time"},
+    "revocable": {"type": "boolean", "const": true},
+    "approval_id": {"type": ["string", "null"]},
+    "token_hash": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"}
+  },
+  "allOf": [
+    {"if": {"properties": {"permission": {"const": "write"}}}, "then": {"required": ["approval_id"]}}
+  ]
+}

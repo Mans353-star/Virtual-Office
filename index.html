@@ -3,78 +3,59 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>نظام إدارة المكتب الافتراضي</title>
-<style>
-:root{--bg:#f1f5f9;--side:#172033;--teal:#0f9488;--ink:#0f172a;--muted:#64748b;--line:#dbe3ec;--green:#059669}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,"Segoe UI",sans-serif}
-button,input,select,textarea{font:inherit}
-button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:700}
-.primary{background:var(--teal);color:#fff}.secondary{background:#e2e8f0;color:#1e293b}.danger{background:#fee2e2;color:#991b1b}
-.hidden{display:none!important}
-.login{min-height:100vh;display:grid;place-items:center;padding:20px;background:linear-gradient(135deg,#0f172a,#1e293b,#0d9488)}
-.login-card{background:#fff;border-radius:18px;padding:30px;width:min(100%,420px)}
-.field{display:grid;gap:6px;margin:12px 0}
-.field input,.field select,.field textarea{padding:10px;border:1px solid var(--line);border-radius:8px;width:100%;background:#fff}
-.hint{font-size:12px;color:var(--muted);line-height:1.7}
-.shell{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
-.sidebar{background:var(--side);color:#fff;padding:18px;display:flex;flex-direction:column;gap:16px}
-.nav{display:grid;gap:6px}
-.nav button{text-align:right;color:#dbeafe;background:transparent}
-.nav button.active,.nav button:hover{background:var(--teal);color:#fff}
-.side-actions{margin-top:auto;display:grid;gap:8px}
-.workspace{padding:22px;min-width:0}
-.topbar,.panel,.dcard{background:#fff;border:1px solid var(--line);border-radius:13px;padding:16px}
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
-.topbar h1{font-size:20px;margin:0}
-.page{display:none}.page.active{display:block}
-.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
-.dcard h3{margin:0 0 6px;font-size:16px}
-.pill{font-size:12px;padding:4px 8px;border-radius:5px;background:#e2e8f0;color:#475569;display:inline-block}
-.pill.on{background:#dbeafe;color:#1d4ed8}
-.row{border-top:1px dashed var(--line);padding:10px 0;display:grid;gap:6px}
-.row .tt{font-size:13px;overflow-wrap:anywhere}
-.row .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.row select{padding:5px;border:1px solid var(--line);border-radius:6px}
-.actions{display:flex;gap:6px;flex-wrap:wrap}
-.actions button{padding:6px 9px;font-size:12px}
-.modal{display:none;position:fixed;inset:0;background:#0f172a99;place-items:center;padding:16px;z-index:5}
-.modal.show{display:grid}
-.modal-box{background:#fff;border-radius:14px;padding:20px;width:min(100%,460px)}
-.modal-actions{display:flex;gap:8px;margin-top:14px}
-.toast{position:fixed;bottom:18px;left:18px;background:#0f172a;color:#fff;padding:12px 16px;border-radius:9px;display:none;z-index:10}
-.toast.show{display:block}
-.empty{color:var(--muted);font-size:13px;padding:8px 0}
-.bar{height:10px;background:#e2e8f0;border-radius:6px;overflow:hidden}
-.bar>i{display:block;height:100%;background:var(--green)}
-.pct{font-size:12px;color:var(--muted)}
-@media(max-width:760px){.shell{grid-template-columns:1fr}.workspace{padding:12px}}
-</style>
+<title>MINTORA - نظام إدارة المكتب الافتراضي</title>
+<link rel="stylesheet" href="/static/css/mintora.css">
 </head>
 <body>
 
 <section id="login" class="login">
   <div class="login-card">
-    <h1>لوحة الإدارة العليا</h1>
-    <p class="hint">نسخة تجريبية محلية. لا تستخدمها على الإنترنت.</p>
-    <form id="loginForm">
-      <div class="field"><label for="username">اسم المستخدم</label><input id="username" value="admin" autocomplete="username"></div>
-      <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password"></div>
-      <button class="primary" style="width:100%">دخول</button>
-    </form>
+    <div class="brand-big"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"><b>MINTORA</b><small>Your Enterprise Powered By AI</small></div>
+    <div id="loginView">
+      <h1 class="login-title">مرحباً بك في MINTORA</h1>
+      <p class="hint">سجّل الدخول إلى مساحة العمل الخاصة بحسابك.</p>
+      <form id="loginForm">
+        <div class="field"><label for="username">البريد الإلكتروني أو اسم مدير المنصة</label><input id="username" autocomplete="username" required></div>
+        <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password" required></div>
+        <button class="primary full-width" type="submit">تسجيل الدخول</button>
+      </form>
+      <p class="hint register-intro-note">أول مرة تستخدم MINTORA؟ <button class="text-link" id="showRegister" type="button">سجل الآن — حساب جديد</button></p>
+    </div>
+    <div id="registerView" class="hidden">
+      <h1 class="login-title">إنشاء حساب جديد</h1>
+      <p class="hint">أنشئ مساحة عمل مستقلة لشركتك وابدأ كمالك الحساب.</p>
+      <form id="registerForm">
+        <div class="field"><label for="registerName">اسم الشركة أو مساحة العمل</label><input id="registerName" minlength="2" maxlength="120" autocomplete="organization" required></div>
+        <div class="field"><label for="registerEmail">البريد الإلكتروني</label><input id="registerEmail" type="email" maxlength="254" autocomplete="email" required></div>
+        <div class="field"><label for="registerPassword">كلمة المرور (12 حرفاً على الأقل)</label><input id="registerPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></div>
+        <div class="field"><label for="registerConfirm">تأكيد كلمة المرور</label><input id="registerConfirm" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></div>
+        <button class="primary full-width" type="submit">إنشاء الحساب</button>
+      </form>
+      <p class="hint register-intro-note">لديك حساب بالفعل؟ <button class="text-link" id="showLogin" type="button">تسجيل الدخول</button></p>
+      <p class="hint">هذا التسجيل مخصص لحسابات العملاء فقط، ولا ينشئ حساب مدير المنصة.</p>
+    </div>
   </div>
 </section>
-
 <div id="app" class="hidden">
 <div class="shell">
   <aside class="sidebar">
-    <strong style="color:#67e8f9">إدارة المكتب الافتراضي</strong>
+    <div class="brand"><span class="brand-mark"><img class="logo-light" src="/static/mintora-logo-light.jpg" alt="شعار MINTORA"><img class="logo-dark" src="/static/mintora-logo-dark.jpg" alt="شعار MINTORA"></span><div class="brand-copy"><b>Virtual Office AI</b><small>Your Enterprise Powered By AI</small></div></div>
     <nav class="nav">
       <button class="active" data-page="office">🗺️ المكاتب</button>
       <button data-page="tasks">📋 المهام</button>
+      <button data-page="results">📄 النتائج</button>
+      <button data-page="image-studio" id="imageStudioNav">🎨 إنشاء الصور</button>
+      <button data-page="voice">🎙️ صوتك</button>
+      <button data-page="settings">⚙️ الإعدادات</button>
+      <button data-page="mail">✉️ البريد</button>
+      <button data-page="approvals">🛡️ الاعتمادات</button>
+      <button data-page="company-brain">🧠 ذاكرة الشركة</button>
+      <button data-page="log">📜 سجل التشغيل</button>
       <button data-page="reviews">🧭 مراجعة المدير</button>
       <button data-page="hr">👥 طلبات الموارد البشرية</button>
+      <button data-page="wallet" id="walletNav">💰 المحفظة</button>
+      <button data-page="platform-usage" id="platformUsageNav" class="hidden">📊 استهلاك المنصة</button>
+      <button data-page="platform-admin" id="platformAdminNav" class="hidden">🛡️ إدارة المنصة</button>
     </nav>
     <div class="side-actions">
       <button class="primary" id="newTaskBtn">+ مهمة جديدة</button>
@@ -82,388 +63,333 @@ button{cursor:pointer;border:0;border-radius:8px;padding:9px 13px;font-weight:70
       <button class="danger" id="logoutBtn">تسجيل الخروج</button>
     </div>
   </aside>
-
   <main class="workspace">
     <header class="topbar">
-      <div><h1 id="pageTitle">المكاتب</h1><div id="stats" class="hint"></div></div>
-      <button class="secondary" id="refreshBtn">تحديث</button>
+      <div class="topbar-heading"><h1 id="pageTitle">المكاتب</h1><div id="stats" class="hint"></div></div>
+      <div class="topbar-actions">
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="التبديل بين الوضع الفاتح والداكن" title="تغيير المظهر"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">الوضع الداكن</span><span class="theme-toggle-track" aria-hidden="true"><i></i></span></button>
+        <button class="secondary refresh-button" id="refreshBtn">↻ تحديث</button>
+      </div>
     </header>
-
     <section id="office" class="page active"><div id="officeGrid" class="grid"></div></section>
-    <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
+    <section id="tasks" class="page">
+      <div id="tasksGrid" class="grid"></div>
+      <div class="toolbar">
+        <button class="secondary" id="loadMoreTasksBtn" type="button" hidden aria-controls="tasksGrid">عرض مهام أقدم</button>
+        <span id="tasksPaginationStatus" class="hint" aria-live="polite"></span>
+      </div>
+    </section>
+    <section id="image-studio" class="page">
+      <div class="panel">
+        <h3 class="heading-reset">استوديو إنشاء الصور</h3>
+        <p class="hint">اكتب وصف الصورة، اختار الموديل والمقاس، وراجِع التكلفة قبل التنفيذ. الخصم من محفظة Mintora: تكلفة المزود الفعلية + 20%.</p>
+        <div class="field"><label for="imagePrompt">وصف الصورة</label><textarea id="imagePrompt" rows="5" maxlength="4000" placeholder="مثال: صورة إعلانية احترافية لمنتج عناية بالبشرة، خلفية بسيطة وإضاءة استوديو..."></textarea></div>
+        <div class="form-grid">
+          <div class="field"><label for="imageModel">موديل إنشاء الصور</label><select id="imageModel"></select></div>
+          <div class="field"><label for="imageResolution">الدقة</label><select id="imageResolution"><option value="1K">1K</option><option value="2K">2K</option><option value="4K">4K</option></select></div>
+          <div class="field"><label for="imageAspectRatio">الأبعاد</label><select id="imageAspectRatio"><option value="1:1">مربع 1:1</option><option value="16:9">أفقي 16:9</option><option value="9:16">رأسي 9:16</option><option value="4:3">أفقي 4:3</option><option value="3:4">رأسي 3:4</option></select></div>
+        </div>
+        <div id="imageModelPrice" class="hint">جاري تحميل موديلات الصور والأسعار...</div>
+        <div class="actions"><button class="primary" id="generateImageBtn" type="button">إنشاء الصورة ومراجعة الخصم</button><button class="secondary" id="refreshImageModelsBtn" type="button">تحديث الموديلات</button></div>
+        <div id="imageStudioStatus" class="hint task-result" aria-live="polite"></div>
+        <div id="imageStudioResult" class="mt-10"></div>
+      </div>
+    </section>
+    <section id="results" class="page">
+      <div class="toolbar">
+        <a class="btn primary" href="/api/export/all" download>⬇ تنزيل كل النتائج</a>
+      </div>
+      <div id="resultsGrid" class="grid"></div>
+    </section>
+    <section id="approvals" class="page">
+      <div class="panel" id="humanApprovalsPanel">
+        <div class="toolbar toolbar--responsive">
+          <h3 class="heading-reset">قرارات تحتاج موافقة بشرية</h3>
+          <button class="secondary" id="refreshApprovalsBtn" type="button">↻ تحديث</button>
+        </div>
+        <p class="hint">الموافقة هنا لا تعني نشرًا خارجيًا تلقائيًا؛ كل قرار يخص نطاق المهمة المسجل.</p>
+        <div id="approvalsList"><div class="empty">جاري تحميل طلبات الاعتماد...</div></div>
+      </div>
+      <div class="panel mt-10">
+        <h3 class="heading-reset">مركز اعتماد الإجراءات</h3>
+        <p class="hint">كل طلب مرتبط بنوع الإجراء وبياناته وبصمة رقمية ثابتة. القرار يسجل الاعتماد أو الرفض فقط؛ لا ينفّذ الإجراء تلقائيًا.</p>
+        <div class="field"><label for="approvalActionType">نوع الإجراء</label><input id="approvalActionType" maxlength="80" placeholder="company.setting.change"></div>
+        <div class="field"><label for="approvalPayload">تفاصيل الإجراء بصيغة JSON</label><textarea id="approvalPayload" rows="4" maxlength="20000" placeholder='{"setting":"example","value":true}'></textarea></div>
+        <div class="field"><label for="approvalReason">سبب طلب الاعتماد</label><textarea id="approvalReason" rows="2" maxlength="1000"></textarea></div>
+        <div class="actions"><button class="primary" id="approvalRequestBtn" type="button">إرسال طلب اعتماد</button><button class="secondary" id="approvalCenterRefreshBtn" type="button">تحديث المركز</button></div>
+        <div id="approvalCenterStatus" class="hint" aria-live="polite"></div>
+        <div id="approvalCenterList"><div class="empty">طلبات الاعتماد العامة تظهر لمدير الحساب فقط.</div></div>
+      </div>
+    </section>
+    <section id="company-brain" class="page">
+      <div class="panel">
+        <h3 class="heading-reset">Company Brain — ذاكرة الشركة</h3>
+        <p class="hint">اجمع معلومات الشركة وسياساتها وإجراءاتها وتفضيلاتها في مكان واحد. أي معلومة جديدة تظل معلّقة ولا تدخل سياق الذكاء الاصطناعي إلا بعد اعتماد مالك الحساب أو المدير.</p>
+        <div class="form-grid">
+          <div class="field"><label for="brainKind">نوع المعلومة</label><select id="brainKind"><option value="company_profile">تعريف الشركة</option><option value="policy">سياسة</option><option value="process">إجراء عمل</option><option value="preference">تفضيل</option><option value="product">منتج أو خدمة</option><option value="customer_context">سياق عميل</option><option value="lesson">درس مؤسسي</option><option value="other">أخرى</option></select></div>
+          <div class="field"><label for="brainTitle">العنوان</label><input id="brainTitle" maxlength="200" placeholder="مثال: سياسة خدمة العملاء"></div>
+          <div class="field"><label for="brainSource">مرجع المصدر (اختياري)</label><input id="brainSource" maxlength="500" placeholder="رابط أو اسم مستند"></div>
+        </div>
+        <div class="field"><label for="brainContent">المعلومة أو السياسة</label><textarea id="brainContent" rows="5" maxlength="20000" placeholder="اكتب المعلومة بوضوح..."></textarea></div>
+        <div class="field"><label for="brainTags">وسوم (افصل بينها بفاصلة)</label><input id="brainTags" maxlength="500" placeholder="مبيعات، خدمة العملاء، استرجاع"></div>
+        <div class="actions"><button class="primary" id="brainSubmitBtn" type="button">إرسال المعلومة للمراجعة</button><button class="secondary" id="brainRefreshBtn" type="button">تحديث الذاكرة</button></div>
+        <div id="brainStatus" class="hint" aria-live="polite"></div>
+      </div>
+      <div class="panel mt-10">
+        <div class="toolbar toolbar--responsive"><h3 class="heading-reset">المعلومات المعتمدة</h3><input id="brainSearch" maxlength="200" placeholder="ابحث في ذاكرة الشركة"></div>
+        <div id="brainApprovedList"><div class="empty">جاري تحميل الذاكرة...</div></div>
+      </div>
+      <div class="panel mt-10" id="brainPendingPanel">
+        <h3 class="heading-reset">معلومات تنتظر الاعتماد</h3>
+        <div id="brainPendingList"><div class="empty">جاري تحميل الطلبات...</div></div>
+      </div>
+    </section>
+    <section id="mail" class="page">
+      <div class="panel">
+        <div class="toolbar toolbar--responsive">
+          <h3 class="heading-reset">صندوق Gmail</h3>
+          <button class="secondary" id="gmailRefreshBtn" type="button">↻ تحديث الرسائل</button>
+        </div>
+        <p class="hint">يعرض هذا الصندوق رسائل الحساب النشط فقط. تغيير الحساب يتم من الإعدادات، ولا تظهر هنا الحسابات المخفية.</p>
+        <div id="gmailInboxList" class="grid"><div class="empty">اختر حساب Gmail نشطًا من الإعدادات.</div></div>
+      </div>
+      <div class="panel">
+        <h3 class="heading-top-reset">الرسالة والرد</h3>
+        <div id="gmailMessagePreview" class="hint">اختر رسالة لعرضها.</div>
+        <div class="field"><label for="gmailReplyTo">عنوان المستلم</label><input id="gmailReplyTo" type="email" placeholder="recipient@example.com"></div>
+        <div class="field"><label for="gmailReplyBody">نص الرد</label><textarea id="gmailReplyBody" rows="5" maxlength="50000" placeholder="اكتب الرد أو عدّل النص المقترح..."></textarea></div>
+        <div class="actions">
+          <button class="primary" id="gmailManualSendBtn" type="button">إرسال رد يدوي بعد التأكيد</button>
+          <button class="secondary" id="gmailQuickSendBtn" type="button">رد سريع للعناوين المسموح بها</button>
+        </div>
+        <p class="hint">كل إرسال يتطلب تأكيدًا صريحًا. العنوان غير الموجود في قائمة الرد السريع لا يُحظر؛ يمكنك الرد عليه يدويًا.</p>
+      </div>
+    </section>
+    <section id="settings" class="page">
+      <div class="panel">
+        <h3 class="heading-top-reset">حسابات Gmail والخصوصية</h3>
+        <p class="hint">كل حساب بريد يكون منفصلًا. الحساب الخاص لا يظهر إلا لمالكه، والحساب المشترك لا يظهر إلا للمستخدمين الذين يمنحهم المالك صلاحية صريحة. تبديل الحساب يغيّر الحساب النشط لهذه الجلسة فقط.</p>
+        <div class="section-gap"><button class="primary" id="gmailConnectBtn" type="button">＋ ربط حساب Gmail</button></div>
+        <div id="gmailAccountsPanel" class="hint">جاري تحميل حسابات البريد...</div>
+        <p class="hint">ربط Google OAuth الفعلي يحتاج إعداد تطبيق Google وموافقة الصلاحيات؛ لن نعرض أي حساب قبل ربطه ومنح المستخدم حق الوصول إليه.</p>
+      </div>
+      <div class="panel">
+        <h3 class="heading-top-reset">المظهر والشعار</h3>
+        <p class="hint">اختار هوية MINTORA اللي تناسبك. الشعار والألوان بيتبدّلوا مع بعض وبيتحفظوا على جهازك.</p>
+        <div class="themes">
+          <div class="theme-card" data-theme-pick="light" role="button" tabindex="0"><div class="pv l"><img src="/static/mintora-logo-light.jpg" alt=""><b>MINTORA</b></div><strong>فاتح</strong><div class="hint">كريمي وذهبي مع لمسة أزرق</div></div>
+          <div class="theme-card" data-theme-pick="dark" role="button" tabindex="0"><div class="pv d"><img src="/static/mintora-logo-dark.jpg" alt=""><b>MINTORA</b></div><strong>داكن</strong><div class="hint">أسود وذهبي مع لمسة أزرق</div></div>
+          <div class="theme-card" data-theme-pick="auto" role="button" tabindex="0"><div class="pv theme-preview-split"><b class="brand-accent">MINTORA</b></div><strong>تلقائي</strong><div class="hint">حسب إعداد جهازك (فاتح نهاراً/داكن ليلاً)</div></div>
+        </div>
+      </div>
+    </section>
+    <section id="voice" class="page">
+      <div class="panel">
+        <p class="hint">الصق هنا أمثلة من كلامك (سكربتات قديمة، ردود، منشورات). مكاتب المحتوى والتسويق هتقلّد أسلوبك في كل مهمة. اتحفظ على جهازك في قاعدة البيانات المحلية.</p>
+        <div class="field"><textarea id="voiceText" rows="12" maxlength="8000" placeholder="مثال: بكلم الناس بالعامية المصرية، بهزّر كتير، وببدأ الفيديو بسؤال..."></textarea></div>
+        <button class="primary" id="saveVoiceBtn">حفظ أسلوبي</button>
+      </div>
+    </section>
+    <section id="log" class="page"><div class="toolbar"><select id="logTask" class="select-control"></select></div><div class="panel" id="logList"></div></section>
     <section id="reviews" class="page"><div id="reviewsList"></div></section>
-    <section id="hr" class="page"><div id="hrList"></div></section>
+    <section id="hr" class="page">
+      <div id="officeFactoryPanel" class="panel">
+        <h3 class="heading-reset">AI Office Factory — مصنع المكاتب الذكي</h3>
+        <p class="hint">كوّن مسودة مكتب جديد من وصف التخصص والمهام والحدود. المصنع ينشئ 7 ملفات أدوار ومهارات نصية قابلة للمراجعة؛ لا ينشئ كوداً تنفيذياً ولا يفعّل تكاملات أو صلاحيات خارجية. المكتب لا يعمل قبل اعتماد HR.</p>
+        <div class="form-grid">
+          <div class="field"><label for="factoryOfficeTitle">اسم المكتب</label><input id="factoryOfficeTitle" maxlength="120" placeholder="مثال: تحليل المنافسين"></div>
+          <div class="field"><label for="factoryOfficeId">معرّف ثابت (اختياري)</label><input id="factoryOfficeId" maxlength="64" placeholder="competitor_analysis"></div>
+        </div>
+        <div class="field"><label for="factoryPurpose">الغرض الأساسي للمكتب</label><textarea id="factoryPurpose" rows="3" maxlength="1200" placeholder="ما المسؤولية الأساسية التي سيؤديها المكتب؟"></textarea></div>
+        <div class="field"><label for="factoryTasks">أنواع المهام (مهمة في كل سطر)</label><textarea id="factoryTasks" rows="3" maxlength="2400" placeholder="تحليل عروض المنافسين&#10;مقارنة الأسعار&#10;إعداد توصيات"></textarea></div>
+        <div class="field"><label for="factoryBoundaries">حدود المكتب (حد في كل سطر)</label><textarea id="factoryBoundaries" rows="3" maxlength="2400" placeholder="لا تنشر أو ترسل خارجياً دون موافقة&#10;لا تخترع أسعاراً أو بيانات"></textarea></div>
+        <div class="actions"><button class="primary" id="officeFactoryCreateBtn" type="button">إنشاء مسودة 7 أدوار</button></div>
+        <div id="officeFactoryStatus" class="hint" aria-live="polite"></div>
+        <div id="officeFactoryDraftList"><div class="empty">جاري تحميل مسودات المصنع...</div></div>
+      </div>
+      <div id="hrList"></div>
+    </section>
+    <section id="wallet" class="page">
+      <div id="walletPanel" class="wallet-panel hidden" aria-live="polite">
+        <h3>محفظة Mintora والاستهلاك</h3>
+        <section id="walletOffice" class="wallet-office panel" aria-labelledby="walletOfficeTitle">
+          <div class="toolbar toolbar--responsive">
+            <div>
+              <h3 id="walletOfficeTitle" class="heading-reset">مكتب إدارة ومراجعة المحفظة</h3>
+              <p class="hint">وحدة إدارية متخصصة داخل صفحة المحفظة فقط، وليست مكتباً تشغيلياً ضمن المكاتب الـ18.</p>
+            </div>
+            <span id="walletOfficeStatus" class="wallet-demo-label">مراجعة وقراءة فقط</span>
+          </div>
+          <p class="hint">مسؤوليات المكتب: تحليل استهلاك التوكنز حسب المزود والموديل، مراجعة وحدات Mintora المحجوزة والمخصومة والمسواة، متابعة الشحن والأرصدة والسجل، وإعداد توصيات مستقبلية للحصص وخطط الدفع والموديلات المدفوعة.</p>
+          <div id="walletOfficeOverview" class="wallet-office-overview" aria-live="polite">بانتظار بيانات المحفظة.</div>
+          <p class="hint">صلاحيات المكتب استشارية: لا يغيّر موديل المهمة أو الخطة، ولا ينفّذ شحناً أو خصماً أو استرداداً. أي تغيير يتطلب موافقة المدير العام، ويظل اختيار الموديل لكل مهمة بيد العميل دون تبديل تلقائي.</p>
+        </section>
+        <div class="wallet-demo-label">بيانات المحفظة تخص العميل الحالي فقط.</div>
+        <div class="wallet-stats">
+          <div class="wallet-stat"><small id="walletBalanceLabel">المتاح من حصة التوكنز اليوم</small><strong id="walletBalance">—</strong></div>
+          <div class="wallet-stat"><small id="walletTopupLabel">وحدات Mintora المسجلة</small><strong id="walletTopup">—</strong></div>
+          <div class="wallet-stat"><small id="walletSpentLabel">توكنز المزود المسجلة</small><strong id="walletSpent">—</strong></div>
+        </div>
+        <div id="walletUsageSummary" class="wallet-usage-summary"></div>
+        <div id="walletRecommendations" class="wallet-topup-requests"></div>
+        <div class="actions"><a class="btn secondary" href="/api/wallet/export.csv" download>⬇ تنزيل تقرير الاستهلاك CSV</a></div>
+        <div id="walletPendingReservations" class="wallet-topup-requests"></div>
+        <div id="walletLedgerHistory" class="wallet-topup-requests"></div>
+        <div id="walletTopupRequestPanel" class="panel">
+          <h4>طلب شحن يدوي</h4>
+          <p class="hint">سجّل قيمة التحويل ومرجع الإيصال. لن يُضاف أي رصيد قبل مراجعة الإيصال وتمويل حساب المنصة واعتماد المدير العام.</p>
+          <div class="form-grid">
+            <div class="field"><label for="walletTopupAmount">المبلغ المحوّل (بالقروش/أصغر وحدة للعملة)</label><input id="walletTopupAmount" type="number" min="1" step="1" inputmode="numeric"></div>
+            <div class="field"><label for="walletTopupCurrency">العملة</label><select id="walletTopupCurrency"><option value="EGP">EGP</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+            <div class="field"><label for="walletReceiptRef">مرجع الإيصال / رقم التحويل</label><input id="walletReceiptRef" maxlength="200" placeholder="أدخل مرجع الإيصال"></div>
+          </div>
+          <button class="primary" id="walletRequestTopupBtn" type="button">إرسال طلب الشحن للمراجعة</button>
+          <div id="walletTopupRequests" class="wallet-topup-requests"></div>
+        </div>
+        <div id="walletAdminPanel" class="panel hidden">
+          <h4>إدارة رصيد المنصة وطلبات العملاء</h4>
+          <p class="hint">التمويل والتحويل يدويان. يجب التحقق من الإيصال أولاً، ثم تمويل حساب المنصة، ثم اعتماد تحويل وحدات Mintora للعميل.</p>
+          <div class="form-grid">
+            <div class="field"><label for="walletPlatformFundAmount">مبلغ الإيداع (أصغر وحدة للعملة)</label><input id="walletPlatformFundAmount" type="number" min="1" step="1"></div>
+            <div class="field"><label for="walletPlatformFundUnits">وحدات Mintora المضافة لحساب المنصة</label><input id="walletPlatformFundUnits" type="number" min="1" step="1"></div>
+            <div class="field"><label for="walletPlatformFundCurrency">العملة</label><select id="walletPlatformFundCurrency"><option value="EGP">EGP</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+            <div class="field"><label for="walletPlatformFundReceipt">مرجع إيصال إيداع المنصة</label><input id="walletPlatformFundReceipt" maxlength="200"></div>
+            <div class="field"><label for="walletPlatformFundKey">مفتاح منع التكرار</label><input id="walletPlatformFundKey" maxlength="120"></div>
+          </div>
+          <button class="primary" id="walletPlatformFundBtn" type="button">تسجيل تمويل حساب المنصة</button>
+          <div id="walletAdminTopupRequests" class="wallet-topup-requests"></div>
+          <div id="walletAdminReservations" class="wallet-topup-requests"></div>
+          <section class="wallet-topup-requests" aria-labelledby="walletSpendApprovalsTitle">
+            <h4 id="walletSpendApprovalsTitle">موافقات إنفاق المهام</h4>
+            <p class="hint">كل طلب مربوط بمهمة ومزوّد وموديل وبصمة تقدير محددة. اعتماد التعريفة وقبول العميل لا يحلان محل هذه الموافقة. بعد الاعتماد يعيد مسؤول الحساب تشغيل المهمة؛ الموافقة لا تسمح إلا بمحاولة واحدة.</p>
+            <div id="walletSpendApprovals"><div class="empty">جاري تحميل طلبات الإنفاق...</div></div>
+          </section>
+          <button class="secondary" id="walletReconcileBtn" type="button">مراجعة مطابقة المحفظة مع سجل المزود</button>
+          <div id="walletReconciliation" class="wallet-topup-requests"></div>
+        </div>
+        <section id="walletPolicyPanel" class="panel wallet-policy-panel" aria-labelledby="walletPolicyTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h3 id="walletPolicyTitle" class="heading-reset">التحديثات والتعريفات المالية والاعتمادات</h3>
+              <p class="hint">لا تتغير أي تعريفة أو نسبة أو خصم تلقائيًا. اعتماد السياسة للمدير العام، وقبول أثرها السعري لمسؤول حساب العميل.</p></div>
+            <span class="pill">اعتماد مزدوج</span>
+          </div>
+          <div id="walletPolicyCurrent" aria-live="polite"><div class="empty">جاري مراجعة السياسة المعتمدة...</div></div>
+          <div id="walletPolicyCustomerAction" class="wallet-policy-action hidden"></div>
+          <div id="walletPolicyAdmin" class="wallet-policy-admin hidden">
+            <h4>إرسال مقترح تعريفة إلى اعتماد المدير العام</h4>
+            <p class="hint">هذه شاشة إعداد المقترح فقط. الإرسال لا يغيّر الأسعار؛ لا يسري شيء قبل اعتماد المدير العام.</p>
+            <div class="field"><label for="walletPolicyTitleInput">عنوان التحديث</label><input id="walletPolicyTitleInput" maxlength="160" placeholder="مثال: تحديث أسعار موديلات OpenRouter"></div>
+            <div class="field"><label for="walletPolicySummaryInput">ملخص التغيير وأثره المتوقع</label><textarea id="walletPolicySummaryInput" rows="3" maxlength="2000" placeholder="اشرح ما الذي تغير ولماذا..."></textarea></div>
+            <div class="field"><label for="walletPolicyModelsInput">الموديلات المتأثرة (كل موديل في سطر أو افصل بفاصلة)</label><textarea id="walletPolicyModelsInput" rows="3" placeholder="openai/gpt-model أو gpt-4o-mini"></textarea></div>
+            <div class="field"><label for="walletPolicyPricesInput">تعديل أسعار الموديلات (اختياري — سطر لكل موديل)</label><textarea id="walletPolicyPricesInput" rows="4" placeholder="gpt-4o-mini | 0.15 | 0.60&#10;claude-haiku-5-5 | 0.10 | 0.50"></textarea><p class="hint">الصيغة: model-id | سعر الإدخال بالدولار لكل مليون توكن | سعر الإخراج بالدولار لكل مليون توكن. موديلات OpenRouter تؤخذ أسعارها تلقائيًا من الكتالوج الحي. التعديل اليدوي يمر بمقترح واعتماد ولا يغيّر الأسعار فورًا.</p></div>
+            <div class="form-grid">
+              <div class="field"><label for="walletPolicyMarginInput">هامش خدمة Mintora % (اختياري)</label><input id="walletPolicyMarginInput" type="number" min="0" max="100" step="0.01" placeholder="غير محدد"></div>
+              <div class="field"><label for="walletPolicyConversionInput">وحدات Mintora لكل دولار (اختياري)</label><input id="walletPolicyConversionInput" type="number" min="0.000001" step="0.000001" placeholder="غير محدد"></div>
+              <div class="field"><label for="walletPolicyEffectiveInput">تاريخ السريان المقترح</label><input id="walletPolicyEffectiveInput" type="text" maxlength="40" placeholder="بعد اعتماد المدير العام"></div>
+            </div>
+            <button class="primary" id="walletPolicySubmitBtn" type="button">إرسال المقترح لاعتماد المدير العام</button>
+            <div id="walletPolicyProposals" class="wallet-topup-requests"></div>
+          </div>
+        </section>
+        <section id="openrouterCatalogPanel" class="panel openrouter-catalog-panel" aria-labelledby="openrouterCatalogTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h3 id="openrouterCatalogTitle" class="heading-reset">كتالوج موديلات OpenRouter</h3>
+              <p class="hint">قائمة الموديلات المدفوعة المتاحة للعميل وأسعار مرجع المزوّد. موديلات المزوّد المجانية تظهر في كتالوج مراجعة الإدارة فقط.</p></div>
+            <span id="openrouterCatalogCount" class="pill">جاري التحميل</span>
+          </div>
+          <input id="openrouterCatalogSearch" type="search" placeholder="ابحث باسم الموديل أو الشركة..." aria-label="البحث في موديلات OpenRouter">
+          <div id="openrouterCatalogNotice" class="hint">الموديلات المجانية مخفية عن العميل حتى مراجعتها واعتماد تعريفتها. التنفيذ المالي يظل خاضعًا لاعتماد المنصة وموافقة العميل.</div>
+          <div id="openrouterCatalogList" class="openrouter-catalog-list"><div class="empty">جاري تحميل كتالوج OpenRouter...</div></div>
+        </section>
+        <div id="walletContacts" class="wallet-contacts"></div>
+        <div class="wallet-demo-label">التوكنز ووحدات Mintora ليست رصيدًا نقديًا. طلبات الشحن والتحويل إلى وحدات Mintora يدوية وتخضع لمراجعة الإيصال وتمويل حساب المنصة واعتماد المدير العام؛ لا توجد بوابة دفع أو تحويل تلقائي.</div>
+      </div>
+    </section>
+    <section id="platform-admin" class="page">
+      <div class="panel">
+        <div class="toolbar toolbar--responsive">
+          <div><h3 class="heading-reset">مركز إدارة منصة Mintora</h3><p class="hint">لوحة داخلية لعرض حسابات العملاء والمستخدمين والمكاتب. البيانات المعروضة ملخصات إدارية، وكلمات المرور لا تُعرض أو تُنسخ إلى قاعدة الإدارة.</p></div>
+          <button class="secondary" id="platformDirectoryRefreshBtn" type="button">↻ تحديث الدليل</button>
+          <button class="secondary" type="button" data-page="wallet">إدارة الكتالوج والأسعار والمحفظة</button>
+        </div>
+        <section id="freeModelReviewPanel" class="panel mt-10 hidden" aria-labelledby="freeModelReviewTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h4 id="freeModelReviewTitle">كتالوج الموديلات المجانية — مراجعة المنصة</h4><p class="hint">كل موديلات OpenRouter المجانية وموديلات Gemini المؤهلة لحصة الهدية. لا تُسجّل لها أسعار بالدولار قبل مراجعتك واعتمادك.</p></div>
+            <span id="freeModelReviewCount" class="pill">جاري التحميل</span>
+          </div>
+          <input id="freeModelReviewSearch" type="search" placeholder="ابحث باسم الموديل أو المزوّد..." aria-label="البحث في كتالوج الموديلات المجانية">
+          <p class="hint">معامل وحدات Mintora المقترح: قوي 1.5 مليون، متوسط مليون، ضعيف 800 ألف لكل مليون توكن من المزوّد. التصنيف مبدئي ولا يفعّل أي خصم.</p>
+          <div id="freeModelReviewList" class="openrouter-catalog-list"><div class="empty">جاري تحميل كتالوج الموديلات...</div></div>
+        </section>
+        <section id="modelRateEditorPanel" class="panel mt-10 hidden" aria-labelledby="modelRateEditorTitle">
+          <div class="toolbar toolbar--responsive">
+            <div><h4 id="modelRateEditorTitle">إدارة أسعار الموديلات</h4><p class="hint">تعديل تكلفة المزوّد بالدولار لكل مليون توكن. التغيير يسري من التاريخ المحدد على الاستخدام الجديد فقط؛ سجلات الأسعار السابقة ولقطات المهام المؤكدة تظل محفوظة.</p></div>
+            <button class="secondary" id="modelRateRefreshBtn" type="button">تحديث الأسعار</button>
+          </div>
+          <form id="modelRateForm" class="mt-8">
+            <div class="form-grid">
+              <div class="field"><label for="modelRateProvider">المزوّد</label><select id="modelRateProvider" required></select></div>
+              <div class="field"><label for="modelRateModel">الموديل</label><select id="modelRateModel" required></select></div>
+              <div class="field"><label for="modelRateInput">تكلفة الإدخال / مليون ($)</label><input id="modelRateInput" type="number" min="0" step="any" required></div>
+              <div class="field"><label for="modelRateCached">تكلفة الإدخال المخزّن / مليون ($) — اختياري</label><input id="modelRateCached" type="number" min="0" step="any"></div>
+              <div class="field"><label for="modelRateOutput">تكلفة الإخراج / مليون ($)</label><input id="modelRateOutput" type="number" min="0" step="any" required></div>
+              <div class="field"><label for="modelRateEffective">تاريخ سريان السعر</label><input id="modelRateEffective" type="date" required></div>
+            </div>
+            <div class="actions mt-8"><button class="primary" type="submit">حفظ سعر الموديل</button><span class="hint" id="modelRateStatus" role="status"></span></div>
+          </form>
+          <div id="modelRateHistory" class="mt-10"><div class="empty">جاري تحميل بطاقة الأسعار...</div></div>
+        </section>
+        <div id="platformDirectoryStats" class="usage-totals"><div class="empty">جاري تحميل دليل المنصة...</div></div>
+        <section class="panel">
+          <h4>إنشاء مساحة عميل عادية</h4>
+          <p class="hint">ينشئ حساب مالك عادي ومساحة مستقلة للعميل. لا يحصل الحساب على صلاحيات إدارة المنصة.</p>
+          <form id="platformTenantCreateForm">
+            <div class="form-grid">
+              <div class="field"><label for="platformTenantName">اسم الشركة أو العميل</label><input id="platformTenantName" required minlength="2" maxlength="120"></div>
+              <div class="field"><label for="platformTenantEmail">البريد الإلكتروني للمالك</label><input id="platformTenantEmail" type="email" required maxlength="320"></div>
+              <div class="field"><label for="platformTenantPassword">كلمة مرور أولية (12 حرفًا على الأقل)</label><input id="platformTenantPassword" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></div>
+            </div>
+            <button class="primary" type="submit">إنشاء حساب العميل</button>
+          </form>
+        </section>
+        <div id="platformDirectoryList"><div class="empty">جاري تحميل الحسابات...</div></div>
+        <section class="panel mt-10"><h4>سجل عمليات إدارة المنصة</h4><p class="hint">يسجل المسار والطريقة والنتيجة دون تخزين كلمات المرور أو أجسام الطلبات.</p><div id="platformAdminAudit"><div class="empty">جاري تحميل سجل الإدارة...</div></div></section>
+      </div>
+    </section>
+    <section id="platform-usage" class="page">
+      <div class="panel">
+        <div class="toolbar toolbar--responsive">
+          <div><h3 class="heading-reset">مراقبة استهلاك المنصة</h3><p class="hint">عرض إداري فقط: الرسم اليومي والشهري يقارن استهلاك المنصة بإجمالي استهلاك العملاء الفعلي، والجدول أسفله يفصل إدخال وإخراج وتكلفة كل عميل. بيانات المحاكاة مستبعدة.</p></div>
+          <div class="usage-controls"><label for="usageMonth">الشهر</label><input id="usageMonth" type="month"><button class="secondary" id="usageRefreshBtn" type="button">تحديث</button><a class="btn primary" id="usageArchiveLink" href="#" download>تنزيل أرشيف الشهر</a>
+            <a class="btn secondary" id="complianceArchiveLink" href="#" download>تنزيل سجل الامتثال الكامل</a></div>
+        </div>
+        <div id="platformUsageSummary" class="usage-summary"><div class="empty">جاري تحميل سجل الاستهلاك...</div></div>
+      </div>
+    </section>
   </main>
 </div>
 </div>
-
-<!-- مودال إضافة/تعديل مكتب -->
 <div class="modal" id="officeModal"><div class="modal-box">
-  <h2 id="officeModalTitle">إضافة مكتب</h2>
-  <input id="officeId" type="hidden">
+  <h2 id="officeModalTitle">إضافة مكتب</h2><input id="officeId" type="hidden">
   <div class="field"><label for="officeName">اسم التخصص</label><input id="officeName" maxlength="80" placeholder="مثال: الأمن السيبراني"></div>
   <div class="field"><label for="officeModel">موديل الذكاء الاصطناعي</label><select id="officeModel"></select></div>
   <div class="modal-actions"><button class="primary" id="saveOfficeBtn">حفظ</button><button class="secondary" data-close="officeModal">إلغاء</button></div>
 </div></div>
-
-<!-- مودال المهمة -->
 <div class="modal" id="taskModal"><div class="modal-box">
   <h2>مهمة جديدة للمدير</h2>
   <div class="field"><label for="taskText">اكتب المهمة</label><textarea id="taskText" rows="4"></textarea></div>
-  <div class="field"><label for="taskDesk">أرسلها لمكتب</label>
-    <select id="taskDesk"></select>
-  </div>
-  <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label>
-    <select id="providerSelect">
-      <option value="gemini">Gemini</option>
-      <option value="openai">OpenAI</option>
-      <option value="claude">Claude</option>
-    </select>
-  </div>
+  <div class="field"><label for="taskDesk">أرسلها لمكتب</label><select id="taskDesk"></select></div>
+  <div class="field"><label for="taskSkill">مهارة (اختياري، بتوجّه المهمة للمكتب المناسب تلقائياً)</label><select id="taskSkill"></select></div>
+  <div class="field"><label for="taskFiles">ملفات (اختياري): md, json, txt, csv, pdf, docx, صور, فيديو, صوت...</label><input type="file" id="taskFiles" multiple><div class="hint">النتيجة بتنزل بنفس الصيغة: PDF يطلع Word، صورة PNG/JPG، فيديو MP4، صوت MP3، والنصوص بنفس الامتداد. تعديل الصور والفيديو والصوت في مكتب المونتاج.</div></div>
+  <div class="field"><label for="providerSelect">المزوّد (يُستخدم لو المدير يوجّه المهمة)</label><select id="providerSelect"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option><option value="openrouter">OpenRouter</option><option value="omniroute">OmniRoute</option></select></div>
+  <div class="field"><label for="modelSelect">الموديل المعتمد للمهمة (ثابت طوال التنفيذ)</label><select id="modelSelect"></select></div>
   <div class="modal-actions"><button class="primary" id="sendTaskBtn">إرسال للمدير</button><button class="secondary" data-close="taskModal">إلغاء</button></div>
-  <div id="taskResult" class="hint" style="margin-top:10px"></div>
+  <div id="taskResult" class="hint task-result"></div>
 </div></div>
-
 <div id="toast" class="toast" role="status"></div>
 
-<script>
-"use strict";
 
-const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
-let offices = [], tasks = [], reviews = [], hrRequests = [], catalog = [];
 
-const $ = id => document.getElementById(id);
-const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-
-function notify(msg){
-  $("toast").textContent = msg;
-  $("toast").classList.add("show");
-  setTimeout(() => $("toast").classList.remove("show"), 2600);
-}
-
-async function api(path, options = {}){
-  const r = await fetch(path, {headers:{"Content-Type":"application/json"}, ...options});
-  let data = {};
-  try { data = await r.json(); } catch(_) {}
-  if(!r.ok) throw new Error(data.error || ("HTTP " + r.status));
-  return data;
-}
-
-async function loadAll(){
-  try{
-    const [o, t, rv, hr, m] = await Promise.all([
-      api("/api/offices"),
-      api("/api/tasks"),
-      api("/api/manager/reviews?status=pending_manager_review"),
-      api("/api/hr/requests?status=pending_creation"),
-      api("/api/models"),
-    ]);
-    offices = o.offices;
-    tasks = t.tasks;
-    reviews = rv.reviews;
-    hrRequests = hr.requests;
-    catalog = m.models;
-  }catch(e){
-    notify("تعذر تحميل البيانات من السيرفر: " + e.message);
-  }
-  renderAll();
-}
-
-function renderAll(){
-  renderStats();
-  renderOffices();
-  renderTasks();
-  renderReviews();
-  renderHr();
-}
-
-function renderStats(){
-  $("stats").textContent =
-    `مكاتب: ${offices.length} | مهام: ${tasks.length} | مراجعات معلقة: ${reviews.length} | طلبات HR: ${hrRequests.length}`;
-}
-
-function renderOffices(){
-  $("officeGrid").innerHTML = offices.map(o => {
-    const count = tasks.filter(t => t.desk_id === o.id).length;
-    return `<article class="dcard">
-      <h3>${esc(o.specialty)} <span class="pill">#${o.id}</span></h3>
-      <div class="hint">عدد المهام: ${count}</div>
-      <div style="margin-top:6px"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
-      <div class="actions" style="margin-top:10px">
-        <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
-        <button class="secondary" data-edit-office="${o.id}">تعديل</button>
-        <button class="danger" data-delete-office="${o.id}">حذف</button>
-      </div>
-    </article>`;
-  }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
-}
-
-function renderTasks(){
-  $("tasksGrid").innerHTML = offices.map(o => {
-    const mine = tasks.filter(t => t.desk_id === o.id);
-    const rows = mine.map(t => `<div class="row">
-        <div class="tt">${esc(t.description)}</div>
-        <div class="bar"><i style="width:${Number(t.progress) || 0}%"></i></div>
-        <div class="pct">نسبة الإنجاز: ${Number(t.progress) || 0}%</div>
-        <div class="meta">
-          <span class="pill">${esc(ST[t.status] || t.status)}</span>
-          <select data-task-status="${t.id}">
-            ${Object.keys(ST).map(k => `<option value="${k}"${k === t.status ? " selected" : ""}>${ST[k]}</option>`).join("")}
-          </select>
-          <button class="secondary" data-run-task="${t.id}" style="padding:4px 8px;font-size:12px">▶ نفّذ بموديل المكتب</button>
-          <button class="danger" data-delete-task="${t.id}" style="padding:4px 8px;font-size:12px">حذف</button>
-        </div>
-        ${t.result ? `<details><summary class="pct" style="cursor:pointer">نتيجة المكتب</summary><div class="tt" style="white-space:pre-wrap;margin-top:6px">${esc(t.result)}</div></details>` : ""}
-      </div>`).join("");
-    return `<article class="dcard">
-      <h3>${esc(o.specialty)}</h3>
-      ${rows || `<div class="empty">مفيش مهام لسه.</div>`}
-    </article>`;
-  }).join("") || `<div class="empty">مفيش مكاتب.</div>`;
-}
-
-function renderReviews(){
-  const officeOptions = offices.map(o => `<option value="${o.id}">${esc(o.specialty)}</option>`).join("");
-  $("reviewsList").innerHTML = reviews.map(r => `<article class="dcard" style="margin-bottom:12px">
-      <h3>${esc(r.task_title)}</h3>
-      <div class="hint">التخصص المقترح: ${esc(r.suggested_specialty)}</div>
-      <div class="tt" style="margin:8px 0;font-size:13px">${esc(r.task_description)}</div>
-      <div class="hint">سبب المدير/النظام: ${esc(r.reason)}</div>
-      <div class="actions" style="margin-top:10px;flex-direction:column;align-items:stretch">
-        <button class="primary" data-confirm-hr="${r.id}">تأكيد عدم التصنيف وإرسالها للـ HR</button>
-        <div style="display:flex;gap:6px">
-          <select id="reassign-${r.id}" style="flex:1;padding:6px;border-radius:6px;border:1px solid var(--line)">${officeOptions}</select>
-          <button class="secondary" data-reassign="${r.id}">إعادة توجيه</button>
-        </div>
-      </div>
-    </article>`).join("") || `<div class="empty">مفيش مهام مستنية مراجعة المدير.</div>`;
-}
-
-function renderHr(){
-  $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard" style="margin-bottom:12px">
-      <h3>${esc(h.requested_specialty)}</h3>
-      <div class="tt" style="font-size:13px">${esc(h.task_title)}</div>
-      <div class="hint">${esc(h.reason)}</div>
-      <div class="actions" style="margin-top:10px">
-        <button class="primary" data-approve-hr="${h.id}">اعتماد وإنشاء المكتب</button>
-      </div>
-    </article>`).join("") || `<div class="empty">مفيش طلبات مستنية الموارد البشرية.</div>`;
-}
-
-// ---------- المكاتب ----------
-function modelOptions(current){
-  const cur = current ? current.provider + "|" + current.model : "";
-  const list = catalog.slice();
-  if(current && current.model && !list.some(m => m.provider + "|" + m.model === cur)){
-    list.push({provider: current.provider, model: current.model, label: current.model, free: false});
-  }
-  return `<option value="">تلقائي حسب التخصص</option>` + list.map(m => {
-    const v = m.provider + "|" + m.model;
-    return `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(m.label)}${m.free ? " (مجاني)" : ""}</option>`;
-  }).join("");
-}
-
-function openOfficeModal(office){
-  $("officeModalTitle").textContent = office ? "تعديل المكتب" : "إضافة مكتب";
-  $("officeId").value = office ? office.id : "";
-  $("officeName").value = office ? office.specialty : "";
-  $("officeModel").innerHTML = modelOptions(office);
-  $("officeModal").classList.add("show");
-  $("officeName").focus();
-}
-
-$("addOfficeBtn").addEventListener("click", () => openOfficeModal(null));
-
-$("saveOfficeBtn").addEventListener("click", async () => {
-  const name = $("officeName").value.trim();
-  const id = $("officeId").value;
-  if(!name){ notify("اكتب اسم التخصص أولاً."); return; }
-  try{
-    const payload = {specialty: name};
-    const picked = $("officeModel").value;
-    if(picked){
-      const [provider, ...rest] = picked.split("|");
-      payload.provider = provider;
-      payload.model = rest.join("|");
-    }
-    if(id){
-      await api(`/api/offices/${id}`, {method:"PUT", body: JSON.stringify(payload)});
-    }else{
-      await api("/api/offices", {method:"POST", body: JSON.stringify(payload)});
-    }
-    $("officeModal").classList.remove("show");
-    notify("تم حفظ المكتب.");
-    loadAll();
-  }catch(e){ notify(e.message); }
-});
-
-$("officeGrid").addEventListener("click", async e => {
-  const edit = e.target.closest("[data-edit-office]");
-  const del = e.target.closest("[data-delete-office]");
-  if(edit){
-    const o = offices.find(x => x.id === Number(edit.dataset.editOffice));
-    if(o) openOfficeModal(o);
-  }
-  if(del){
-    if(!confirm("تمسح المكتب ده؟")) return;
-    try{
-      await api(`/api/offices/${del.dataset.deleteOffice}`, {method:"DELETE"});
-      notify("تم حذف المكتب.");
-      loadAll();
-    }catch(err){ notify(err.message); }
-  }
-});
-
-// ---------- المهام ----------
-function openTaskModal(deskId = ""){
-  $("taskText").value = "";
-  $("taskResult").textContent = "";
-  $("taskDesk").innerHTML =
-    `<option value="">يوجّه المدير تلقائياً</option>` +
-    offices.map(o => `<option value="${o.id}">${esc(o.specialty)} (#${o.id})</option>`).join("");
-  $("taskDesk").value = deskId;
-  $("taskModal").classList.add("show");
-  $("taskText").focus();
-}
-
-$("newTaskBtn").addEventListener("click", () => openTaskModal(""));
-
-$("officeGrid").addEventListener("click", e => {
-  const btn = e.target.closest("[data-task-for]");
-  if(btn) openTaskModal(btn.dataset.taskFor);
-});
-
-$("sendTaskBtn").addEventListener("click", async () => {
-  const text = $("taskText").value.trim();
-  if(!text){ notify("اكتب المهمة أولاً."); return; }
-  const btn = $("sendTaskBtn");
-  btn.disabled = true;
-  $("taskResult").textContent = "المدير بيحلل المهمة...";
-  const deskId = $("taskDesk").value;
-  try{
-    if(deskId){
-      await api("/api/tasks", {
-        method: "POST",
-        body: JSON.stringify({description: text, desk_id: Number(deskId)}),
-      });
-      $("taskModal").classList.remove("show");
-      notify("اتبعتت المهمة للمكتب مباشرة.");
-    }else{
-      const data = await api("/api/manager/route", {
-        method: "POST",
-        body: JSON.stringify({task: text, provider: $("providerSelect").value}),
-      });
-      $("taskModal").classList.remove("show");
-      if(data.desk_id){
-        notify("المهمة اتبعتت للمكتب المناسب.");
-      }else{
-        notify("المهمة مش مطابقة لأي مكتب، وطلعت لمراجعة المدير.");
-        switchPage("reviews");
-      }
-    }
-    loadAll();
-  }catch(e){
-    $("taskResult").textContent = "حصل خطأ: " + e.message;
-  }finally{
-    btn.disabled = false;
-  }
-});
-
-$("tasksGrid").addEventListener("change", async e => {
-  const sel = e.target.closest("select[data-task-status]");
-  if(!sel) return;
-  try{
-    await api(`/api/tasks/${sel.dataset.taskStatus}/status`, {method:"POST", body: JSON.stringify({status: sel.value})});
-    notify("اتحدّثت حالة المهمة.");
-  }catch(err){ notify(err.message); }
-  loadAll();
-});
-
-$("tasksGrid").addEventListener("click", async e => {
-  const run = e.target.closest("[data-run-task]");
-  if(run){
-    run.disabled = true;
-    notify("المكتب شغال على المهمة...");
-    try{
-      const d = await api(`/api/tasks/${run.dataset.runTask}/run`, {method:"POST", body: JSON.stringify({})});
-      notify(d.switched ? "الموديل الأساسي مش شغال، فاتبدّل تلقائياً لـ " + d.model : "خلص التنفيذ بموديل " + d.model);
-    }catch(err){ notify(err.message); }
-    loadAll();
-    return;
-  }
-  const del = e.target.closest("[data-delete-task]");
-  if(!del) return;
-  if(!confirm("تمسح المهمة؟")) return;
-  try{
-    await api(`/api/tasks/${del.dataset.deleteTask}`, {method:"DELETE"});
-    notify("اتمسحت المهمة.");
-  }catch(err){ notify(err.message); }
-  loadAll();
-});
-
-// ---------- مراجعة المدير ----------
-$("reviewsList").addEventListener("click", async e => {
-  const hrBtn = e.target.closest("[data-confirm-hr]");
-  const reBtn = e.target.closest("[data-reassign]");
-  try{
-    if(hrBtn){
-      await api(`/api/manager/reviews/${hrBtn.dataset.confirmHr}/confirm`, {
-        method:"POST", body: JSON.stringify({confirm: true}),
-      });
-      notify("اتبعتت للموارد البشرية.");
-    }
-    if(reBtn){
-      const id = reBtn.dataset.reassign;
-      const deskId = $("reassign-" + id).value;
-      await api(`/api/manager/reviews/${id}/confirm`, {
-        method:"POST", body: JSON.stringify({confirm: false, desk_id: Number(deskId)}),
-      });
-      notify("المهمة اتحولت للمكتب.");
-    }
-  }catch(err){ notify(err.message); }
-  loadAll();
-});
-
-// ---------- الموارد البشرية ----------
-$("hrList").addEventListener("click", async e => {
-  const btn = e.target.closest("[data-approve-hr]");
-  if(!btn) return;
-  try{
-    await api(`/api/hr/requests/${btn.dataset.approveHr}/approve`, {method:"POST", body: JSON.stringify({})});
-    notify("اتعتمد المكتب وتحولت المهمة ليه.");
-  }catch(err){ notify(err.message); }
-  loadAll();
-});
-
-// ---------- التنقل والدخول ----------
-function switchPage(name){
-  document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === name));
-  document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === name));
-  const btn = document.querySelector(`[data-page="${name}"]`);
-  $("pageTitle").textContent = btn ? btn.textContent.replace(/^\S+\s/, "").trim() : name;
-}
-
-document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.page)));
-document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
-$("refreshBtn").addEventListener("click", loadAll);
-
-$("loginForm").addEventListener("submit", e => {
-  e.preventDefault();
-  // تسجيل دخول تجريبي فقط، ومش حماية حقيقية
-  if($("username").value.trim() !== "admin" || $("password").value !== "ChangeMe123!"){
-    notify("بيانات الدخول غير صحيحة.");
-    return;
-  }
-  $("login").classList.add("hidden");
-  $("app").classList.remove("hidden");
-  loadAll();
-});
-
-$("logoutBtn").addEventListener("click", () => {
-  $("app").classList.add("hidden");
-  $("login").classList.remove("hidden");
-  $("password").value = "";
-});
-</script>
+<script src="/static/js/mintora.js"></script>
 </body>
 </html>

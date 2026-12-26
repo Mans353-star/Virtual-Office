@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mintora.local/schemas/media_manifest.schema.json",
+  "title": "Mintora Media Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "media_id", "tenant_id", "source", "probe", "proxy", "keyframes", "transcript", "processing"],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0"},
+    "media_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "tenant_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "object_id"],
+      "properties": {
+        "provider": {"type": "string", "minLength": 1},
+        "object_id": {"type": "string", "minLength": 1},
+        "grant_id": {"type": "string"},
+        "display_name": {"type": "string", "maxLength": 255}
+      }
+    },
+    "probe": {
+      "type": "object", "additionalProperties": false,
+      "required": ["duration_seconds", "streams"],
+      "properties": {
+        "duration_seconds": {"type": "number", "minimum": 0},
+        "width": {"type": ["integer", "null"], "minimum": 1},
+        "height": {"type": ["integer", "null"], "minimum": 1},
+        "fps": {"type": ["number", "null"], "minimum": 0},
+        "size_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "video_codec": {"type": ["string", "null"]},
+        "audio_codec": {"type": ["string", "null"]},
+        "streams": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "proxy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["queued", "processing", "ready", "failed"]},
+        "reference": {"type": ["string", "null"]},
+        "expires_at": {"type": ["string", "null"], "format": "date-time"},
+        "size_bytes": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "keyframes": {"type": "array", "maxItems": 100, "items": {"type": "object", "required": ["timestamp_seconds", "reference"], "properties": {"timestamp_seconds": {"type": "number", "minimum": 0}, "reference": {"type": "string", "minLength": 1}}}},
+    "transcript": {"type": "array", "maxItems": 20000, "items": {"type": "object", "required": ["start_seconds", "end_seconds", "text"], "properties": {"start_seconds": {"type": "number", "minimum": 0}, "end_seconds": {"type": "number", "exclusiveMinimum": 0}, "text": {"type": "string", "maxLength": 2000}}}},
+    "suggested_actions": {"type": "array", "items": {"type": "string", "maxLength": 300}},
+    "processing": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "updated_at"],
+      "properties": {
+        "status": {"enum": ["queued", "processing", "ready", "failed"]},
+        "updated_at": {"type": "string", "format": "date-time"},
+        "error_code": {"type": ["string", "null"]},
+        "profile_id": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

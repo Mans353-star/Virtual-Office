@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mintora.local/schemas/office_references.schema.json",
+  "title": "Mintora Office Reference Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated_at", "offices"],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "offices": {
+      "type": "array", "minItems": 14, "maxItems": 14,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["office_id", "title", "references"],
+        "properties": {
+          "office_id": {"type": "string", "minLength": 1},
+          "title": {"type": "string", "minLength": 1},
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["reference_id", "title", "url", "trust_status", "scope"],
+              "properties": {
+                "reference_id": {"type": "string", "minLength": 1},
+                "title": {"type": "string", "minLength": 1},
+                "url": {"type": "string", "format": "uri"},
+                "repository": {"type": ["string", "null"], "format": "uri"},
+                "publisher": {"type": "string"},
+                "version": {"type": ["string", "null"]},
+                "reviewed_at": {"type": ["string", "null"], "format": "date"},
+                "trust_status": {"enum": ["candidate", "approved", "rejected", "expired"]},
+                "scope": {"type": "string", "minLength": 1},
+                "pinned_revision": {"type": ["string", "null"]}
+              }
+            }
+          }
+        }
+      }
+    },
+    "cross_office_quality": {"type": "array", "items": {"type": "object"}}
+  }
+}

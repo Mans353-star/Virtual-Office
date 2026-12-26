@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "center_name": "MINTORA Local Compliance Center",
+  "storage": {
+    "directory": "./data"
+  },
+  "import": {
+    "monthly_archive_directory": "./incoming",
+    "move_verified_archives_to": "./data/verified"
+  },
+  "reconciliation": {
+    "group_by": [
+      "month",
+      "provider",
+      "model",
+      "usage_unit"
+    ],
+    "alert_absolute_difference": 1000,
+    "alert_percentage_difference": 2,
+    "require_provider_statement": true,
+    "never_mix_usage_units": true
+  },
+  "reports": {
+    "formats": [
+      "csv",
+      "json",
+      "html"
+    ],
+    "include_customer_breakdown": true,
+    "include_unattributed_usage": true,
+    "directory": "./reports"
+  },
+  "privacy": {
+    "store_api_keys": false,
+    "store_customer_prompts": false,
+    "store_file_contents": false
+  }
+}

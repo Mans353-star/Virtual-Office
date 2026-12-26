@@ -1,0 +1,26 @@
+[Unit]
+Description=Mintora encrypted tenant backup
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/mintora/mintora.env
+
+[Service]
+Type=oneshot
+User=mintora
+Group=mintora
+WorkingDirectory=/opt/mintora/app
+EnvironmentFile=/etc/mintora/mintora.env
+UMask=0077
+ExecStart=/opt/mintora/venv/bin/python -m mintora_backup backup --all
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/srv/mintora/data /srv/mintora/backups

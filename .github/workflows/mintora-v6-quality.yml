@@ -31,9 +31,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install Flask pytest pytest-cov ruff bandit pip-audit Pillow pandas python-dotenv cryptography python-docx
-      - name: Install AI SDKs for opt-in live provider tests
-        if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[live-provider-smoke]') || contains(github.event.head_commit.message, '[live-model-benchmark]'))
-        run: python -m pip install openai anthropic google-genai
       - name: Set up Node for frontend syntax checks
         uses: actions/setup-node@v4
         with:
@@ -107,39 +104,59 @@ jobs:
           # The application does not use PIL.ImageMath; a source guard enforces that precondition.
           python -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940
           python -m pip_audit -r requirements-dev.txt
-      - name: Optional live AI provider smoke tests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[live-provider-smoke]')
+      - name: Prepare digest-pinned free local Ollama model
+        if: github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[free-local-model-benchmark]')
         env:
-          MINTORA_LIVE_PROVIDER_TESTS: "true"
-          MINTORA_LIVE_PROVIDERS: ${{ vars.MINTORA_LIVE_PROVIDERS }}
-          MINTORA_LIVE_MODEL_GEMINI: ${{ vars.MINTORA_LIVE_MODEL_GEMINI }}
-          MINTORA_LIVE_MODEL_OPENAI: ${{ vars.MINTORA_LIVE_MODEL_OPENAI }}
-          MINTORA_LIVE_MODEL_CLAUDE: ${{ vars.MINTORA_LIVE_MODEL_CLAUDE }}
-          MINTORA_LIVE_MODEL_OPENROUTER: ${{ vars.MINTORA_LIVE_MODEL_OPENROUTER }}
-          MINTORA_LIVE_MODEL_OMNIROUTE: ${{ vars.MINTORA_LIVE_MODEL_OMNIROUTE }}
-          OMNIROUTE_BASE_URL: ${{ vars.OMNIROUTE_BASE_URL }}
-          GEMINI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',gemini,') && secrets.GEMINI_API_KEY || '' }}
-          OPENAI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openai,') && secrets.OPENAI_API_KEY || '' }}
-          ANTHROPIC_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',claude,') && secrets.ANTHROPIC_API_KEY || '' }}
-          OPENROUTER_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openrouter,') && secrets.OPENROUTER_API_KEY || '' }}
-          OMNIROUTE_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',omniroute,') && secrets.OMNIROUTE_API_KEY || '' }}
-        run: python -m pytest -q tests/test_live_provider_smoke.py
-      - name: Optional live model benchmark against sandbox golden outputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[live-model-benchmark]')
+          MINTORA_FREE_LOCAL_MODEL_DIGEST: ${{ vars.MINTORA_FREE_LOCAL_MODEL_DIGEST }}
+        run: |
+          echo "MINTORA_FREE_LOCAL_BENCHMARK=false" >> "$GITHUB_ENV"
+          if ! [[ "$MINTORA_FREE_LOCAL_MODEL_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::warning::Free local benchmark skipped: configure a verified SHA-256 digest for qwen2.5:1.5b."
+            exit 0
+          fi
+          if ! docker run --detach --name mintora-ollama --publish 11434:11434 ollama/ollama:0.6.8; then
+            echo "::warning::Free local benchmark skipped: local Ollama container could not start."
+            exit 0
+          fi
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:11434/api/tags >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          if ! curl --silent --fail http://127.0.0.1:11434/api/tags >/dev/null; then
+            echo "::warning::Free local benchmark skipped: local Ollama service did not become ready."
+            exit 0
+          fi
+          if ! docker exec mintora-ollama ollama pull qwen2.5:1.5b; then
+            echo "::warning::Free local benchmark skipped: the pinned local model could not be downloaded."
+            exit 0
+          fi
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.request
+
+          expected = os.environ["MINTORA_FREE_LOCAL_MODEL_DIGEST"]
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+              models = json.loads(response.read().decode("utf-8")).get("models", [])
+          actual = next(
+              (item.get("digest") for item in models if item.get("name") == "qwen2.5:1.5b"),
+              None,
+          )
+          if actual != expected:
+              print("::warning::Free local benchmark skipped: local model digest does not match the configured verified pin.")
+              sys.exit(0)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write("MINTORA_FREE_LOCAL_BENCHMARK=true\\n")
+          print("Verified local model digest. No provider API key or hosted inference endpoint is configured.")
+          PY
+      - name: Optional free local model benchmark against sandbox golden outputs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[free-local-model-benchmark]')
         env:
-          MINTORA_LIVE_BENCHMARK: "true"
-          MINTORA_LIVE_BENCHMARK_CONFIRM: ${{ vars.MINTORA_LIVE_BENCHMARK_CONFIRM }}
-          MINTORA_BENCHMARK_MIN_SCORE: ${{ vars.MINTORA_BENCHMARK_MIN_SCORE || '80' }}
-          MINTORA_LIVE_PROVIDERS: ${{ vars.MINTORA_LIVE_PROVIDERS }}
-          MINTORA_LIVE_MODEL_GEMINI: ${{ vars.MINTORA_LIVE_MODEL_GEMINI }}
-          MINTORA_LIVE_MODEL_OPENAI: ${{ vars.MINTORA_LIVE_MODEL_OPENAI }}
-          MINTORA_LIVE_MODEL_CLAUDE: ${{ vars.MINTORA_LIVE_MODEL_CLAUDE }}
-          MINTORA_LIVE_MODEL_OPENROUTER: ${{ vars.MINTORA_LIVE_MODEL_OPENROUTER }}
-          MINTORA_LIVE_MODEL_OMNIROUTE: ${{ vars.MINTORA_LIVE_MODEL_OMNIROUTE }}
-          OMNIROUTE_BASE_URL: ${{ vars.OMNIROUTE_BASE_URL }}
-          GEMINI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',gemini,') && secrets.GEMINI_API_KEY || '' }}
-          OPENAI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openai,') && secrets.OPENAI_API_KEY || '' }}
-          ANTHROPIC_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',claude,') && secrets.ANTHROPIC_API_KEY || '' }}
-          OPENROUTER_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openrouter,') && secrets.OPENROUTER_API_KEY || '' }}
-          OMNIROUTE_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',omniroute,') && secrets.OMNIROUTE_API_KEY || '' }}
+          MINTORA_FREE_LOCAL_MODEL_DIGEST: ${{ vars.MINTORA_FREE_LOCAL_MODEL_DIGEST }}
         run: python -m pytest -q -s tests/test_live_model_benchmark.py
+      - name: Stop free local model container
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[free-local-model-benchmark]')
+        run: docker rm --force mintora-ollama || true

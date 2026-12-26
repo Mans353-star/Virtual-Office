@@ -273,7 +273,7 @@ def _send_reset_email(email: str, token: str) -> bool:
     password = os.environ.get("MINTORA_SMTP_PASSWORD", "")
     use_tls = os.environ.get("MINTORA_SMTP_STARTTLS", "1").strip().lower() not in {"0", "false", "no"}
     base_url = current_app.config.get("MINTORA_PUBLIC_BASE_URL", "").rstrip("/")
-    reset_url = f"{base_url}/reset-password?token={token}"
+    reset_url = f"{base_url}/?reset_token={token}"
     message = EmailMessage()
     message["Subject"] = "Mintora password reset"
     message["From"] = sender

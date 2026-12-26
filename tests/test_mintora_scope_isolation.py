@@ -28,7 +28,8 @@ def scoped_app(tmp_path):
             "password": "Strong-Password-2026!A", "place_name": "Mintora Cairo",
         })
         assert response.status_code == 202
-    org_id = auth._resolve_or_create_org("Mintora Cairo")
+    with app.app_context():
+        org_id = auth._resolve_or_create_org("Mintora Cairo")
     location_a = rbac.create_location(rbac_db, org_id, "Branch Alpha", "branch-alpha")
     location_b = rbac.create_location(rbac_db, org_id, "Branch Beta", "branch-beta")
     department_a = rbac.create_department(rbac_db, org_id, location_a, "Sales", "sales")

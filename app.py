@@ -6571,7 +6571,7 @@ def company_brain_ingestion_list():
 
 @app.route("/api/company-brain/ingestion", methods=["POST"])
 def company_brain_ingestion_stage():
-    if not has_capability(session.get("tenant_role"), "company_brain.submit"):
+    if not has_capability(session.get("tenant_role"), "company_brain.review"):
         return jsonify(error="إضافة مصادر خارجية متاحة لمالك الحساب أو مديره فقط."), 403
     data = request.get_json(silent=True) or {}
     try:

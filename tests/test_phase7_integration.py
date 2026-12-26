@@ -3,6 +3,8 @@ from search_index import index_document
 
 
 from security_test_helpers import set_platform_admin_session
+
+
 def test_agent_system_includes_approved_office_references():
     office = {"slug": "editing_design", "specialty": "المونتاج والتصميم"}
     prompt = mintora_app.agent_system("executor", office, "نفذ المهمة", '{"result": "text"}')

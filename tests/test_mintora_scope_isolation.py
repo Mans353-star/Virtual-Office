@@ -128,6 +128,39 @@ def test_worker_cannot_read_or_list_another_department_in_same_branch(scoped_app
     assert denied == 1
 
 
+def test_organization_scope_rejects_cross_organization_record_ids(scoped_app):
+    other_org = rbac.create_organization(
+        scoped_app["db"], "Other Organization", "other-organization"
+    )
+    other_location = rbac.create_location(
+        scoped_app["db"], other_org, "Other Branch", "other-branch"
+    )
+    other_department = rbac.create_department(
+        scoped_app["db"], other_org, other_location, "Other Team", "other-team"
+    )
+    record_id = "foreign-organization-record"
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        conn.execute(
+            """INSERT INTO scoped_records
+               (id,organization_id,location_id,department_id,payload_json,created_by,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (record_id, other_org, other_location, other_department,
+             '{"title":"private to another organization"}',
+             scoped_app["ids"]["org@example.test"], "2026-12-26T00:00:00+00:00"),
+        )
+    org_admin = _login(scoped_app["app"], "org@example.test")
+    response = org_admin.get(f"/api/v2/scoped/records/{record_id}")
+    assert response.status_code == 403
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        audit = conn.execute(
+            """SELECT outcome,details_json FROM audit_logs
+               WHERE action='scoped_record_read_denied' AND resource_id=?""",
+            (record_id,),
+        ).fetchone()
+    assert audit is not None and audit[0] == "denied"
+    assert other_org in audit[1]
+
+
 def test_scoped_create_rejects_foreign_branch_and_department_with_audit(scoped_app):
     manager = _login(scoped_app["app"], "manager@example.test")
     response = manager.post("/api/v2/scoped/records", json={

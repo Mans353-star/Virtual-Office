@@ -310,3 +310,36 @@ def test_approved_action_can_be_claimed_only_once_under_concurrency(tmp_path):
         worker.join(timeout=5)
     assert outcomes.count("claimed") == 1
     assert outcomes.count("denied") == 1
+
+
+
+def test_review_queues_remain_bounded_with_large_tenant_backlog(conn):
+    brain_rows = []
+    approval_rows = []
+    for index in range(1200):
+        stamp = f"2026-12-25T00:{index // 60:02d}:{index % 60:02d}+00:00"
+        brain_rows.append((
+            f"entry-scale-{index}", "other", f"Pending entry {index}", "untrusted content",
+            "[]", None, "d" * 64, "pending", 1, "member-1", stamp, stamp,
+        ))
+        approval_rows.append((
+            f"approval-scale-{index}", "company.setting.change", "{}", "e" * 64,
+            "Pending review", "pending", "member-1", f"scale-key-{index}", stamp,
+            "2027-01-01T00:00:00+00:00",
+        ))
+    conn.executemany(
+        """INSERT INTO company_brain_entries
+           (entry_id,kind,title,content,tags_json,source_ref,content_sha256,status,version,
+            created_by,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        brain_rows,
+    )
+    conn.executemany(
+        """INSERT INTO company_approval_requests
+           (approval_id,action_type,action_payload_json,action_sha256,reason,status,
+            requester_id,idempotency_key,created_at,expires_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        approval_rows,
+    )
+    assert len(list_brain_entries(conn, status="pending", limit=1000)) == 100
+    assert len(list_approval_requests(conn, status="pending", limit=1000)) == 100

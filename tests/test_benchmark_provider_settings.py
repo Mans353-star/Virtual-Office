@@ -1,131 +1,51 @@
-import sys
-import types
-from types import SimpleNamespace
-
-import app as mintora_app
+from pathlib import Path
 
 
-def test_openai_benchmark_client_disables_sdk_retries(monkeypatch):
-    captured = {}
-
-    class FakeOpenAI:
-        def __init__(self, **kwargs):
-            captured["client"] = kwargs
-            self.chat = SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=lambda **_kwargs: SimpleNamespace(
-                        id="openai-benchmark-request",
-                        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
-                        choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))],
-                    )
-                )
-            )
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
-    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
-    monkeypatch.setenv("MINTORA_LIVE_BENCHMARK", "true")
-    mintora_app.clear_provider_usage()
-    assert mintora_app.ask_openai("system", "user", model="test-model", max_output_tokens=128) == "{}"
-    assert captured["client"]["max_retries"] == 0
-    assert captured["client"]["timeout"] == 45
-    mintora_app.clear_provider_usage()
-
-
-def test_claude_benchmark_client_disables_sdk_retries_and_sampling(monkeypatch):
-    captured = {}
-
-    class FakeAnthropic:
-        def __init__(self, **kwargs):
-            captured["client"] = kwargs
-            self.messages = SimpleNamespace(
-                create=lambda **kwargs: (
-                    captured.update(message=kwargs)
-                    or SimpleNamespace(
-                        id="claude-benchmark-request",
-                        usage=SimpleNamespace(input_tokens=10, output_tokens=5),
-                        content=[SimpleNamespace(text="{}")],
-                    )
-                )
-            )
-
-    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=FakeAnthropic))
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only-key")
-    monkeypatch.setenv("MINTORA_LIVE_BENCHMARK", "true")
-    mintora_app.clear_provider_usage()
-    assert mintora_app.ask_claude("system", "user", model="test-model", max_output_tokens=128) == "{}"
-    assert captured["client"]["max_retries"] == 0
-    assert captured["client"]["timeout"] == 45
-    assert captured["message"]["temperature"] == 0
-    mintora_app.clear_provider_usage()
-
-
-def test_gemini_benchmark_client_sets_one_attempt_and_zero_temperature(monkeypatch):
-    captured = {}
-
-    class HttpRetryOptions:
-        def __init__(self, **kwargs):
-            self.__dict__.update(kwargs)
-
-    class HttpOptions:
-        def __init__(self, **kwargs):
-            self.__dict__.update(kwargs)
-
-    class GenerateContentConfig:
-        def __init__(self, **kwargs):
-            self.__dict__.update(kwargs)
-
-    class FakeClient:
-        def __init__(self, **kwargs):
-            captured["client"] = kwargs
-            self.models = SimpleNamespace(
-                generate_content=lambda **kwargs: (
-                    captured.update(generation=kwargs)
-                    or SimpleNamespace(
-                        text="{}",
-                        response_id="gemini-benchmark-request",
-                        usage_metadata=SimpleNamespace(
-                            prompt_token_count=10,
-                            candidates_token_count=5,
-                            total_token_count=15,
-                            cached_content_token_count=0,
-                        ),
-                    )
-                )
-            )
-
-    google_module = types.ModuleType("google")
-    genai_module = types.ModuleType("google.genai")
-    types_module = types.ModuleType("google.genai.types")
-    genai_module.Client = FakeClient
-    genai_module.types = types_module
-    google_module.genai = genai_module
-    types_module.HttpRetryOptions = HttpRetryOptions
-    types_module.HttpOptions = HttpOptions
-    types_module.GenerateContentConfig = GenerateContentConfig
-    monkeypatch.setitem(sys.modules, "google", google_module)
-    monkeypatch.setitem(sys.modules, "google.genai", genai_module)
-    monkeypatch.setitem(sys.modules, "google.genai.types", types_module)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-only-key")
-    monkeypatch.setenv("MINTORA_LIVE_BENCHMARK", "true")
-    mintora_app.clear_provider_usage()
-    assert mintora_app.ask_gemini("system", "user", model="test-model", max_output_tokens=128) == "{}"
-    assert captured["client"]["http_options"].retry_options.attempts == 1
-    assert captured["client"]["http_options"].timeout == 45000
-    assert captured["generation"]["config"].temperature == 0
-    mintora_app.clear_provider_usage()
-
-
-
-def test_paid_live_provider_workflow_requires_explicit_provider_selection_and_security_branch():
-    from pathlib import Path
-
+def test_benchmark_workflow_is_free_local_only_and_has_zero_paid_api_secrets():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "mintora-v6-quality.yml"
     ).read_text(encoding="utf-8")
-    assert workflow.count("github.ref == 'refs/heads/mintora-security-audit-hardening'") == 2
-    assert "vars.MINTORA_LIVE_PROVIDERS || 'gemini'" not in workflow
-    for provider in ("gemini", "openai", "claude", "openrouter", "omniroute"):
-        assert f",{provider}," in workflow
+
+    assert "secrets." not in workflow
+    assert "GEMINI_API_KEY" not in workflow
+    assert "OPENAI_API_KEY" not in workflow
+    assert "ANTHROPIC_API_KEY" not in workflow
+    assert "OPENROUTER_API_KEY" not in workflow
+    assert "OMNIROUTE_API_KEY" not in workflow
+    assert "MINTORA_LIVE_PROVIDERS" not in workflow
+    assert "MINTORA_LIVE_BENCHMARK_CONFIRM" not in workflow
+    assert "I_ACCEPT_PROVIDER_COSTS" not in workflow
+
+    assert "ollama/ollama:0.6.8" in workflow
+    assert "qwen2.5:1.5b" in workflow
+    assert "MINTORA_FREE_LOCAL_MODEL_DIGEST" in workflow
+    assert "sha256:[0-9a-f]{64}" in workflow
+    assert "free-local-model-benchmark" in workflow
+    assert "tests/test_live_model_benchmark.py" in workflow
+    assert "github.ref == 'refs/heads/mintora-security-audit-hardening'" in workflow
+
+
+def test_live_benchmark_test_contains_no_hosted_provider_or_api_key_path():
+    live_test = (
+        Path(__file__).resolve().parents[1]
+        / "tests"
+        / "test_live_model_benchmark.py"
+    ).read_text(encoding="utf-8")
+
+    for forbidden in (
+        "GEMINI_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OMNIROUTE_API_KEY",
+        "MINTORA_LIVE_PROVIDERS",
+        "https://",
+        "I_ACCEPT_PROVIDER_COSTS",
+    ):
+        assert forbidden not in live_test
+    assert "127.0.0.1:11434" in live_test
+    assert "timeout=45" in live_test
+    assert "num_predict" in live_test

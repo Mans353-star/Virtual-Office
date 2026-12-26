@@ -7,7 +7,7 @@ from app import AIError, call_with_fallback
 
 def test_daily_budget_block_happens_before_external_provider_call(monkeypatch, tmp_path):
     wallet_db = tmp_path / "wallet.sqlite3"
-    mintora_app.WALLET_DB_PATH = str(wallet_db)
+    monkeypatch.setattr(mintora_app, "WALLET_DB_PATH", str(wallet_db))
     set_tenant_budget_policy(
         wallet_db, "tenant-budget-gate",
         daily_limit_units=10, monthly_limit_units=100,

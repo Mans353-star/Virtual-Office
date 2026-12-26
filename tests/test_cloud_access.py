@@ -262,3 +262,34 @@ def test_provider_host_wildcard_is_suffix_scoped(monkeypatch):
             "https://googleusercontent.com/file",
             allowed_hosts={"*.googleusercontent.com"},
         )
+
+
+def test_signed_url_rejects_mixed_public_and_private_dns_answers(monkeypatch):
+    monkeypatch.setattr(
+        cloud_access.socket,
+        "getaddrinfo",
+        lambda host, port, type=None: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+        ],
+    )
+    with pytest.raises(ValueError, match="unsafe address"):
+        cloud_access.validate_signed_url(
+            "https://cdn.example.test/file",
+            allowed_hosts={"cdn.example.test"},
+        )
+
+
+def test_wildcard_host_allowlist_rejects_apex_and_suffix_confusion(monkeypatch):
+    _public_dns(monkeypatch)
+    with pytest.raises(ValueError, match="not allowlisted"):
+        cloud_access.validate_signed_url(
+            "https://example.test/file", allowed_hosts={"*.example.test"}
+        )
+    with pytest.raises(ValueError, match="not allowlisted"):
+        cloud_access.validate_signed_url(
+            "https://notexample.test/file", allowed_hosts={"*.example.test"}
+        )
+    assert cloud_access.validate_signed_url(
+        "https://cdn.example.test/file", allowed_hosts={"*.example.test"}
+    )["host"] == "cdn.example.test"

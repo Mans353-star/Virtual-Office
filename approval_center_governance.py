@@ -103,16 +103,20 @@ def create_approval_center_blueprint(
             return jsonify(error="السبب ومفتاح التكرار مطلوبان.", code="approval_request_invalid"), 400
         try:
             payload = _build_budget_payload(tenant_id, data.get("policy") or {})
-            with db_factory() as conn:
-                init_company_brain_schema(conn)
-                row = create_approval_request(
-                    conn, action_type=BUDGET_ACTION, action_payload=payload,
-                    reason=reason,
-                    requester_id=str(session.get("tenant_user_id") or ""),
-                    idempotency_key=idem,
-                    expires_in_hours=data.get("expires_in_hours", 24),
-                    tenant_id=tenant_id,
-                )
+            path = _tenant_db(tenant_id)
+            if not path:
+                return jsonify(error="مساحة العميل غير موجودة.", code="tenant_not_found"), 404
+            with tenant_context(path):
+                with db_factory(path) as conn:
+                    init_company_brain_schema(conn)
+                    row = create_approval_request(
+                        conn, action_type=BUDGET_ACTION, action_payload=payload,
+                        reason=reason,
+                        requester_id=str(session.get("tenant_user_id") or ""),
+                        idempotency_key=idem,
+                        expires_in_hours=data.get("expires_in_hours", 24),
+                        tenant_id=tenant_id,
+                    )
             return jsonify(ok=True, status=row["status"], request_id=row["approval_id"],
                            action_sha256=row["action_sha256"], expires_at=row["expires_at"],
                            human_approval_required=True), 201

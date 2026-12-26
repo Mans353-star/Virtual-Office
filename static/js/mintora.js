@@ -977,11 +977,18 @@ function renderHr(){
     '<option value="' + esc(profile.profile_office_id) + '">' + esc(profile.office_title) + '</option>'
   ).join("");
   $("officeFactoryPanel")?.classList.toggle("hidden", !isOfficeAdmin());
-  $("officeFactoryDraftList").innerHTML = officeFactoryDrafts.map(d => `<article class="dcard mb-12">
+  $("officeFactoryDraftList").innerHTML = officeFactoryDrafts.map(d => {
+    const profiles = d.blueprint?.profiles || [];
+    return `<article class="dcard mb-12">
       <h4>${esc(d.office_title)} <span class="pill">${esc(d.status)}</span></h4>
       <div class="hint">المعرّف: ${esc(d.office_id)} · المسودة #${d.id} · ${esc(d.created_at)}</div>
-      ${d.status === "draft" ? `<button class="primary" data-factory-approve="${d.id}">مراجعة واعتماد المكتب وإنشاؤه</button>` : `<div class="hint">المكتب المعتمد: #${esc(d.approved_office_id || "")}</div>`}
-    </article>`).join("") || '<div class="empty">لا توجد مسودات لمصنع المكاتب حتى الآن.</div>';
+      <p>${esc(d.blueprint?.logic?.purpose || "تعذر تحميل وصف المسودة.")}</p>
+      <details><summary>مراجعة ملفات الأدوار والمهارات (${profiles.length}/7)</summary>
+        ${profiles.map(p => `<div class="dcard mb-8"><strong>${esc(p.title)}</strong><p>${esc(p.responsibility)}</p><div class="hint">المهارات: ${(p.skills || []).map(esc).join("، ")}</div><div class="hint">الحدود: ${esc(p.boundary)}</div></div>`).join("")}
+      </details>
+      ${d.status === "draft" && profiles.length === 7 ? `<button class="primary mt-10" data-factory-approve="${d.id}">اعتماد المكتب وإنشاؤه</button>` : `<div class="hint">المكتب المعتمد: #${esc(d.approved_office_id || "")}</div>`}
+    </article>`;
+  }).join("") || '<div class="empty">لا توجد مسودات لمصنع المكاتب حتى الآن.</div>';
   $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard mb-12">
       <h3>${esc(h.requested_specialty)}</h3>
       <div class="tt text-small">${esc(h.task_title)}</div>

@@ -91,6 +91,48 @@ def test_role_scope_cannot_be_widened_or_mismatched(rbac_db):
             )
 
 
+def test_duplicate_role_assignment_is_rejected_for_null_and_tenant_scopes(rbac_db):
+    platform_user = rbac.create_pending_user(
+        rbac_db, "platform@example.test", "Platform User", "Platform-Strong-Password-1"
+    )
+    with rbac.connect(rbac_db) as conn:
+        platform_role = conn.execute(
+            "SELECT id FROM roles WHERE role_key='super_admin'"
+        ).fetchone()["id"]
+        conn.execute(
+            """INSERT INTO user_roles(id,user_id,role_id,created_at)
+               VALUES('platform-role-1',?,?,?)""",
+            (platform_user, platform_role, rbac.utc_now()),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """INSERT INTO user_roles(id,user_id,role_id,created_at)
+                   VALUES('platform-role-2',?,?,?)""",
+                (platform_user, platform_role, rbac.utc_now()),
+            )
+
+    org = rbac.create_organization(rbac_db, "Organization A", "organization-a")
+    org_user = rbac.create_pending_user(
+        rbac_db, "org-admin@example.test", "Organization Admin",
+        "Organization-Strong-Password-1", organization_id=org,
+    )
+    with rbac.connect(rbac_db) as conn:
+        org_role = conn.execute(
+            "SELECT id FROM roles WHERE role_key='organization_admin'"
+        ).fetchone()["id"]
+        conn.execute(
+            """INSERT INTO user_roles(id,user_id,role_id,organization_id,created_at)
+               VALUES('org-role-1',?,?,?,?)""",
+            (org_user, org_role, org, rbac.utc_now()),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """INSERT INTO user_roles(id,user_id,role_id,organization_id,created_at)
+                   VALUES('org-role-2',?,?,?,?)""",
+                (org_user, org_role, org, rbac.utc_now()),
+            )
+
+
 def test_superadmin_seed_is_hashed_audited_and_one_time(rbac_db):
     user_id = rbac.seed_superadmin(
         rbac_db, "root@example.test", "Platform Owner", "SuperAdmin-Strong-Password-1"

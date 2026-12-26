@@ -23,7 +23,7 @@ def configure_trusted_proxy(app, environ=None) -> int:
             x_for=hops,
             x_proto=hops,
             x_host=hops,
-            x_port=hops,
+            x_port=0,
             x_prefix=0,
         )
     return hops

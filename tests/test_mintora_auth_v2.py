@@ -7,7 +7,7 @@ from flask import Flask
 from werkzeug.security import check_password_hash
 
 import mintora_auth_v2 as auth
-from platform_admin_store import bootstrap_platform_admin, init_platform_admin_db
+from platform_admin_store import (\n    authenticate_platform_admin, bootstrap_platform_admin, init_platform_admin_db,\n)
 
 
 @pytest.fixture
@@ -243,6 +243,82 @@ def test_forgot_password_rate_limit_is_generic(auth_app, monkeypatch):
     ]
     assert all(response.status_code == 202 for response in responses)
     assert len(deliveries) == 5
+
+
+
+def test_platform_admin_password_reset_updates_same_identity_and_revokes_session(auth_app, monkeypatch):
+    client = auth_app.test_client()
+    login = client.post(
+        "/api/v2/auth/login",
+        json={"email": "root@example.test",
+              "password": "Platform-Admin-Password-2026!"},
+    )
+    assert login.status_code == 200
+    delivered = {}
+    monkeypatch.setattr(
+        auth, "_send_reset_email",
+        lambda email, token: delivered.update(email=email, token=token) or True,
+    )
+    client.post(
+        "/api/v2/auth/forgot-password",
+        json={"email": "root@example.test", "place_name": ""},
+    )
+    changed = client.post(
+        "/api/v2/auth/reset-password",
+        json={"token": delivered["token"],
+              "new_password": "New-Platform-Admin-Password-2026!"},
+    )
+    assert changed.status_code == 200
+    assert client.get("/api/v2/auth/session").get_json()["authenticated"] is False
+    assert authenticate_platform_admin(
+        auth_app.config["TEST_ADMIN_DB"], "root@example.test",
+        "Platform-Admin-Password-2026!",
+    ) is None
+    assert authenticate_platform_admin(
+        auth_app.config["TEST_ADMIN_DB"], "root@example.test",
+        "New-Platform-Admin-Password-2026!",
+    ) is not None
+
+
+def test_approval_enforces_location_and_department_scope(auth_app):
+    client = auth_app.test_client()
+    register(client)
+    user_id = _user_id(auth_app)
+    org_id = _org_id(auth_app)
+    import mintora_rbac as rbac
+
+    location_id = rbac.create_location(
+        auth_app.config["TEST_RBAC_DB"], org_id, "Main Branch", "main-branch",
+    )
+    department_id = rbac.create_department(
+        auth_app.config["TEST_RBAC_DB"], org_id, location_id, "Operations", "operations",
+    )
+    client.post(
+        "/api/v2/auth/login",
+        json={"email": "root@example.test",
+              "password": "Platform-Admin-Password-2026!"},
+    )
+    invalid = client.post(
+        f"/api/v2/admin/users/{user_id}/approve",
+        json={"role_key": "client_worker", "organization_id": org_id,
+              "location_id": location_id, "department_id": "not-this-department"},
+    )
+    assert invalid.status_code == 400
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        assert conn.execute("SELECT status FROM users WHERE id=?", (user_id,)).fetchone()[0] == "pending"
+    valid = client.post(
+        f"/api/v2/admin/users/{user_id}/approve",
+        json={"role_key": "client_worker", "organization_id": org_id,
+              "location_id": location_id, "department_id": department_id},
+    )
+    assert valid.status_code == 200
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        assignment = conn.execute(
+            """SELECT r.role_key,ur.organization_id,ur.location_id,ur.department_id
+               FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?""",
+            (user_id,),
+        ).fetchone()
+        assert assignment == ("client_worker", org_id, location_id, department_id)
 
 
 def test_organization_admin_cannot_approve_users(auth_app):

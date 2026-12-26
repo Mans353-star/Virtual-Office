@@ -297,9 +297,9 @@ def install_security(app):
     app.json = SafeJSONProvider(app)
     app.url_map.converters["int"] = BoundedIntConverter
     # Bound multipart parsing before Flask allocates a FileStorage object per part.
-    app.config.setdefault("MAX_CONTENT_LENGTH", MAX_REQUEST_BYTES)
-    app.config.setdefault("MAX_FORM_PARTS", MAX_FORM_PARTS)
-    app.config.setdefault("MAX_FORM_MEMORY_SIZE", MAX_FORM_MEMORY_SIZE)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
+    app.config["MAX_FORM_PARTS"] = MAX_FORM_PARTS
+    app.config["MAX_FORM_MEMORY_SIZE"] = MAX_FORM_MEMORY_SIZE
 
     @app.before_request
     def _mintora_request_hardening():

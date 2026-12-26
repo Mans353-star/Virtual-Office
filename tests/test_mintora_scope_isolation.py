@@ -472,3 +472,146 @@ def test_scoped_identity_group_crud_uses_persisted_user_scope_for_all_roles(scop
         ).fetchone()[0]
     assert status[0] == "disabled" and status[1] >= 2
     assert denied >= 4
+
+
+def _create_office(client, organization_id, location_id, department_id, slug):
+    response = client.post("/api/v2/scoped/offices", json={
+        "title": f"Office {slug}", "slug": slug, "specialty": "Operations",
+        "organization_id": organization_id, "location_id": location_id,
+        "department_id": department_id,
+    })
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()["office_id"]
+
+
+def test_scoped_offices_full_role_crud_and_scope_bypass_attempts(scoped_app):
+    app = scoped_app["app"]
+    org_admin = _login(app, "org@example.test")
+    manager = _login(app, "manager@example.test")
+    worker = _login(app, "worker@example.test")
+    platform_admin = _platform_login(app)
+
+    other_org = rbac.create_organization(
+        scoped_app["db"], "Offices Foreign Organization", "offices-foreign-organization"
+    )
+    other_location = rbac.create_location(
+        scoped_app["db"], other_org, "Foreign Branch", "offices-foreign-branch"
+    )
+    other_department = rbac.create_department(
+        scoped_app["db"], other_org, other_location, "Foreign Team", "offices-foreign-team"
+    )
+
+    org_office = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_a"], "org-office"
+    )
+    assert org_admin.get(f"/api/v2/scoped/offices/{org_office}").status_code == 200
+    assert org_admin.patch(
+        f"/api/v2/scoped/offices/{org_office}", json={"title": "Org Office Updated"}
+    ).status_code == 200
+    assert org_admin.delete(f"/api/v2/scoped/offices/{org_office}").get_json()["status"] == "disabled"
+
+    manager_office = _create_office(
+        manager, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_b"], "manager-office"
+    )
+    assert manager.get(f"/api/v2/scoped/offices/{manager_office}").status_code == 200
+    assert manager.patch(
+        f"/api/v2/scoped/offices/{manager_office}", json={"specialty": "Branch Support"}
+    ).status_code == 200
+    assert manager.delete(f"/api/v2/scoped/offices/{manager_office}").status_code == 200
+
+    worker_office = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_a"], "worker-visible"
+    )
+    other_department_office = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_b"], "other-dept"
+    )
+    assert worker.get(f"/api/v2/scoped/offices/{worker_office}").status_code == 200
+    assert worker.get(f"/api/v2/scoped/offices/{other_department_office}").status_code == 403
+    assert worker.patch(
+        f"/api/v2/scoped/offices/{worker_office}", json={"title": "forged"}
+    ).status_code == 403
+    assert worker.delete(f"/api/v2/scoped/offices/{worker_office}").status_code == 403
+    assert worker.post("/api/v2/scoped/offices", json={
+        "title": "Worker Office", "slug": "worker-office", "specialty": "Ops",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_a"],
+        "department_id": scoped_app["dept_a"],
+    }).status_code == 403
+    worker_list = worker.get("/api/v2/scoped/offices").get_json()["offices"]
+    assert {row["office_id"] for row in worker_list} == {worker_office}
+
+    platform_office = _create_office(
+        platform_admin, other_org, other_location, other_department, "platform-office"
+    )
+    assert platform_admin.get(f"/api/v2/scoped/offices/{platform_office}").status_code == 200
+    assert platform_admin.patch(
+        f"/api/v2/scoped/offices/{platform_office}", json={"status": "suspended"}
+    ).status_code == 200
+    assert platform_admin.delete(f"/api/v2/scoped/offices/{platform_office}").status_code == 200
+
+    assert org_admin.get(f"/api/v2/scoped/offices/{platform_office}").status_code == 403
+    assert org_admin.post("/api/v2/scoped/offices", json={
+        "title": "Foreign", "slug": "org-forged-foreign", "specialty": "Ops",
+        "organization_id": other_org, "location_id": other_location,
+        "department_id": other_department,
+    }).status_code == 403
+    assert manager.post("/api/v2/scoped/offices", json={
+        "title": "Foreign Branch", "slug": "manager-forged-branch", "specialty": "Ops",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_b"],
+        "department_id": scoped_app["dept_c"],
+    }).status_code == 403
+    assert manager.get(f"/api/v2/scoped/offices/{other_department_office}").status_code == 200
+    assert manager.patch(
+        f"/api/v2/scoped/offices/{worker_office}",
+        json={"organization_id": other_org, "location_id": other_location,
+              "department_id": other_department, "title": "Scope takeover"},
+    ).status_code == 403
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        owner = conn.execute(
+            "SELECT organization_id,location_id,department_id,status FROM office_scope WHERE office_id=?",
+            (worker_office,),
+        ).fetchone()
+        denied = conn.execute(
+            """SELECT COUNT(*) FROM audit_logs WHERE outcome='denied'
+               AND action IN ('office_create_denied','office_read_denied',
+                              'office_update_denied','office_delete_denied')"""
+        ).fetchone()[0]
+    assert owner[:3] == (scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_a"])
+    assert denied >= 6
+
+
+def test_scoped_office_list_isolated_by_org_location_and_department(scoped_app):
+    app = scoped_app["app"]
+    org_admin = _login(app, "org@example.test")
+    manager = _login(app, "manager@example.test")
+    worker = _login(app, "worker@example.test")
+    other_org = rbac.create_organization(
+        scoped_app["db"], "Office List Other Org", "office-list-other-org"
+    )
+    other_location = rbac.create_location(scoped_app["db"], other_org, "Other Branch", "office-list-branch")
+    other_department = rbac.create_department(
+        scoped_app["db"], other_org, other_location, "Other Team", "office-list-team"
+    )
+    same_branch_other_dept = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_b"], "list-other-dept"
+    )
+    other_branch = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_b"], scoped_app["dept_c"], "list-other-branch"
+    )
+    foreign_org = _create_office(
+        _platform_login(app), other_org, other_location, other_department, "list-foreign-org"
+    )
+    assert same_branch_other_dept in {
+        row["office_id"] for row in manager.get("/api/v2/scoped/offices").get_json()["offices"]
+    }
+    assert other_branch not in {
+        row["office_id"] for row in manager.get("/api/v2/scoped/offices").get_json()["offices"]
+    }
+    assert same_branch_other_dept not in {
+        row["office_id"] for row in worker.get("/api/v2/scoped/offices").get_json()["offices"]
+    }
+    assert other_branch not in {
+        row["office_id"] for row in worker.get("/api/v2/scoped/offices").get_json()["offices"]
+    }
+    assert foreign_org not in {
+        row["office_id"] for row in org_admin.get("/api/v2/scoped/offices").get_json()["offices"]
+    }

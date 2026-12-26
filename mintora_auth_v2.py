@@ -1334,6 +1334,286 @@ def mutate_scoped_record(record_id: str):
         return jsonify(ok=True, updated=True, record_id=record_id)
 
 
+
+def _init_scoped_offices() -> None:
+    """Create the RBAC-native office ownership registry; legacy tenant tables stay untouched."""
+    with rbac.connect(_db_path()) as conn:
+        conn.executescript(
+            """CREATE TABLE IF NOT EXISTS office_scope (
+                   office_id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 2 AND 120),
+                   slug TEXT NOT NULL COLLATE NOCASE
+                       CHECK(length(trim(slug)) BETWEEN 2 AND 64),
+                   specialty TEXT NOT NULL CHECK(length(trim(specialty)) BETWEEN 2 AND 120),
+                   status TEXT NOT NULL DEFAULT 'active'
+                       CHECK(status IN ('active','suspended','disabled')),
+                   organization_id TEXT NOT NULL,
+                   location_id TEXT NOT NULL,
+                   department_id TEXT NOT NULL,
+                   created_by TEXT NOT NULL,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL,
+                   UNIQUE(organization_id, slug),
+                   FOREIGN KEY(organization_id) REFERENCES organizations(id) ON DELETE RESTRICT,
+                   FOREIGN KEY(location_id, organization_id)
+                       REFERENCES locations(id, organization_id) ON DELETE RESTRICT,
+                   FOREIGN KEY(department_id, organization_id, location_id)
+                       REFERENCES departments(id, organization_id, location_id) ON DELETE RESTRICT,
+                   FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE RESTRICT
+               );
+               CREATE INDEX IF NOT EXISTS idx_office_scope_org_location_department
+                 ON office_scope(organization_id,location_id,department_id,status);
+               CREATE TRIGGER IF NOT EXISTS office_scope_owner_immutable
+                 BEFORE UPDATE OF office_id,organization_id,location_id,department_id,created_by
+                 ON office_scope
+                 BEGIN
+                   SELECT RAISE(ABORT, 'office ownership is immutable');
+                 END;"""
+        )
+
+
+def _office_scope_allowed(principal: dict, owner: dict) -> bool:
+    role = principal["role_key"]
+    if role == "super_admin":
+        return True
+    if owner["organization_id"] != principal.get("organization_id"):
+        return False
+    if role == "organization_admin":
+        return True
+    if owner["location_id"] != principal.get("location_id"):
+        return False
+    if role == "location_manager":
+        return True
+    return (
+        role == "client_worker"
+        and owner["department_id"] == principal.get("department_id")
+    )
+
+
+def _office_scope_target_valid(conn, organization_id: str,
+                               location_id: str, department_id: str) -> bool:
+    row = conn.execute(
+        """SELECT 1 FROM departments d
+           JOIN locations l ON l.id=d.location_id
+             AND l.organization_id=d.organization_id
+           JOIN organizations o ON o.id=d.organization_id
+           WHERE d.id=? AND d.organization_id=? AND d.location_id=?
+             AND d.status='active' AND l.status='active' AND o.status='active'""",
+        (department_id, organization_id, location_id),
+    ).fetchone()
+    return row is not None
+
+
+def _office_audit(conn, principal: dict, action: str, outcome: str,
+                  *, office_id: str | None = None, details: dict | None = None) -> None:
+    conn.execute(
+        """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
+           resource_id,outcome,organization_id,location_id,department_id,
+           details_json,ip_address,user_agent,request_id,created_at)
+           VALUES(?,'authorization',?,'office',?,?,?,?,?,?,?,?,?,?)""",
+        (principal["id"], action, office_id, outcome,
+         principal.get("organization_id"), principal.get("location_id"),
+         principal.get("department_id"),
+         json.dumps(details or {}, ensure_ascii=False, sort_keys=True),
+         request.remote_addr, request.headers.get("User-Agent", "")[:512],
+         request.headers.get("X-Request-ID", "")[:128], _stamp()),
+    )
+
+
+def _office_public_row(row) -> dict:
+    return {
+        "office_id": row["office_id"],
+        "title": row["title"],
+        "slug": row["slug"],
+        "specialty": row["specialty"],
+        "status": row["status"],
+        "organization_id": row["organization_id"],
+        "location_id": row["location_id"],
+        "department_id": row["department_id"],
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+@auth_v2.route("/api/v2/scoped/offices", methods=["GET", "POST"])
+def scoped_office_directory():
+    """RBAC-native office CRUD root; never reads or opens legacy office routes."""
+    principal = _request_scoped_principal()
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+
+    if request.method == "GET":
+        role = principal["role_key"]
+        with rbac.connect(_db_path()) as conn:
+            if role == "super_admin":
+                rows = conn.execute(
+                    "SELECT * FROM office_scope ORDER BY created_at DESC LIMIT 1000"
+                ).fetchall()
+            elif role == "organization_admin":
+                rows = conn.execute(
+                    """SELECT * FROM office_scope WHERE organization_id=?
+                       ORDER BY created_at DESC LIMIT 1000""",
+                    (principal["organization_id"],),
+                ).fetchall()
+            elif role == "location_manager":
+                rows = conn.execute(
+                    """SELECT * FROM office_scope WHERE organization_id=? AND location_id=?
+                       ORDER BY created_at DESC LIMIT 1000""",
+                    (principal["organization_id"], principal["location_id"]),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT * FROM office_scope WHERE organization_id=?
+                       AND location_id=? AND department_id=?
+                       ORDER BY created_at DESC LIMIT 1000""",
+                    (principal["organization_id"], principal["location_id"],
+                     principal["department_id"]),
+                ).fetchall()
+            _office_audit(conn, principal, "office_directory_read", "success",
+                          details={"returned_count": len(rows)})
+        return jsonify(offices=[_office_public_row(row) for row in rows])
+
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()
+    slug = str(data.get("slug") or "").strip().lower()
+    specialty = str(data.get("specialty") or "").strip()
+    organization_id = str(data.get("organization_id") or "")
+    location_id = str(data.get("location_id") or "")
+    department_id = str(data.get("department_id") or "")
+    requested = {
+        "organization_id": organization_id,
+        "location_id": location_id,
+        "department_id": department_id,
+    }
+    creator_allowed = principal["role_key"] in {
+        "super_admin", "organization_admin", "location_manager"
+    }
+    with rbac.connect(_db_path()) as conn:
+        scope_valid = _office_scope_target_valid(
+            conn, organization_id, location_id, department_id
+        ) if all(requested.values()) else False
+        scope_allowed = _office_scope_allowed(principal, requested)
+        if not creator_allowed or not scope_valid or not scope_allowed:
+            _office_audit(conn, principal, "office_create_denied", "denied",
+                          details={"requested_scope": requested,
+                                   "creator_role": principal["role_key"]})
+            return jsonify(error="غير مصرح بإنشاء مكتب في هذا النطاق.",
+                           code="scope_forbidden"), 403
+        if (not 2 <= len(title) <= 120 or not 2 <= len(specialty) <= 120
+                or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,63}", slug)):
+            return jsonify(error="بيانات المكتب غير صالحة.", code="invalid_office"), 400
+        office_id, stamp = uuid.uuid4().hex, _stamp()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """INSERT INTO office_scope
+                   (office_id,title,slug,specialty,status,organization_id,location_id,
+                    department_id,created_by,created_at,updated_at)
+                   VALUES(?,?,?,?, 'active',?,?,?,?,?,?)""",
+                (office_id, title, slug, specialty, organization_id, location_id,
+                 department_id, principal["id"], stamp, stamp),
+            )
+            _office_audit(conn, principal, "office_create", "success",
+                          office_id=office_id, details={"slug": slug})
+        except sqlite3.IntegrityError:
+            return jsonify(error="معرّف المكتب مستخدم بالفعل أو النطاق غير صالح.",
+                           code="office_conflict"), 409
+    return jsonify(ok=True, office_id=office_id, status="active",
+                   organization_id=organization_id, location_id=location_id,
+                   department_id=department_id), 201
+
+
+@auth_v2.route("/api/v2/scoped/offices/<office_id>", methods=["GET", "PATCH", "DELETE"])
+def scoped_office_detail(office_id: str):
+    principal = _request_scoped_principal()
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+
+    with rbac.connect(_db_path()) as conn:
+        if request.method == "GET":
+            row = conn.execute(
+                "SELECT * FROM office_scope WHERE office_id=?", (office_id,)
+            ).fetchone()
+            if not row:
+                return jsonify(error="المكتب غير موجود.", code="not_found"), 404
+            owner = dict(row)
+            if not _office_scope_allowed(principal, owner):
+                _office_audit(conn, principal, "office_read_denied", "denied",
+                              office_id=office_id,
+                              details={"target_scope": {
+                                  "organization_id": owner["organization_id"],
+                                  "location_id": owner["location_id"],
+                                  "department_id": owner["department_id"],
+                              }})
+                return jsonify(error="محاولة الوصول خارج النطاق المصرح به.",
+                               code="scope_forbidden"), 403
+            _office_audit(conn, principal, "office_read", "success", office_id=office_id)
+            return jsonify(office=_office_public_row(row))
+
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM office_scope WHERE office_id=?", (office_id,)
+        ).fetchone()
+        if not row:
+            return jsonify(error="المكتب غير موجود.", code="not_found"), 404
+        owner = dict(row)
+        action = "office_delete" if request.method == "DELETE" else "office_update"
+        if principal["role_key"] == "client_worker" or not _office_scope_allowed(principal, owner):
+            _office_audit(conn, principal, action + "_denied", "denied",
+                          office_id=office_id,
+                          details={"target_scope": {
+                              "organization_id": owner["organization_id"],
+                              "location_id": owner["location_id"],
+                              "department_id": owner["department_id"],
+                          }})
+            return jsonify(error="غير مصرح بتعديل أو حذف هذا المكتب.",
+                           code="scope_forbidden"), 403
+
+        if request.method == "DELETE":
+            stamp = _stamp()
+            conn.execute(
+                "UPDATE office_scope SET status='disabled',updated_at=? WHERE office_id=?",
+                (stamp, office_id),
+            )
+            _office_audit(conn, principal, "office_delete", "success", office_id=office_id)
+            return jsonify(ok=True, office_id=office_id, deleted=True, status="disabled")
+
+        data = request.get_json(silent=True) or {}
+        immutable = {"office_id", "organization_id", "location_id",
+                     "department_id", "created_by", "slug"}
+        if immutable.intersection(data):
+            _office_audit(conn, principal, "office_update_denied", "denied",
+                          office_id=office_id,
+                          details={"reason": "immutable_owner_or_identifier_fields"})
+            return jsonify(error="ملكية المكتب ومعرّفاته غير قابلة للتغيير عبر هذه الواجهة.",
+                           code="office_scope_immutable"), 403
+        updates, values = [], []
+        for field in ("title", "specialty"):
+            if field in data:
+                value = str(data[field] or "").strip()
+                if not 2 <= len(value) <= 120:
+                    return jsonify(error="بيانات المكتب غير صالحة.", code="invalid_office"), 400
+                updates.append(f"{field}=?")
+                values.append(value)
+        if "status" in data:
+            status = str(data["status"] or "")
+            if status not in {"active", "suspended"}:
+                return jsonify(error="حالة المكتب غير صالحة.", code="invalid_status"), 400
+            updates.append("status=?")
+            values.append(status)
+        if not updates:
+            return jsonify(error="لا توجد تغييرات صالحة.", code="empty_update"), 400
+        stamp = _stamp()
+        values.extend([stamp, office_id])
+        conn.execute(
+            f"UPDATE office_scope SET {', '.join(updates)},updated_at=? WHERE office_id=?",
+            values,
+        )
+        _office_audit(conn, principal, "office_update", "success", office_id=office_id,
+                      details={"updated_fields": [field.split("=")[0] for field in updates]})
+        return jsonify(ok=True, office_id=office_id, updated=True)
+
 def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str,
                       tenant_registry_db_path: str | None = None) -> None:
     app.config["MINTORA_RBAC_DB_PATH"] = rbac_db_path
@@ -1343,5 +1623,6 @@ def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str,
     with app.app_context():
         _init_auth_tables()
         _init_scoped_records()
+        _init_scoped_offices()
         _sync_platform_admin_identity()
     app.register_blueprint(auth_v2)

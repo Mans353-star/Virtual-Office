@@ -86,3 +86,26 @@ This is an RBAC-native identity group slice, not a migration of the old `/api/ac
 - [ ] Unclassified routes and methods remain default-denied.
 - [ ] Full CI and isolated Python 3.12 Docker quality gates pass on the exact branch head.
 - [ ] Independent review approves the migration; only then may Stage 3 close and Stage 4 be considered.
+
+
+## Second migration slice — RBAC-native office ownership (legacy routes remain closed)
+
+A separate RBAC-native office_scope table now owns each new scoped office. Its immutable ownership lineage is:
+office_id -> organization_id -> location_id -> department_id, with foreign keys to the authoritative RBAC hierarchy and created_by linked to the RBAC user. The database rejects ownership-column updates. It is intentionally separate from the tenant-local legacy offices, office_logic_bindings, office_logic_binding_history, and office_factory_drafts tables; no legacy record is silently adopted and no legacy route is enabled.
+
+New endpoints:
+- GET /api/v2/scoped/offices: server-filtered office directory by role scope.
+- POST /api/v2/scoped/offices: creates only after the server validates active organization/location/department lineage and caller scope.
+- GET /api/v2/scoped/offices/<office_id>: resolves persisted owner and checks the reloaded principal.
+- PATCH /api/v2/scoped/offices/<office_id>: updates title/specialty/status only; scope, creator and stable slug are immutable.
+- DELETE /api/v2/scoped/offices/<office_id>: soft-disables the office, retaining ownership and audit history.
+
+Action policy:
+- Super Admin: full CRUD across valid organizations, branches and departments.
+- Organization Admin: full CRUD only within its organization.
+- Location Manager: full CRUD only within its assigned branch.
+- Client / Worker: read only within its assigned department; all create/update/delete operations are denied.
+
+Tests cover role CRUD, direct-ID and list isolation, cross-org/branch/department attempts, forged owner fields, immutable ownership, soft deletion and append-only denial auditing. This slice does not migrate office logic bindings, history, agents, factory drafts, or any legacy handler. Those resources remain default-denied pending their own persisted ownership mapping and CRUD proof.
+
+No legacy route is approved or opened by this slice. Stage 3 remains open; Stage 4 remains blocked.

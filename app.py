@@ -154,7 +154,7 @@ init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
 RBAC_DB_PATH = os.environ.get("MINTORA_RBAC_DB_PATH") or os.path.join(
     SANDBOX_ROOT or os.path.dirname(os.path.abspath(__file__)), "var", "mintora_rbac.sqlite3"
 )
-register_auth_v2(app, RBAC_DB_PATH, PLATFORM_ADMIN_DB_PATH)
+register_auth_v2(app, RBAC_DB_PATH, PLATFORM_ADMIN_DB_PATH, TENANT_REGISTRY_PATH)
 
 
 @contextmanager

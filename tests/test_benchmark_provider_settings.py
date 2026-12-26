@@ -27,6 +27,7 @@ def test_openai_benchmark_client_disables_sdk_retries(monkeypatch):
     mintora_app.clear_provider_usage()
     assert mintora_app.ask_openai("system", "user", model="test-model", max_output_tokens=128) == "{}"
     assert captured["client"]["max_retries"] == 0
+    assert captured["client"]["timeout"] == 45
     mintora_app.clear_provider_usage()
 
 
@@ -53,6 +54,7 @@ def test_claude_benchmark_client_disables_sdk_retries_and_sampling(monkeypatch):
     mintora_app.clear_provider_usage()
     assert mintora_app.ask_claude("system", "user", model="test-model", max_output_tokens=128) == "{}"
     assert captured["client"]["max_retries"] == 0
+    assert captured["client"]["timeout"] == 45
     assert captured["message"]["temperature"] == 0
     mintora_app.clear_provider_usage()
 
@@ -108,6 +110,7 @@ def test_gemini_benchmark_client_sets_one_attempt_and_zero_temperature(monkeypat
     mintora_app.clear_provider_usage()
     assert mintora_app.ask_gemini("system", "user", model="test-model", max_output_tokens=128) == "{}"
     assert captured["client"]["http_options"].retry_options.attempts == 1
+    assert captured["client"]["http_options"].timeout == 45000
     assert captured["generation"]["config"].temperature == 0
     mintora_app.clear_provider_usage()
 

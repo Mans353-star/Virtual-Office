@@ -358,3 +358,87 @@ def test_scoped_records_full_crud_uses_persisted_owner_for_all_four_roles(scoped
                )"""
         ).fetchone()[0]
         assert denied >= 4
+
+
+def test_scoped_identity_group_crud_uses_persisted_user_scope_for_all_roles(scoped_app):
+    app = scoped_app["app"]
+    org_admin = _login(app, "org@example.test")
+    manager = _login(app, "manager@example.test")
+    worker = _login(app, "worker@example.test")
+    platform_admin = _platform_login(app)
+
+    # Read/list: each principal sees only its authoritative hierarchy; workers see self only.
+    assert org_admin.get("/api/v2/scoped/users").status_code == 200
+    manager_rows = manager.get("/api/v2/scoped/users").get_json()["users"]
+    assert all(row["organization_id"] == scoped_app["org"] for row in manager_rows)
+    worker_rows = worker.get("/api/v2/scoped/users").get_json()["users"]
+    assert {row["id"] for row in worker_rows} == {scoped_app["ids"]["worker@example.test"]}
+    assert platform_admin.get("/api/v2/scoped/users").status_code == 200
+
+    # Organization Admin creates a user only in its organization.
+    created_org = org_admin.post("/api/v2/scoped/users", json={
+        "email": "new-worker-org@example.test", "display_name": "Org Worker",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_a"],
+        "department_id": scoped_app["dept_a"],
+    })
+    assert created_org.status_code == 201, created_org.get_json()
+    org_user_id = created_org.get_json()["user_id"]
+
+    # Location Manager can create only workers in the assigned branch.
+    created_manager = manager.post("/api/v2/scoped/users", json={
+        "email": "new-worker-manager@example.test", "display_name": "Branch Worker",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_a"],
+        "department_id": scoped_app["dept_b"],
+    })
+    assert created_manager.status_code == 201, created_manager.get_json()
+    manager_user_id = created_manager.get_json()["user_id"]
+
+    # Worker cannot create users, including forged scope values.
+    denied_create = worker.post("/api/v2/scoped/users", json={
+        "email": "forged-worker@example.test", "display_name": "Forged",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_a"],
+        "department_id": scoped_app["dept_b"],
+    })
+    assert denied_create.status_code == 403
+
+    # Platform Admin can create a user in another organization.
+    other_org = rbac.create_organization(scoped_app["db"], "Identity Other Org", "identity-other-org")
+    other_location = rbac.create_location(scoped_app["db"], other_org, "Identity Branch", "identity-branch")
+    other_department = rbac.create_department(scoped_app["db"], other_org, other_location, "Identity Team", "identity-team")
+    created_platform = platform_admin.post("/api/v2/scoped/users", json={
+        "email": "platform-created@example.test", "display_name": "Platform Created",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": other_org, "location_id": other_location,
+        "department_id": other_department,
+    })
+    assert created_platform.status_code == 201, created_platform.get_json()
+    platform_user_id = created_platform.get_json()["user_id"]
+
+    # Read target rows by direct IDs; forged request fields cannot change persisted ownership.
+    assert org_admin.get(f"/api/v2/scoped/users/{org_user_id}").status_code == 200
+    assert manager.get(f"/api/v2/scoped/users/{manager_user_id}").status_code == 200
+    assert worker.get(f"/api/v2/scoped/users/{scoped_app['ids']['worker@example.test']}").status_code == 200
+    assert platform_admin.get(f"/api/v2/scoped/users/{platform_user_id}").status_code == 200
+    assert org_admin.get(f"/api/v2/scoped/users/{platform_user_id}").status_code == 403
+    assert manager.get(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
+
+    # Update (PATCH) and delete (soft-delete with token revocation) are scope checked.
+    assert org_admin.patch(f"/api/v2/scoped/users/{org_user_id}", json={"status": "suspended"}).status_code == 200
+    assert manager.patch(f"/api/v2/scoped/users/{manager_user_id}", json={"status": "suspended"}).status_code == 200
+    assert platform_admin.patch(f"/api/v2/scoped/users/{platform_user_id}", json={"status": "suspended"}).status_code == 200
+    assert worker.patch(f"/api/v2/scoped/users/{org_user_id}", json={"status": "disabled"}).status_code == 403
+    assert worker.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
+    assert org_admin.delete(f"/api/v2/scoped/users/{platform_user_id}").status_code == 403
+    assert platform_admin.delete(f"/api/v2/scoped/users/{platform_user_id}").status_code == 200
+
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        status = conn.execute("SELECT status,token_version FROM users WHERE id=?", (platform_user_id,)).fetchone()
+        denied = conn.execute(
+            """SELECT COUNT(*) FROM audit_logs WHERE outcome='denied'
+               AND action IN ('user_get_denied','user_patch_denied','user_delete_denied','user_create_denied')"""
+        ).fetchone()[0]
+    assert status[0] == "disabled" and status[1] >= 2
+    assert denied >= 4

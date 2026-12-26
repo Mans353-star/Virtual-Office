@@ -144,6 +144,7 @@ def run_model_benchmark(
     input_units_total = 0
     output_units_total = 0
     usage_complete = True
+    stop_reason = None
 
     for case in BENCHMARK_CASES:
         clear_usage()
@@ -176,6 +177,7 @@ def run_model_benchmark(
                 output_units_total += usage["output_units"]
             else:
                 usage_complete = False
+                stop_reason = "usage_metadata_missing_or_invalid"
             result.update({
                 "latency_ms": elapsed_ms,
                 "usage_valid": usage_valid,
@@ -186,8 +188,12 @@ def run_model_benchmark(
             latencies.append(elapsed_ms)
         except Exception as exc:
             elapsed_ms = max(0, round((clock() - started) * 1000))
-            consume_usage()
+            try:
+                consume_usage()
+            except Exception:
+                pass
             usage_complete = False
+            stop_reason = "provider_call_failed"
             result = {
                 "case_id": case["case_id"],
                 "score": 0,
@@ -205,28 +211,35 @@ def run_model_benchmark(
         finally:
             clear_usage()
         results.append(result)
+        # Do not make another paid request when usage cannot be attributed.
+        if stop_reason:
+            break
 
-    quality_score = round(sum(item["score"] for item in results) / len(results))
+    quality_score = round(sum(item["score"] for item in results) / len(results)) if results else 0
     ordered_latencies = sorted(latencies)
     p95_index = max(0, min(len(ordered_latencies) - 1, int(0.95 * len(ordered_latencies) + 0.999) - 1))
+    suite_complete = len(results) == len(BENCHMARK_CASES)
     return {
         "suite": BENCHMARK_SUITE,
         "provider": provider,
         "model": model,
         "mode": "live_provider_vs_sandbox_golden",
-        "calls": len(BENCHMARK_CASES),
+        "calls": len(results),
+        "planned_calls": len(BENCHMARK_CASES),
+        "suite_complete": suite_complete,
+        "stop_reason": stop_reason,
         "retries": 0,
         "parallel_calls": 0,
         "max_output_tokens_per_call": max_output_tokens,
         "minimum_score": minimum_score,
         "quality_score": quality_score,
-        "quality_passed": quality_score >= minimum_score,
+        "quality_passed": suite_complete and quality_score >= minimum_score,
         "usage_complete": usage_complete,
         "total_input_units": input_units_total,
         "total_output_units": output_units_total,
-        "average_latency_ms": round(sum(latencies) / len(latencies)),
-        "p95_latency_ms": ordered_latencies[p95_index],
+        "average_latency_ms": round(sum(latencies) / len(latencies)) if latencies else 0,
+        "p95_latency_ms": ordered_latencies[p95_index] if ordered_latencies else 0,
         "sandbox_baseline_score": 100,
-        "passed": quality_score >= minimum_score and usage_complete,
+        "passed": suite_complete and quality_score >= minimum_score and usage_complete,
         "results": results,
     }

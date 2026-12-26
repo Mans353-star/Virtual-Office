@@ -126,7 +126,8 @@ def test_low_rating_with_root_cause_creates_reusable_lesson(secured_client):
         for item in client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()["lessons"]
     )
     approved = client.post(
-        f"/api/learning/lessons/{proposed['id']}/approve", json={}, headers=headers,
+        f"/api/learning/lessons/{proposed['id']}/approve",
+        json={"content_sha256": proposed["content_sha256"]}, headers=headers,
     )
     assert approved.status_code == 200
     active = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()["lessons"]
@@ -158,7 +159,7 @@ def test_institutional_lesson_validates_office_and_confidence(secured_client):
     assert listed["lessons"][0]["active"] == 0
     approved = client.post(
         f"/api/learning/lessons/{response.get_json()['lesson_id']}/approve",
-        json={}, headers=headers,
+        json={"content_sha256": listed["lessons"][0]["content_sha256"]}, headers=headers,
     )
     assert approved.status_code == 200
     active = client.get(f"/api/learning/lessons?office_id={office['id']}").get_json()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from flask import Blueprint, jsonify, request, session
 
 from company_brain import (
@@ -20,6 +21,7 @@ from company_brain import (
     complete_approved_action,
 )
 from budget_ledger import set_tenant_budget_policy
+from company_access_policy import has_capability
 
 BUDGET_ACTION = "wallet.budget.policy.update"
 BUDGET_PAYLOAD_KEYS = {
@@ -29,7 +31,7 @@ BUDGET_PAYLOAD_KEYS = {
 
 
 def _platform_admin(check):
-    return bool(check())
+    return bool(check()) and has_capability("superadmin", "platform.approval.review") and has_capability("superadmin", "platform.approval.execute")
 
 
 def _tenant_id_ok(value):
@@ -58,6 +60,13 @@ def _build_budget_payload(tenant_id, data):
     if unlimited:
         if daily != 0 or monthly != 0 or not isinstance(expiry, str) or not expiry.strip():
             raise ValueError("Unlimited يتطلب حدين صفريين وموعد انتهاء صريحاً.")
+        try:
+            expiry_dt = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("موعد انتهاء Unlimited يجب أن يكون ISO-8601.") from exc
+        if expiry_dt.tzinfo is None or expiry_dt <= datetime.now(timezone.utc):
+            raise ValueError("موعد انتهاء Unlimited يجب أن يكون مستقبلياً ومحدداً بمنطقة زمنية.")
+        expiry = expiry_dt.astimezone(timezone.utc).isoformat(timespec="seconds")
     elif daily <= 0 or monthly <= 0 or expiry not in (None, ""):
         raise ValueError("السياسة المحدودة تتطلب حدين موجبين ولا تقبل تاريخ Unlimited.")
     return {
@@ -85,7 +94,7 @@ def create_approval_center_blueprint(
         current_tenant = str(session.get("tenant_id") or "")
         if current_tenant == "legacy" or current_tenant != str(tenant_id):
             return jsonify(error="لا يمكن إنشاء طلب ميزانية خارج مساحة العميل الحالية.", code="tenant_scope_denied"), 403
-        if session.get("tenant_role") not in ("owner", "admin"):
+        if not has_capability(session.get("tenant_role"), "budget.policy.request"):
             return jsonify(error="طلب تعديل الميزانية متاح لمالك الحساب أو مديره فقط.", code="approval_request_forbidden"), 403
         data = request.get_json(silent=True) or {}
         reason = str(data.get("reason") or "").strip()

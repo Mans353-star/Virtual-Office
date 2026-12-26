@@ -17,7 +17,7 @@ from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import mintora_rbac as rbac
-from platform_admin_store import validate_platform_admin_session
+from platform_admin_store import (\n    authenticate_platform_admin, validate_platform_admin_session,\n    set_platform_admin_password,\n)
 
 auth_v2 = Blueprint("mintora_auth_v2", __name__)
 
@@ -42,6 +42,50 @@ def _normalize_place(value: str) -> str:
 def _hash_key(value: str) -> str:
     key = str(current_app.config["SECRET_KEY"]).encode("utf-8")
     return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _sync_platform_admin_identity() -> None:
+    """Mirror the existing Platform Admin identity into RBAC without creating a second account."""
+    admin_path = str(current_app.config["PLATFORM_ADMIN_DB_PATH"])
+    with sqlite3.connect(admin_path) as admin_conn:
+        admin_conn.row_factory = sqlite3.Row
+        admins = admin_conn.execute(
+            """SELECT id,username,password_hash,status,token_version
+               FROM platform_admins WHERE role='superadmin'"""
+        ).fetchall()
+    role_id = uuid.uuid5(uuid.NAMESPACE_URL, "mintora:role:super_admin").hex
+    with rbac.connect(_db_path()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for admin in admins:
+            existing = conn.execute(
+                "SELECT id FROM users WHERE id=? OR email=? COLLATE NOCASE",
+                (admin["id"], admin["username"]),
+            ).fetchone()
+            if existing and existing["id"] != admin["id"]:
+                current_app.logger.error(
+                    "Platform Admin identity email conflicts with a separate RBAC user; sync skipped."
+                )
+                continue
+            stamp = _stamp()
+            conn.execute(
+                """INSERT INTO users
+                   (id,email,display_name,password_hash,token_version,status,
+                    created_at,updated_at)
+                   VALUES(?,?,?,?,?,'active',?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     email=excluded.email,display_name=excluded.display_name,
+                     password_hash=excluded.password_hash,
+                     token_version=excluded.token_version,status='active',
+                     updated_at=excluded.updated_at""",
+                (admin["id"], admin["username"], admin["username"],
+                 admin["password_hash"], admin["token_version"], stamp, stamp),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO user_roles
+                   (id,user_id,role_id,created_at) VALUES(?,?,?,?)""",
+                (uuid.uuid5(uuid.NAMESPACE_URL, f"mintora:platform-admin:{admin['id']}").hex,
+                 admin["id"], role_id, stamp),
+            )
 
 
 def _init_auth_tables() -> None:
@@ -257,14 +301,24 @@ def request_password_reset(email: str, place_name: str, ip_address: str) -> None
         _audit("password_reset_rate_limited", "denied")
         return
     with rbac.connect(_db_path()) as conn:
-        user = conn.execute(
-            """SELECT u.id,u.email,u.organization_id FROM users u
-               JOIN organization_name_keys nk ON nk.organization_id=u.organization_id
-               JOIN organizations o ON o.id=u.organization_id
-               WHERE u.email=? COLLATE NOCASE AND nk.normalized_name=?
-                 AND u.status IN ('active','pending') AND o.status='active'""",
-            (clean_email, normalized),
-        ).fetchone()
+        if normalized:
+            user = conn.execute(
+                """SELECT u.id,u.email,u.organization_id FROM users u
+                   JOIN organization_name_keys nk ON nk.organization_id=u.organization_id
+                   JOIN organizations o ON o.id=u.organization_id
+                   WHERE u.email=? COLLATE NOCASE AND nk.normalized_name=?
+                     AND u.status IN ('active','pending') AND o.status='active'""",
+                (clean_email, normalized),
+            ).fetchone()
+        else:
+            user = conn.execute(
+                """SELECT u.id,u.email,u.organization_id FROM users u
+                   JOIN user_roles ur ON ur.user_id=u.id
+                   JOIN roles r ON r.id=ur.role_id
+                   WHERE u.email=? COLLATE NOCASE AND r.role_key='super_admin'
+                     AND u.status='active'""",
+                (clean_email,),
+            ).fetchone()
         if not user:
             _audit("password_reset_requested", "pending",
                    details={"result": "not_eligible"})
@@ -306,6 +360,16 @@ def consume_password_reset(token: str, new_password: str) -> bool:
             (token_hash, now),
         ).fetchone()
         if not row:
+            return False
+        with sqlite3.connect(current_app.config["PLATFORM_ADMIN_DB_PATH"]) as admin_conn:
+            admin_conn.row_factory = sqlite3.Row
+            platform_admin = admin_conn.execute(
+                "SELECT username FROM platform_admins WHERE id=? AND status='active'",
+                (row["user_id"],),
+            ).fetchone()
+        if platform_admin and not set_platform_admin_password(
+            current_app.config["PLATFORM_ADMIN_DB_PATH"], platform_admin["username"], password
+        ):
             return False
         conn.execute(
             """UPDATE users SET password_hash=?,token_version=token_version+1,updated_at=?
@@ -436,7 +500,26 @@ def login():
     email = str(data.get("email") or "").strip().lower()
     password = str(data.get("password") or "")
     place_name = str(data.get("place_name") or "")
-    if not email or not password or not place_name:
+    if not email or not password:
+        return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
+    platform_admin = authenticate_platform_admin(
+        current_app.config["PLATFORM_ADMIN_DB_PATH"], email, password
+    )
+    if platform_admin:
+        session.clear()
+        session.permanent = True
+        session["mintora_authenticated"] = True
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
+        session["tenant_email"] = platform_admin["username"]
+        session["platform_admin_id"] = platform_admin["id"]
+        session["platform_admin_token_version"] = platform_admin["token_version"]
+        session["mintora_csrf"] = secrets.token_urlsafe(32)
+        response = jsonify(ok=True, authenticated=True, role="super_admin",
+                           csrf_token=session["mintora_csrf"])
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if not place_name:
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
     account = authenticate_scoped_user(email, password, place_name)
     if not account:
@@ -539,4 +622,5 @@ def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str) -> Non
     app.config["PLATFORM_ADMIN_DB_PATH"] = platform_admin_db_path
     with app.app_context():
         _init_auth_tables()
+        _sync_platform_admin_identity()
     app.register_blueprint(auth_v2)

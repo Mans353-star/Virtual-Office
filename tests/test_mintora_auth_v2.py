@@ -7,7 +7,9 @@ from flask import Flask
 from werkzeug.security import check_password_hash
 
 import mintora_auth_v2 as auth
-from platform_admin_store import (\n    authenticate_platform_admin, bootstrap_platform_admin, init_platform_admin_db,\n)
+from platform_admin_store import (
+    authenticate_platform_admin, bootstrap_platform_admin, init_platform_admin_db,
+)
 
 
 @pytest.fixture

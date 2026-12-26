@@ -846,8 +846,6 @@ app.register_blueprint(create_approval_center_blueprint(
     default_monthly=lambda: _token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 0),
 ))
 
-app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
-
 
 def normalize_text(value: str) -> str:
     """توحيد النصوص العربية واللاتينية لتقليل تكرار المكاتب المتشابهة."""

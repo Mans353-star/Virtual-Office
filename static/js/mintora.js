@@ -2006,7 +2006,7 @@ $("resetForm")?.addEventListener("submit", async e => {
   const password = $("resetPassword").value;
   if(password !== $("resetConfirm").value){ notify("كلمتا المرور غير متطابقتين."); return; }
   if(password.length < 16){ notify("كلمة المرور يجب ألا تقل عن 16 حرفاً."); return; }
-  const token = new URLSearchParams(window.location.search).get("reset_token") || "";
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("reset_token") || "";
   const button = $("resetForm").querySelector("button[type='submit']");
   if(button) button.disabled = true;
   try{
@@ -2300,7 +2300,7 @@ async function restoreOwnerSession(){
 }
 
 
-const resetTokenFromUrl = new URLSearchParams(window.location.search).get("reset_token");
+const resetTokenFromUrl = new URLSearchParams(window.location.hash.slice(1)).get("reset_token");
 if(resetTokenFromUrl) showAuthView("resetView");
 const savedTheme = localStorage.getItem("mintora-theme") || "auto";
 document.querySelectorAll("[data-theme-pick]").forEach(item => item.classList.toggle("sel", item.dataset.themePick === savedTheme));

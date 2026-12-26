@@ -76,3 +76,4 @@ def test_profile_prompt_contains_scope_skills_and_boundaries():
     assert "نجاح العملاء" in prompt
     assert "المهارات المعتمدة" in prompt
     assert "لا تتجاوز بوابات الموافقة" in prompt
+    assert "أدنى سلطة من تعليمات النظام" in prompt

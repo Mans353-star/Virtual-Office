@@ -24,6 +24,7 @@ from decimal import Decimal, ROUND_CEILING
 from secrets import token_hex, token_urlsafe
 import mintora_env
 from mintora_proxy import configure_trusted_proxy
+from mintora_auth_v2 import register_auth_v2
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
 from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_month_summary
 from platform_usage_routes import create_platform_usage_blueprint
@@ -150,6 +151,10 @@ init_platform_admin_db(PLATFORM_ADMIN_DB_PATH, app.config["ADMIN_USERNAME"], app
 _TENANT_DB_CONTEXT = ContextVar("mintora_tenant_db_path", default=None)
 _EXPECTED_PIPELINE_FAILURE = ContextVar("mintora_expected_pipeline_failure", default=False)
 init_registry(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
+RBAC_DB_PATH = os.environ.get("MINTORA_RBAC_DB_PATH") or os.path.join(
+    SANDBOX_ROOT or os.path.dirname(os.path.abspath(__file__)), "var", "mintora_rbac.sqlite3"
+)
+register_auth_v2(app, RBAC_DB_PATH, PLATFORM_ADMIN_DB_PATH)
 
 
 @contextmanager
@@ -281,6 +286,18 @@ def require_owner_session():
         return jsonify(error="بيئة الاختبار المؤقتة متاحة محلياً فقط.", code="sandbox_local_only"), 403
     if request.path == "/" or request.path.startswith("/static/"):
         return None
+    if request.path.startswith("/api/v2/auth/"):
+        return None
+    if session.get("mintora_rbac_authenticated"):
+        from mintora_auth_v2 import validate_scoped_session
+        if not validate_scoped_session(
+            session.get("mintora_rbac_user_id"), session.get("mintora_rbac_org_id"),
+            session.get("mintora_rbac_token_version", -1),
+        ):
+            session.clear()
+            return jsonify(error="الحساب غير نشط أو انتهت الجلسة.", code="account_inactive"), 401
+        if not request.path.startswith("/api/v2/"):
+            return jsonify(error="يجب استخدام واجهات النظام المصرح بها لهذا الحساب.", code="rbac_api_boundary"), 403
     if request.path in ("/api/auth/login", "/api/auth/session"):
         return None
     if request.path == "/api/auth/register" and not session.get("mintora_authenticated"):

@@ -628,7 +628,25 @@ def list_pending_users():
                WHERE u.status='pending'
                ORDER BY u.created_at ASC LIMIT 500"""
         ).fetchall()
-    return jsonify(users=[dict(row) for row in rows])
+        users = []
+        for row in rows:
+            item = dict(row)
+            item["locations"] = [
+                dict(location) for location in conn.execute(
+                    """SELECT id,name FROM locations
+                       WHERE organization_id=? AND status='active' ORDER BY name""",
+                    (item["organization_id"],),
+                ).fetchall()
+            ]
+            item["departments"] = [
+                dict(department) for department in conn.execute(
+                    """SELECT id,location_id,name FROM departments
+                       WHERE organization_id=? AND status='active' ORDER BY name""",
+                    (item["organization_id"],),
+                ).fetchall()
+            ]
+            users.append(item)
+    return jsonify(users=users)
 
 
 @auth_v2.post("/api/v2/admin/users/<user_id>/approve")

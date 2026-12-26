@@ -54,9 +54,11 @@ def test_staging_bootstrap_uses_only_isolated_paths_and_secure_cookie(tmp_path):
         "PAYMENTS_WEBHOOK_SECRET": "",
     })
     script = """
+import json
 import os
 import app as mintora_app
 assert mintora_app.app.config['SESSION_COOKIE_SECURE'] is True
+assert mintora_app.STAGING_MOCK_MODE is True
 assert mintora_app.DB_PATH == os.environ['MINTORA_LEGACY_DB_PATH']
 assert mintora_app.TENANT_DATA_DIR == os.environ['MINTORA_TENANT_DATA_DIR']
 assert mintora_app.TENANT_REGISTRY_PATH == os.environ['MINTORA_TENANT_REGISTRY_PATH']
@@ -65,7 +67,23 @@ assert mintora_app.PLATFORM_USAGE_DB_PATH == os.environ['MINTORA_PLATFORM_USAGE_
 assert mintora_app.WALLET_DB_PATH == os.environ['MINTORA_WALLET_DB_PATH']
 assert mintora_app.UPLOAD_DIR == os.environ['MINTORA_UPLOAD_DIR']
 assert mintora_app.OUTPUT_DIR == os.environ['MINTORA_OUTPUT_DIR']
-print('PASS: staging app bootstrapped with secure cookies and isolated data paths.')
+assert mintora_app.get_key('synthetic-provider-key', 'GEMINI_API_KEY') == ''
+value, model, failures = mintora_app.call_with_fallback(
+    'gemini', 'gemini-live-model',
+    'رد بـ JSON فقط بالشكل: {"approved": true, "notes": "..."}',
+    'synthetic staging request', parse=json.loads, agent_role='supervisor',
+)
+assert value['approved'] is True
+assert model == 'sandbox-mock-v1'
+assert failures == []
+with mintora_app.app.test_client() as client:
+    for path in (
+        '/api/gmail/accounts', '/api/google-drive/files',
+        '/api/whatsapp/webhook', '/api/payments/checkout',
+        '/api/images/models',
+    ):
+        assert client.get(path).status_code == 503, path
+print('PASS: staging bootstrapped securely; AI is deterministic mock-only and external integrations are blocked.')
 """
     result = subprocess.run(
         [sys.executable, "-c", script],

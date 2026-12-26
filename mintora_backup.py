@@ -442,15 +442,21 @@ def main(argv=None) -> int:
             elif args.registry:
                 targets.append(("registry", registry))
             elif args.wallet:
-                if wallet_db.is_file():
-                    targets.append(("platform-wallet", wallet_db))
+                targets.append(("platform-wallet", wallet_db))
+            elif args.platform_admin:
+                targets.append(("platform-admin", platform_admin_db))
+            elif args.platform_usage:
+                targets.append(("platform-usage", platform_usage_db))
+            elif args.wallet_policy:
+                targets.append(("wallet-policy", wallet_policy_db))
             elif args.tenant_id:
                 targets.append((args.tenant_id, registered_tenant_db_path(registry, data_dir, args.tenant_id)))
                 asset_roots.append((args.tenant_id, data_dir / args.tenant_id))
             else:
                 registry_backup = backup_database("registry", registry, backup_root, key)
                 print(f"BACKUP_OK tenant=registry file={registry_backup}")
-                targets.append(("platform-wallet", wallet_db))
+                if wallet_db.is_file():
+                    targets.append(("platform-wallet", wallet_db))
                 for system_id, system_db in (
                     ("platform-admin", platform_admin_db),
                     ("platform-usage", platform_usage_db),

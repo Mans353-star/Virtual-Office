@@ -7048,7 +7048,7 @@ def generate_image():
                            task_id=quote["task_id"], message="الصورة تنتظر موافقة المدير العام على الإنفاق قبل الاتصال بالمزود."), 202
         if approval.get("status") != "approved":
             return jsonify(error="طلب الإنفاق ليس معتمدًا أو سبق استخدامه؛ لم نكرر الطلب."), 409
-        reservation_id = f"{tenant_id}:image:{quote['task_id']}"
+        reservation_id = f"{tenant_id}:image:{quote['task_id']}:{image_usage_event_id[:16]}"
         image_budget_reservation_id = reserve_budget(
             WALLET_DB_PATH, tenant_id, image_usage_event_id, quote["reserve_units"],
             task_id=quote["task_id"],

@@ -27,7 +27,12 @@ def test_sandbox_customer_task_runs_without_live_provider_and_records_ephemeral_
 
     accounts = seed_sandbox_workspace(
         registry, tenants, mintora_app.init_db,
-        environ={"MINTORA_SANDBOX_ACTIVE": "1"},
+        environ={
+            "MINTORA_SANDBOX_ACTIVE": "1",
+            "MINTORA_SANDBOX_MANAGER_PASSWORD": "SandboxManager-Test-Only-2026!",
+            "MINTORA_SANDBOX_HR_PASSWORD": "SandboxHumanResources-2026!",
+            "MINTORA_SANDBOX_CLIENT_PASSWORD": "SandboxCustomer-Test-Only-2026!",
+        },
     )
     manager = next(item for item in accounts if item["role"] == "manager")
     with mintora_app.app.test_client() as client:

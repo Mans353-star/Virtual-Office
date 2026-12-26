@@ -1,4 +1,6 @@
 """Role-based authorization tests for tenant administration endpoints."""
+import sqlite3
+
 import app as mintora_app
 import mintora_security
 import mintora_tenants
@@ -442,6 +444,12 @@ def test_office_factory_draft_requires_approval_and_binds_custom_profiles(api_cl
         headers=headers,
     )
     assert repeated.status_code == 409
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with mintora_app.db() as conn:
+            conn.execute(
+                "UPDATE office_factory_drafts SET blueprint_json='{}' WHERE id=?",
+                (draft["draft_id"],),
+            )
 
 
 def test_office_factory_rejects_tampered_blueprint_before_approval(api_client):

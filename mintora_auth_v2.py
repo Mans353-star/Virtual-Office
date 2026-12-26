@@ -338,7 +338,9 @@ def request_password_reset(email: str, place_name: str, ip_address: str) -> None
         )
     _audit("password_reset_requested", "pending", user_id=user["id"],
            organization_id=user["organization_id"])
-    _send_reset_email(user["email"], raw_token)
+    if not _send_reset_email(user["email"], raw_token):
+        _audit("password_reset_delivery_failed", "failure", user_id=user["id"],
+               organization_id=user["organization_id"])
 
 
 def consume_password_reset(token: str, new_password: str) -> bool:

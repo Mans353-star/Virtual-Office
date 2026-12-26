@@ -669,6 +669,192 @@ def approve_user(user_id: str):
     return jsonify(ok=True, user_id=user_id, status="active")
 
 
+def _legacy_registry_path() -> str | None:
+    value = current_app.config.get("MINTORA_TENANT_REGISTRY_PATH")
+    return str(value) if value else None
+
+
+@auth_v2.get("/api/v2/admin/legacy-users")
+def list_legacy_users_for_migration():
+    """Platform-only inventory of old identities; never exposes password hashes."""
+    if not _platform_admin():
+        return jsonify(error="غير مصرح.", code="forbidden"), 403
+    registry_path = _legacy_registry_path()
+    if not registry_path:
+        return jsonify(error="سجل الحسابات القديمة غير مهيأ.", code="legacy_registry_unavailable"), 503
+    with sqlite3.connect(registry_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """SELECT u.id AS legacy_user_id,u.tenant_id AS legacy_tenant_id,
+                      u.email,u.role AS legacy_role,u.status,u.token_version,
+                      t.name AS tenant_name,t.status AS tenant_status
+               FROM tenant_users u JOIN tenants t ON t.id=u.tenant_id
+               ORDER BY t.name,u.email LIMIT 1000"""
+        ).fetchall()
+    with rbac.connect(_db_path()) as conn:
+        links = {
+            (row["legacy_tenant_id"], row["legacy_user_id"]): dict(row)
+            for row in conn.execute(
+                """SELECT legacy_tenant_id,legacy_user_id,rbac_user_id,role_key,
+                          organization_id,location_id,department_id
+                   FROM legacy_identity_links"""
+            ).fetchall()
+        }
+    users = []
+    for row in rows:
+        item = dict(row)
+        link = links.get((item["legacy_tenant_id"], item["legacy_user_id"]))
+        item["migration"] = link or None
+        item.pop("token_version", None)
+        users.append(item)
+    return jsonify(users=users)
+
+
+@auth_v2.post("/api/v2/admin/legacy-users/<legacy_tenant_id>/<legacy_user_id>/migrate")
+def migrate_legacy_user(legacy_tenant_id: str, legacy_user_id: str):
+    """Copy one explicitly reviewed legacy identity into a chosen exact RBAC scope."""
+    if not _platform_admin():
+        return jsonify(error="غير مصرح.", code="forbidden"), 403
+    if not (re.fullmatch(r"[a-f0-9]{32}", legacy_tenant_id)
+            and re.fullmatch(r"[a-f0-9]{32}", legacy_user_id)):
+        return jsonify(error="معرّف الحساب القديم غير صالح.", code="invalid_legacy_identity"), 400
+    registry_path = _legacy_registry_path()
+    if not registry_path:
+        return jsonify(error="سجل الحسابات القديمة غير مهيأ.", code="legacy_registry_unavailable"), 503
+    data = request.get_json(silent=True) or {}
+    role_key = str(data.get("role_key") or "")
+    organization_id = str(data.get("organization_id") or "")
+    location_id = str(data.get("location_id") or "") or None
+    department_id = str(data.get("department_id") or "") or None
+    if role_key not in {"organization_admin", "location_manager", "client_worker"}:
+        return jsonify(error="الدور غير مسموح لعملية الترحيل.", code="invalid_role"), 400
+    if role_key == "organization_admin" and (location_id or department_id):
+        return jsonify(error="مدير المؤسسة يحتاج نطاق المؤسسة فقط.", code="invalid_scope"), 400
+    if role_key == "location_manager" and (not location_id or department_id):
+        return jsonify(error="مدير الفرع يحتاج فرعاً واحداً فقط.", code="invalid_scope"), 400
+    if role_key == "client_worker" and (not location_id or not department_id):
+        return jsonify(error="العامل يحتاج فرعاً وقسماً محددين.", code="invalid_scope"), 400
+
+    with sqlite3.connect(registry_path) as legacy_conn:
+        legacy_conn.row_factory = sqlite3.Row
+        legacy = legacy_conn.execute(
+            """SELECT u.id,u.tenant_id,u.email,u.password_hash,u.role,u.status,
+                      u.token_version,t.name AS tenant_name,t.status AS tenant_status
+               FROM tenant_users u JOIN tenants t ON t.id=u.tenant_id
+               WHERE u.id=? AND u.tenant_id=?""",
+            (legacy_user_id, legacy_tenant_id),
+        ).fetchone()
+    if not legacy or legacy["status"] != "active" or legacy["tenant_status"] != "active":
+        return jsonify(error="الحساب القديم غير موجود أو غير نشط.", code="legacy_user_unavailable"), 404
+
+    stamp = _stamp()
+    created = False
+    with rbac.connect(_db_path()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        org = conn.execute(
+            "SELECT name FROM organizations WHERE id=? AND status='active'",
+            (organization_id,),
+        ).fetchone()
+        if not org:
+            return jsonify(error="المؤسسة غير موجودة أو غير نشطة.", code="invalid_organization"), 400
+        if location_id:
+            location = conn.execute(
+                "SELECT 1 FROM locations WHERE id=? AND organization_id=? AND status='active'",
+                (location_id, organization_id),
+            ).fetchone()
+            if not location:
+                return jsonify(error="الفرع لا يتبع المؤسسة المحددة أو غير نشط.", code="invalid_location"), 400
+        if department_id:
+            department = conn.execute(
+                """SELECT 1 FROM departments WHERE id=? AND organization_id=?
+                   AND location_id=? AND status='active'""",
+                (department_id, organization_id, location_id),
+            ).fetchone()
+            if not department:
+                return jsonify(error="القسم لا يتبع الفرع والمؤسسة المحددين أو غير نشط.", code="invalid_department"), 400
+
+        existing_link = conn.execute(
+            """SELECT * FROM legacy_identity_links
+               WHERE legacy_tenant_id=? AND legacy_user_id=?""",
+            (legacy_tenant_id, legacy_user_id),
+        ).fetchone()
+        if existing_link:
+            same_scope = (
+                existing_link["role_key"] == role_key
+                and existing_link["organization_id"] == organization_id
+                and existing_link["location_id"] == location_id
+                and existing_link["department_id"] == department_id
+            )
+            if not same_scope:
+                return jsonify(error="تم ترحيل هذا الحساب إلى نطاق آخر بالفعل؛ يلزم إجراء تغيير صلاحية منفصل.", code="legacy_identity_already_mapped"), 409
+            link = dict(existing_link)
+        else:
+            collision = conn.execute(
+                "SELECT id FROM users WHERE email=? COLLATE NOCASE",
+                (legacy["email"],),
+            ).fetchone()
+            if collision:
+                return jsonify(error="البريد مرتبط بالفعل بهوية RBAC؛ يلزم حل التعارض يدوياً قبل الترحيل.", code="rbac_email_conflict"), 409
+            rbac_user_id = uuid.uuid4().hex
+            role = conn.execute("SELECT id FROM roles WHERE role_key=?", (role_key,)).fetchone()
+            conn.execute(
+                """INSERT INTO users(id,email,display_name,password_hash,token_version,status,
+                   organization_id,location_id,department_id,created_at,updated_at)
+                   VALUES(?,?,?,?,0,'active',?,?,?,?,?)""",
+                (rbac_user_id, legacy["email"], legacy["email"], legacy["password_hash"],
+                 organization_id, location_id, department_id, stamp, stamp),
+            )
+            conn.execute(
+                """INSERT INTO user_roles(id,user_id,role_id,organization_id,location_id,
+                   department_id,assigned_by,created_at) VALUES(?,?,?,?,?,?,?,?)""",
+                (uuid.uuid4().hex, rbac_user_id, role["id"], organization_id,
+                 location_id, department_id, session["platform_admin_id"], stamp),
+            )
+            conn.execute(
+                """INSERT INTO legacy_identity_links(id,legacy_tenant_id,legacy_user_id,
+                   legacy_token_version,rbac_user_id,role_key,organization_id,location_id,
+                   department_id,linked_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (uuid.uuid4().hex, legacy_tenant_id, legacy_user_id,
+                 int(legacy["token_version"]), rbac_user_id, role_key, organization_id,
+                 location_id, department_id, session["platform_admin_id"], stamp),
+            )
+            conn.execute(
+                """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
+                   resource_id,outcome,organization_id,location_id,department_id,
+                   details_json,created_at) VALUES(?,'authorization','legacy_identity_migrated',
+                   'legacy_user',?,'success',?,?,?,?,?)""",
+                (session["platform_admin_id"], legacy_user_id, organization_id,
+                 location_id, department_id,
+                 '{"legacy_tenant_id":"' + legacy_tenant_id + '","role":"' + role_key + '"}',
+                 stamp),
+            )
+            link = {
+                "legacy_token_version": int(legacy["token_version"]),
+                "rbac_user_id": rbac_user_id,
+            }
+            created = True
+
+    # Revoke every old session for this identity. Compare-and-swap makes retries safe.
+    with sqlite3.connect(registry_path) as legacy_conn:
+        legacy_conn.execute(
+            """UPDATE tenant_users SET token_version=token_version+1
+               WHERE id=? AND tenant_id=? AND token_version=?""",
+            (legacy_user_id, legacy_tenant_id, int(link["legacy_token_version"])),
+        )
+        current = legacy_conn.execute(
+            "SELECT token_version FROM tenant_users WHERE id=? AND tenant_id=?",
+            (legacy_user_id, legacy_tenant_id),
+        ).fetchone()
+    if not current or int(current[0]) <= int(link["legacy_token_version"]):
+        return jsonify(error="تم إنشاء ربط RBAC لكن تعذر تأكيد إبطال الجلسات القديمة؛ أعد المحاولة.", code="legacy_session_revocation_pending"), 503
+    return jsonify(
+        ok=True, migrated=created, rbac_user_id=link["rbac_user_id"],
+        role_key=role_key, organization_id=organization_id,
+        location_id=location_id, department_id=department_id,
+        legacy_sessions_revoked=True,
+    ), 201 if created else 200
+
+
 
 def _scoped_principal(user_id: str, organization_id: str, token_version: int) -> dict | None:
     """Resolve identity, active role and exact scope from the authoritative RBAC database."""
@@ -916,9 +1102,12 @@ def get_scoped_record(record_id: str):
     result["payload"] = json.loads(result.pop("payload_json"))
     return jsonify(record=result)
 
-def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str) -> None:
+def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str,
+                      tenant_registry_db_path: str | None = None) -> None:
     app.config["MINTORA_RBAC_DB_PATH"] = rbac_db_path
     app.config["PLATFORM_ADMIN_DB_PATH"] = platform_admin_db_path
+    if tenant_registry_db_path:
+        app.config["MINTORA_TENANT_REGISTRY_PATH"] = tenant_registry_db_path
     with app.app_context():
         _init_auth_tables()
         _init_scoped_records()

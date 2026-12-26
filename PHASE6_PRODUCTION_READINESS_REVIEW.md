@@ -39,12 +39,11 @@
 
 ### Still open
 - No automatic backup schedule is installed.
-- Asset archive/restore primitives and CLI commands are implemented, but a full restore drill that restores the registry, tenant databases, uploads, outputs, starts the application, and verifies customer-visible records is still required.
+- Asset archive/restore primitives and CLI commands are implemented. A new integrated synthetic restore-set test now restores registry, tenant database, wallet database, uploads, and outputs into isolated staging and verifies representative records and database integrity. A real-host drill that starts the application, authenticates a tenant user, and checks customer-visible records is still required.
 - No automatic backup schedule is installed.
 - No retention/rotation/cleanup policy or off-host copy is implemented.
-- No retention/rotation/cleanup policy or off-host copy is implemented.
 - No key escrow, rotation, or recovery procedure has been verified.
-- Staging restore tests are not a full restore drill with a real tenant registry, service restart, application login, and data-integrity comparison.
+- The integrated restore test remains synthetic and does not exercise a live service restart, application login, actual host paths, or production data-integrity comparison.
 - No customer export/deletion workflow or deletion-verification evidence is complete.
 - Asset retention/deletion and consistency between database records and restored upload/output files are also unverified.
 - The backup command and staging restore are operator-run tools today, not unattended operations.
@@ -77,7 +76,7 @@
 ### Still open
 - The new limiter is shared across processes on one host only. It is not a multi-host/cluster limiter; a multi-host deployment needs a shared service such as Redis or another central store.
 - Client identity currently uses `request.remote_addr`. Behind a reverse proxy, the proxy address may represent every visitor until a trusted-proxy configuration is implemented and verified. Do not trust arbitrary forwarded headers.
-- Upload signature checks are not malware scanning or sandboxing. The current upload limit is 500 MB; decompression-bomb and hostile-document handling need a dedicated review.
+- Upload scanning is now wired into `/api/upload`; production rejects `off` and `optional` scan modes and fails closed if ClamAV is unavailable, errors, or detects malware. The actual production host still needs ClamAV installation/signature-update verification. The 500 MB upload ceiling, decompression-bomb handling, and hostile-document sandboxing still need a dedicated review.
 - No WhatsApp webhook route/transport with signature, timestamp, and replay protection is present in the reviewed backend.
 - TLS termination, trusted proxy count/headers, and production host configuration have not been verified against an actual deployment.
 - The reviewed application code does not expose a general arbitrary-URL fetch/import endpoint; SSRF controls must be re-evaluated if such a feature or integration is introduced. This is not a claim that the entire attack surface has passed an independent SSRF audit.
@@ -125,7 +124,7 @@
 1. Build and test durable task dispatch/recovery so stale tasks can resume automatically without duplicate provider charges or duplicate outputs.
 2. Add scheduled tenant backups, retention, off-host storage, key recovery/rotation, and a full end-to-end restore drill.
 3. Add the central tenant-attributed financial ledger and global provider spend ceiling; keep billing disabled until reconciliation tests pass.
-4. Complete distributed authentication/API rate limiting, upload malware scanning, proxy/TLS deployment verification, and the full RBAC/IDOR/BOLA audit.
+4. Complete proxy/TLS deployment verification, confirm ClamAV installation/signature updates on the host, and finish the full RBAC/IDOR/BOLA audit. The current limiter remains single-host only.
 5. Implement and sandbox-test WhatsApp and payment integrations only when the required provider configuration and test accounts are available; run live AI-provider tests with non-customer credentials.
 6. Obtain the authoritative mobile source before any mobile build work.
 
@@ -178,7 +177,7 @@ The platform owner confirmed the initial deployment target is **one Linux host w
 ### Closure evidence
 - GitHub Actions run **#242** completed successfully on code revision `c0340fea9d5629a15cc0b68e38c450c37c05f8b9`: 89 pytest tests passed; Python compilation, HTML parsing, both inline JavaScript syntax checks, application integration self-tests, Ruff, and Bandit high-severity scan passed.
 - The latest media regression was fixed by trimming and concatenating matching audio/video intervals through FFmpeg's filter graph. The integration test now checks both stream durations and audio/video duration alignment; it no longer accepts a shortened video with a full-length audio stream.
-- Tenant-scoped encrypted database/registry/asset backup and isolated staging restore primitives remain covered by tests. This is not a full service restore drill.
+- Tenant-scoped encrypted backup and isolated staging restore are covered by tests. An integrated synthetic restore-set test now verifies registry, tenant DB, wallet DB, uploads, and outputs together; this is not yet a real-host service restart/login drill.
 - The WSGI entry point, SQLite task leases/heartbeat, multi-process atomic claim tests, and stale-task detection are present.
 
 ### Explicitly accepted deferrals — do not treat as production-ready
@@ -186,9 +185,9 @@ The platform owner confirmed the initial deployment target is **one Linux host w
 The owner has agreed that the following can remain deferred while Phase 7 is developed in a local/mock-first mode:
 
 1. **Automatic task replay:** stale tasks are recovered to a safe failed/new state and require a manual Run action. Automatic restart is deferred until durable per-step checkpoints and provider-call idempotency exist. Phase 7 must implement its media queue as the first gated work item; do not turn on unattended media execution before its crash/restart and duplicate-job tests pass.
-2. **Backup operations:** automated schedule, retention/rotation, compliant object-storage off-host backup adapter, key escrow/rotation/recovery, and a full registry + tenant DB + uploads + outputs restore drill remain release blockers. Google Drive is selected for user-authorized file integration only; it is not approved as the platform-backup destination, but no OAuth/service credentials have been supplied or connected.
+2. **Backup operations:** automated schedule, retention/rotation, compliant object-storage off-host backup adapter, key escrow/rotation/recovery, and a real-host registry + tenant DB + uploads + outputs restore drill with service restart/login remain release blockers. A synthetic integrated staging restore test is now present. Google Drive is selected for user-authorized file integration only; it is not approved as the platform-backup destination.
 3. **Financial ledger and billing:** existing token reservations/usage records are not a complete monetary wallet/ledger. The owner does not want a mandatory daily cap imposed on customers; customers may choose optional limits. Before live paid usage, implement tenant-separated prepaid balances, provider/model price versions, idempotent charges/refunds/top-ups, reconciliation, and a documented platform emergency circuit breaker. The emergency circuit breaker is not a hidden customer quota. Billing and live top-ups remain disabled.
-4. **Security perimeter:** trusted-proxy/TLS deployment verification, malware scanning, full RBAC/IDOR/BOLA audit, and independent penetration testing remain open. External cloud URLs must not be enabled until the Phase 7 cloud adapter has strict SSRF/redirect/DNS-rebinding protections and tenant authorization tests.
+4. **Security perimeter:** trusted-proxy/TLS deployment verification, confirmation of production ClamAV installation/signature updates, full RBAC/IDOR/BOLA audit, and independent penetration testing remain open. Malware scanning is enforced in production code and fails closed if unavailable. External cloud URLs must not be enabled until the Phase 7 cloud adapter has strict SSRF/redirect/DNS-rebinding protections and tenant authorization tests.
 5. **Live integrations:** real AI-provider credentials, WhatsApp Meta configuration and signed webhook tests, and payment-provider selection plus sandbox credentials are still absent. Use mocks only until those are supplied; do not claim live E2E.
 6. **Mobile:** no authoritative Expo/React Native source tree was present in the supplied archive. Mobile builds remain deferred until the owner supplies the source repository and revision.
 7. **Local/production operations:** final Linux host, domain, TLS termination, trusted proxy policy, service manager, backup destination credentials, and local-to-host restore rehearsal must be verified against the actual deployment environment before public launch.

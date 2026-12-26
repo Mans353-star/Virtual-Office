@@ -286,7 +286,7 @@ async function loadAll(){
     hrRequests = hr.requests;
     officeLogicProfiles = lp.profiles || [];
     officeFactoryDrafts = officeAdminAccess ? ((await api("/api/office-factory/drafts").catch(() => ({drafts: []}))).drafts || []) : [];
-    sandboxEnabled = sandboxState?.enabled === true;
+    sandboxEnabled = sandboxState?.enabled === true || sandboxState?.office_factory_test_enabled === true;
     walletData = wallet;
     walletAdminData = walletAdmin;
     walletAdminTopups = walletTopups.requests || [];
@@ -989,7 +989,7 @@ function renderHr(){
         ${profiles.map(p => `<div class="dcard mb-8"><strong>${esc(p.title)}</strong><p>${esc(p.responsibility)}</p><div class="hint">المهارات: ${(p.skills || []).map(esc).join("، ")}</div><div class="hint">الحدود: ${esc(p.boundary)}</div></div>`).join("")}
       </details>
       ${sandboxEnabled && profiles.length === 7 ? `<button class="secondary mt-10" data-factory-sandbox="${d.id}">اختبار الأدوار السبعة في Sandbox</button><div class="hint mt-8" data-factory-result="${d.id}"></div>` : ""}
-      ${d.status === "draft" && profiles.length === 7 ? `<button class="primary mt-10" data-factory-approve="${d.id}">اعتماد المكتب وإنشاؤه</button>` : `<div class="hint">المكتب المعتمد: #${esc(d.approved_office_id || "")}</div>`}
+      ${d.status === "draft" && profiles.length === 7 ? `<div class="hint mt-8">حالة الاختبار: ${d.sandbox_report?.passed === true ? "اجتاز الأدوار السبعة" : d.sandbox_tested_at ? "لم يجتز الاختبار؛ أعد تشغيله بعد الإصلاح" : "لم يتم الاختبار بعد"}</div><button class="primary mt-10" data-factory-approve="${d.id}" ${d.sandbox_report?.passed === true ? "" : "disabled"}>اعتماد المكتب وإنشاؤه</button>` : `<div class="hint">المكتب المعتمد: #${esc(d.approved_office_id || "")}</div>`}
     </article>`;
   }).join("") || '<div class="empty">لا توجد مسودات لمصنع المكاتب حتى الآن.</div>';
   $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard mb-12">
@@ -1358,6 +1358,8 @@ $("officeFactoryDraftList").addEventListener("click", async e => {
       const response = await api(`/api/office-factory/drafts/${draftId}/sandbox-test`, {method:"POST", body:JSON.stringify({})});
       const report = response.report || {};
       if(resultBox) resultBox.innerHTML = `<strong>${report.passed ? "نجح اختبار المكتب بالكامل" : "الاختبار كشف إخفاقات"}</strong> — ${esc(report.passed_roles)}/7 أدوار ناجحة، ${esc(report.failed_roles)} إخفاقات. لا اتصالات خارجية ولا تغييرات على حالة المكتب.<ul>${(report.results || []).map(item => `<li>${esc(item.role)}: ${item.passed ? "نجح" : "فشل"} ${esc(item.error || "")}</li>`).join("")}</ul>`;
+      const approveButton = $("officeFactoryDraftList").querySelector(`[data-factory-approve="${draftId}"]`);
+      if(approveButton) approveButton.disabled = report.passed !== true;
     }catch(err){
       if(resultBox) resultBox.textContent = err.message;
     }finally{ sandboxBtn.disabled = false; }

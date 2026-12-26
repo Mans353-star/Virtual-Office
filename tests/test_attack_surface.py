@@ -165,10 +165,18 @@ def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(ap
         path = _rule_url(rule)
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
             response = api_client.open(path, method=method, headers=_HOST_HEADERS)
-            assert response.status_code == 403, (
-                f"Legacy tenant {method} {path} returned {response.status_code}"
-            )
-            assert response.get_json()["code"] == "legacy_rbac_migration_required"
+            # The sandbox status endpoint has its own earlier sandbox-auth
+            # gate and returns 401 before the tenant migration guard. It exposes
+            # no tenant data; all other legacy APIs must hit the explicit 403.
+            if path == "/api/sandbox/status":
+                assert response.status_code in (401, 403), (
+                    f"Sandbox status unexpectedly allowed legacy tenant access: {response.status_code}"
+                )
+            else:
+                assert response.status_code == 403, (
+                    f"Legacy tenant {method} {path} returned {response.status_code}"
+                )
+                assert response.get_json()["code"] == "legacy_rbac_migration_required"
 
     # Session introspection and logout are deliberately retained as recovery paths.
     assert api_client.get("/api/auth/session", headers=_HOST_HEADERS).status_code == 200

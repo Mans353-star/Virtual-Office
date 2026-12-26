@@ -302,6 +302,9 @@ def require_owner_session():
             return jsonify(error="الحساب غير نشط أو انتهت الجلسة.", code="account_inactive"), 401
         if not request.path.startswith("/api/v2/"):
             return jsonify(error="يجب استخدام واجهات النظام المصرح بها لهذا الحساب.", code="rbac_api_boundary"), 403
+        # Scoped RBAC requests are authorized by the auth_v2 blueprint guard,
+        # which reloads the role and complete scope from the RBAC database.
+        return None
     if request.path in ("/api/auth/login", "/api/auth/session"):
         return None
     if request.path == "/api/auth/register" and not session.get("mintora_authenticated"):

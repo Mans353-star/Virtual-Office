@@ -34,7 +34,8 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
         ).fetchall()]
     with _connect(usage_path) as conn:
         usage_rows = [dict(r) for r in conn.execute(
-            """SELECT event_id,tenant_id,task_id,provider,model,provider_request_id,
+            """SELECT COALESCE(usage_event_id,event_id) AS usage_event_id,
+                      tenant_id,task_id,provider,model,provider_request_id,
                       usage_source,mintora_total_units,pricing_status,policy_version_id,
                       occurred_at,rate_version
                FROM provider_usage_events WHERE occurred_at>=? AND occurred_at<? 
@@ -48,7 +49,7 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             wallet_by_id.setdefault(event_id, []).append(row)
     usage_by_id = {}
     for row in usage_rows:
-        usage_by_id.setdefault(row["event_id"], []).append(row)
+        usage_by_id.setdefault(row["usage_event_id"], []).append(row)
     exceptions, events = [], []
     for event_id in sorted(set(wallet_by_id) | set(usage_by_id)):
         ws, us = wallet_by_id.get(event_id, []), usage_by_id.get(event_id, [])
@@ -97,7 +98,7 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
     for row in usage_rows:
         request_id = row.get("provider_request_id")
         if request_id:
-            request_ids.setdefault((row["provider"],request_id), []).append(row["event_id"])
+            request_ids.setdefault((row["provider"],request_id), []).append(row["usage_event_id"])
     for (provider, request_id), ids in request_ids.items():
         if len(ids) > 1:
             tenant_ids = sorted({row["tenant_id"] for row in usage_rows

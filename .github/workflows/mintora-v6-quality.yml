@@ -108,24 +108,24 @@ jobs:
           python -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940
           python -m pip_audit -r requirements-dev.txt
       - name: Optional live AI provider smoke tests
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[live-provider-smoke]')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[live-provider-smoke]')
         env:
           MINTORA_LIVE_PROVIDER_TESTS: "true"
-          MINTORA_LIVE_PROVIDERS: ${{ vars.MINTORA_LIVE_PROVIDERS || 'gemini' }}
+          MINTORA_LIVE_PROVIDERS: ${{ vars.MINTORA_LIVE_PROVIDERS }}
           MINTORA_LIVE_MODEL_GEMINI: ${{ vars.MINTORA_LIVE_MODEL_GEMINI }}
           MINTORA_LIVE_MODEL_OPENAI: ${{ vars.MINTORA_LIVE_MODEL_OPENAI }}
           MINTORA_LIVE_MODEL_CLAUDE: ${{ vars.MINTORA_LIVE_MODEL_CLAUDE }}
           MINTORA_LIVE_MODEL_OPENROUTER: ${{ vars.MINTORA_LIVE_MODEL_OPENROUTER }}
           MINTORA_LIVE_MODEL_OMNIROUTE: ${{ vars.MINTORA_LIVE_MODEL_OMNIROUTE }}
           OMNIROUTE_BASE_URL: ${{ vars.OMNIROUTE_BASE_URL }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          GEMINI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',gemini,') && secrets.GEMINI_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openai,') && secrets.OPENAI_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',claude,') && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openrouter,') && secrets.OPENROUTER_API_KEY || '' }}
+          OMNIROUTE_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',omniroute,') && secrets.OMNIROUTE_API_KEY || '' }}
         run: python -m pytest -q tests/test_live_provider_smoke.py
       - name: Optional live model benchmark against sandbox golden outputs
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[live-model-benchmark]')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[live-model-benchmark]')
         env:
           MINTORA_LIVE_BENCHMARK: "true"
           MINTORA_LIVE_BENCHMARK_CONFIRM: ${{ vars.MINTORA_LIVE_BENCHMARK_CONFIRM }}
@@ -137,9 +137,9 @@ jobs:
           MINTORA_LIVE_MODEL_OPENROUTER: ${{ vars.MINTORA_LIVE_MODEL_OPENROUTER }}
           MINTORA_LIVE_MODEL_OMNIROUTE: ${{ vars.MINTORA_LIVE_MODEL_OMNIROUTE }}
           OMNIROUTE_BASE_URL: ${{ vars.OMNIROUTE_BASE_URL }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          GEMINI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',gemini,') && secrets.GEMINI_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openai,') && secrets.OPENAI_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',claude,') && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',openrouter,') && secrets.OPENROUTER_API_KEY || '' }}
+          OMNIROUTE_API_KEY: ${{ contains(format(',{0},', vars.MINTORA_LIVE_PROVIDERS), ',omniroute,') && secrets.OMNIROUTE_API_KEY || '' }}
         run: python -m pytest -q -s tests/test_live_model_benchmark.py

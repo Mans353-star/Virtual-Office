@@ -291,7 +291,7 @@ def require_owner_session():
         return None
     if request.path == "/api/auth/register" and not session.get("mintora_authenticated"):
         return None
-    if SANDBOX_MODE and (
+    if (SANDBOX_MODE or STAGING_MOCK_MODE) and (
         request.path.startswith((
             "/api/gmail/", "/api/drive/", "/api/google-drive/",
             "/api/whatsapp/", "/api/payments/", "/api/storage/gcs",

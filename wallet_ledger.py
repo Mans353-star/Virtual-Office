@@ -157,7 +157,7 @@ def init_wallet_ledger(path):
             conn.execute("ALTER TABLE wallet_reservations ADD COLUMN policy_version_id TEXT NOT NULL DEFAULT ''")
         if "usage_event_id" not in reservation_columns:
             conn.execute("ALTER TABLE wallet_reservations ADD COLUMN usage_event_id TEXT")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_wallet_reservations_usage_event ON wallet_reservations(usage_event_id)")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_reservations_usage_event_unique ON wallet_reservations(usage_event_id) WHERE usage_event_id IS NOT NULL")
         conn.executescript("""
             CREATE TRIGGER IF NOT EXISTS wallet_reservation_policy_version_immutable
             BEFORE UPDATE OF policy_version_id ON wallet_reservations

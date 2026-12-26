@@ -11,13 +11,15 @@ import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from email.utils import formataddr
 
 from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import mintora_rbac as rbac
-from platform_admin_store import (\n    authenticate_platform_admin, validate_platform_admin_session,\n    set_platform_admin_password,\n)
+from platform_admin_store import (
+    authenticate_platform_admin, validate_platform_admin_session,
+    set_platform_admin_password,
+)
 
 auth_v2 = Blueprint("mintora_auth_v2", __name__)
 

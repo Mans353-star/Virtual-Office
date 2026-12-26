@@ -3870,7 +3870,7 @@ def office_factory_sandbox_test_api(draft_id):
     def invoke_sandbox_role(role, system_prompt, schema):
         value, model, failures = call_with_fallback(
             "sandbox", "sandbox-mock-v1",
-            system_prompt + "\\nرد بـ JSON فقط بالشكل: " + schema,
+            system_prompt + "\nرد بـ JSON فقط بالشكل: " + schema,
             "نفّذ اختبار قبول داخلي محدود للدور " + role + " دون أدوات أو اتصالات خارجية.",
             parse=parse_json, agent_role=role,
         )

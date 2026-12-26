@@ -418,7 +418,7 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
         ).fetchone()
     assert task[0:2] == (1, "human_approved")
     assert task[2] is not None
-    assert approval == ("approved", "platform-admin", "superadmin")
+    assert approval == ("approved", "owner-user", "owner")
 
 
 def test_critical_task_with_failed_qa_is_blocked_before_human_approval(tmp_path, monkeypatch):

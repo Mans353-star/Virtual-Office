@@ -40,4 +40,5 @@ def test_security_runbook_marks_offsite_and_restore_drill_as_open_operational_ga
     assert "لم يتم ربط النسخ بمخزن Off-site" in runbook
     assert "لم تُنفّذ استعادة فعلية من خادم إنتاج" in runbook
     assert "MINTORA_TRUSTED_PROXY_HOPS" in runbook
+    assert "قواعد البيانات الحية ليست مشفرة" in runbook
     assert "MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY_NEXT" in runbook

@@ -24,6 +24,7 @@ ROLE_CAPABILITIES = MappingProxyType({
         "company_brain.read", "tasks.route", "tasks.assign_agents",
     }),
     "superadmin": frozenset({
+        "company_brain.read", "company_brain.submit", "company_brain.review",
         "platform.approval.review", "platform.approval.execute",
         "budget.policy.approve",
     }),

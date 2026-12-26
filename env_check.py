@@ -41,7 +41,14 @@ def validate_environment(values: dict, project_dir: Path = PROJECT_DIR):
     provider_keys = ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
     configured = [key for key in provider_keys if str(values.get(key) or "").strip()]
     if not configured:
-        errors.append("No AI provider key is configured; set GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY.")
+        message = (
+            "No AI provider key is configured; AI task execution will remain unavailable "
+            "until GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY is set."
+        )
+        if environment == "production":
+            errors.append(message)
+        else:
+            warnings.append(message)
 
     secret = str(values.get("MINTORA_SESSION_SECRET") or "").strip()
     if environment == "production" and len(secret) < 32:

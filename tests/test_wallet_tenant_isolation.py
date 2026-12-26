@@ -157,6 +157,12 @@ def test_wallet_summary_and_topups_are_isolated_between_tenants(isolated_wallet_
     assert body_b["tenant_id"] == tenant_b["tenant_id"]
     assert body_a["wallet_units_ledger"]["balance_units"] == units_a
     assert body_b["wallet_units_ledger"]["balance_units"] == units_b
+    assert body_a["wallet_units_ledger"]["lifetime_customer_credited_units"] == units_a
+    assert body_b["wallet_units_ledger"]["lifetime_customer_credited_units"] == units_b
+    assert body_a["wallet_balance_alert"]["status"] == "healthy"
+    assert body_b["wallet_balance_alert"]["status"] == "healthy"
+    assert body_a["wallet_balance_alert"]["remaining_percent"] == 100.0
+    assert body_b["wallet_balance_alert"]["remaining_percent"] == 100.0
     assert {row["tenant_id"] for row in body_a["topup_requests"]} == {tenant_a["tenant_id"]}
     assert {row["tenant_id"] for row in body_b["topup_requests"]} == {tenant_b["tenant_id"]}
     assert {row["transaction_id"] for row in body_a["wallet_transactions"]} == {

@@ -42,21 +42,22 @@ def scoped_app(tmp_path):
     with sqlite3.connect(rbac_db) as conn:
         ids = {email: conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()[0]
                for email in ("org@example.test", "manager@example.test", "worker@example.test")}
-    auth.approve_pending_user(
-        ids["org@example.test"], role_key="organization_admin",
-        organization_id=org_id, location_id=None, department_id=None,
-        actor_admin_id=actor_id,
-    )
-    auth.approve_pending_user(
-        ids["manager@example.test"], role_key="location_manager",
-        organization_id=org_id, location_id=location_a, department_id=None,
-        actor_admin_id=actor_id,
-    )
-    auth.approve_pending_user(
-        ids["worker@example.test"], role_key="client_worker",
-        organization_id=org_id, location_id=location_a, department_id=department_a,
-        actor_admin_id=actor_id,
-    )
+    with app.app_context():
+        auth.approve_pending_user(
+            ids["org@example.test"], role_key="organization_admin",
+            organization_id=org_id, location_id=None, department_id=None,
+            actor_admin_id=actor_id,
+        )
+        auth.approve_pending_user(
+            ids["manager@example.test"], role_key="location_manager",
+            organization_id=org_id, location_id=location_a, department_id=None,
+            actor_admin_id=actor_id,
+        )
+        auth.approve_pending_user(
+            ids["worker@example.test"], role_key="client_worker",
+            organization_id=org_id, location_id=location_a, department_id=department_a,
+            actor_admin_id=actor_id,
+        )
     return {
         "app": app, "db": rbac_db, "org": org_id, "loc_a": location_a,
         "loc_b": location_b, "dept_a": department_a, "dept_b": department_b,

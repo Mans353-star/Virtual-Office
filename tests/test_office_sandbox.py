@@ -41,7 +41,8 @@ def test_acceptance_suite_exercises_all_seven_roles_through_app_sandbox_mock(mon
     assert report["passed_roles"] == 7
     assert report["failed_roles"] == 0
     assert report["external_calls"] == 0
-    assert report["side_effects"] == 0
+    assert report["external_side_effects"] == 0
+    assert report["business_state_changes"] == 0
     assert {item["role"] for item in report["results"]} == {
         "manager", "analyst", "executor", "monitor",
         "research", "reporter", "communicator",

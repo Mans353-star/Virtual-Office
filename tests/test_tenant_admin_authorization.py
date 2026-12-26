@@ -395,7 +395,7 @@ def test_platform_admin_can_cancel_and_reactivate_customer_office_without_deleti
         assert conn.execute("SELECT is_active FROM offices WHERE id=?", (office_id,)).fetchone()["is_active"] == 1
 
 
-def test_office_factory_draft_requires_approval_and_binds_custom_profiles(api_client):
+def test_office_factory_draft_requires_approval_and_binds_custom_profiles(api_client, monkeypatch):
     set_role(api_client, "owner")
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
     payload = {
@@ -415,6 +415,12 @@ def test_office_factory_draft_requires_approval_and_binds_custom_profiles(api_cl
     assert listed.status_code == 200
     assert listed.get_json()["drafts"][0]["id"] == draft["draft_id"]
 
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    sandbox = api_client.post(
+        f"/api/office-factory/drafts/{draft['draft_id']}/sandbox-test",
+        json={}, headers=headers,
+    )
+    assert sandbox.status_code == 200, sandbox.get_json()
     approved = api_client.post(
         f"/api/office-factory/drafts/{draft['draft_id']}/approve",
         json={"confirm": True},
@@ -553,7 +559,7 @@ def test_office_factory_drafts_are_isolated_between_tenants(api_client, monkeypa
     assert cross_tenant_test.status_code == 404
 
 
-def test_office_factory_requires_explicit_approval_confirmation(api_client):
+def test_office_factory_requires_explicit_approval_confirmation(api_client, monkeypatch):
     set_role(api_client, "owner")
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
     created = api_client.post(
@@ -575,6 +581,12 @@ def test_office_factory_requires_explicit_approval_confirmation(api_client):
         headers=headers,
     )
     assert denied.status_code == 400
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    sandbox = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/sandbox-test",
+        json={}, headers=headers,
+    )
+    assert sandbox.status_code == 200, sandbox.get_json()
     approved = api_client.post(
         f"/api/office-factory/drafts/{draft_id}/approve",
         json={"confirm": True},

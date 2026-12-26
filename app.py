@@ -3841,6 +3841,54 @@ def office_factory_drafts_api():
     ), 201
 
 
+@app.route("/api/office-factory/drafts/<int:draft_id>/sandbox-test", methods=["POST"])
+def office_factory_sandbox_test_api(draft_id):
+    if not SANDBOX_MODE:
+        return jsonify(error="اختبارات مصنع المكاتب متاحة داخل بيئة Sandbox المعزولة فقط."), 404
+    denied = require_office_admin()
+    if denied:
+        return denied
+    from office_factory import validate_blueprint, blueprint_digest
+    from office_sandbox import run_office_acceptance_suite
+    with db() as conn:
+        row = conn.execute(
+            """SELECT office_id, office_title, blueprint_json, blueprint_sha256, status
+               FROM office_factory_drafts WHERE id=?""",
+            (draft_id,),
+        ).fetchone()
+    if not row:
+        return jsonify(error="مسودة المصنع غير موجودة في مساحة الشركة الحالية."), 404
+    try:
+        blueprint = json.loads(row["blueprint_json"])
+        validate_blueprint(blueprint)
+        digest = blueprint_digest(blueprint)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return jsonify(error="ملف المكتب غير صالح؛ أوقفنا الاختبار."), 409
+    if not hmac.compare_digest(digest, row["blueprint_sha256"]):
+        return jsonify(error="بصمة ملف المكتب غير مطابقة؛ أوقفنا الاختبار."), 409
+
+    def invoke_sandbox_role(role, system_prompt, schema):
+        value, model, failures = call_with_fallback(
+            "sandbox", "sandbox-mock-v1",
+            system_prompt + "\\nرد بـ JSON فقط بالشكل: " + schema,
+            "نفّذ اختبار قبول داخلي محدود للدور " + role + " دون أدوات أو اتصالات خارجية.",
+            parse=parse_json, agent_role=role,
+        )
+        if model != "sandbox-mock-v1" or failures:
+            raise RuntimeError("Sandbox provider did not return its deterministic mock result")
+        return value
+
+    report = run_office_acceptance_suite(blueprint, digest, invoke_sandbox_role)
+    actor = str(session.get("tenant_user_id") or session.get("tenant_email") or "office_admin")[:180]
+    with db() as conn:
+        log_event(
+            conn, None, "office_factory_sandbox_test",
+            actor,
+            f"draft_id={draft_id}; passed={report['passed_roles']}; failed={report['failed_roles']}; sha256={digest}",
+        )
+    return jsonify(ok=report["passed"], draft_id=draft_id, draft_status=row["status"], report=report), (200 if report["passed"] else 422)
+
+
 @app.route("/api/office-factory/drafts/<int:draft_id>/approve", methods=["POST"])
 def approve_office_factory_draft_api(draft_id):
     denied = require_office_admin()

@@ -384,6 +384,14 @@ def test_scoped_identity_group_crud_uses_persisted_user_scope_for_all_roles(scop
     })
     assert created_org.status_code == 201, created_org.get_json()
     org_user_id = created_org.get_json()["user_id"]
+    created_org_other_branch = org_admin.post("/api/v2/scoped/users", json={
+        "email": "new-worker-other-branch@example.test", "display_name": "Other Branch Worker",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_b"],
+        "department_id": scoped_app["dept_c"],
+    })
+    assert created_org_other_branch.status_code == 201, created_org_other_branch.get_json()
+    other_branch_user_id = created_org_other_branch.get_json()["user_id"]
 
     # Location Manager can create only workers in the assigned branch.
     created_manager = manager.post("/api/v2/scoped/users", json={
@@ -423,7 +431,8 @@ def test_scoped_identity_group_crud_uses_persisted_user_scope_for_all_roles(scop
     assert worker.get(f"/api/v2/scoped/users/{scoped_app['ids']['worker@example.test']}").status_code == 200
     assert platform_admin.get(f"/api/v2/scoped/users/{platform_user_id}").status_code == 200
     assert org_admin.get(f"/api/v2/scoped/users/{platform_user_id}").status_code == 403
-    assert manager.get(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
+    assert manager.get(f"/api/v2/scoped/users/{org_user_id}").status_code == 200
+    assert manager.get(f"/api/v2/scoped/users/{other_branch_user_id}").status_code == 403
 
     # Update (PATCH) and delete (soft-delete with token revocation) are scope checked.
     assert org_admin.patch(f"/api/v2/scoped/users/{org_user_id}", json={"status": "suspended"}).status_code == 200
@@ -432,9 +441,11 @@ def test_scoped_identity_group_crud_uses_persisted_user_scope_for_all_roles(scop
     assert worker.patch(f"/api/v2/scoped/users/{org_user_id}", json={"status": "disabled"}).status_code == 403
     assert worker.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
     assert org_admin.delete(f"/api/v2/scoped/users/{platform_user_id}").status_code == 403
-    assert manager.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
+    assert manager.patch(f"/api/v2/scoped/users/{other_branch_user_id}", json={"status": "disabled"}).status_code == 403
+    assert manager.delete(f"/api/v2/scoped/users/{other_branch_user_id}").status_code == 403
     assert platform_admin.delete(f"/api/v2/scoped/users/{platform_user_id}").status_code == 200
     assert org_admin.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 200
+    assert org_admin.delete(f"/api/v2/scoped/users/{other_branch_user_id}").status_code == 200
     assert manager.delete(f"/api/v2/scoped/users/{manager_user_id}").status_code == 200
 
     # Scope fields supplied by a caller cannot widen create or mutation authority.

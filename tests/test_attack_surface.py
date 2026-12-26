@@ -17,7 +17,7 @@ import mintora_security  # noqa: E402
 
 
 _PUBLIC_API_PATHS = {
-    "/api/auth/login", "/api/auth/session", "/api/auth/register",
+    "/api/auth/login", "/api/auth/session", "/api/auth/register", "/api/auth/logout",
     "/api/v2/auth/login", "/api/v2/auth/session", "/api/v2/auth/register",
     "/api/v2/auth/forgot-password", "/api/v2/auth/reset-password",
     "/api/v2/auth/logout",

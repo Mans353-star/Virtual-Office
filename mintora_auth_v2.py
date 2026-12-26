@@ -519,11 +519,13 @@ def login():
         session["platform_admin_id"] = platform_admin["id"]
         session["platform_admin_token_version"] = platform_admin["token_version"]
         session["mintora_csrf"] = secrets.token_urlsafe(32)
+        _audit("login_succeeded", "success", user_id=platform_admin["id"])
         response = jsonify(ok=True, authenticated=True, role="super_admin",
                            csrf_token=session["mintora_csrf"])
         response.headers["Cache-Control"] = "no-store"
         return response
     if not place_name:
+        _audit("login_failed", "failure", details={"reason": "invalid_credentials"})
         return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
     account = authenticate_scoped_user(email, password, place_name)
     if not account:
@@ -594,6 +596,8 @@ def reset_password():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     if not changed:
+        _audit("password_reset_failed", "failure",
+               details={"reason": "invalid_or_expired_or_reused_token"})
         return jsonify(error="الرابط غير صالح أو منتهي الصلاحية أو سبق استخدامه.",
                        code="invalid_or_expired_token"), 400
     session.clear()

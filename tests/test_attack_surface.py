@@ -156,6 +156,7 @@ def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(ap
             "tenant_token_version": 0,
             "tenant_role": "owner",
             "tenant_email": "owner@example.test",
+            "mintora_csrf": "legacy-logout-csrf-test-token",
         })
 
     # Every registered legacy API route is denied before its handler executes.
@@ -174,7 +175,7 @@ def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(ap
 
     # Session introspection and logout are deliberately retained as recovery paths.
     assert api_client.get("/api/auth/session", headers=_HOST_HEADERS).status_code == 200
-    assert api_client.post("/api/auth/logout", headers=_HOST_HEADERS).status_code == 200
+    assert api_client.post("/api/auth/logout", headers={**_HOST_HEADERS, "X-CSRF-Token": "legacy-logout-csrf-test-token"}).status_code == 200
 
 
 

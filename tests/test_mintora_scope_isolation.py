@@ -194,3 +194,72 @@ def test_auth_public_exemptions_are_exact_and_private_auth_paths_default_deny(sc
     assert client.post("/api/v2/auth/register", json={}).status_code == 400
     assert client.post("/api/v2/auth/logout").status_code == 401
     assert client.get("/api/v2/admin/users").status_code == 401
+
+
+
+def _platform_login(app):
+    client = app.test_client()
+    response = client.post("/api/v2/auth/login", json={
+        "email": "root@example.test", "password": "Root-Password-2026!",
+    })
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["role"] == "super_admin"
+    return client
+
+
+def test_four_role_permission_matrix_and_platform_wide_super_admin_access(scoped_app):
+    # The platform administrator is the same Super Admin identity and is the
+    # only principal allowed to cross organization boundaries.
+    other_org = rbac.create_organization(
+        scoped_app["db"], "Second Organization", "second-organization"
+    )
+    other_location = rbac.create_location(
+        scoped_app["db"], other_org, "Second Branch", "second-branch"
+    )
+    other_department = rbac.create_department(
+        scoped_app["db"], other_org, other_location, "Second Team", "second-team"
+    )
+
+    org_admin = _login(scoped_app["app"], "org@example.test")
+    manager = _login(scoped_app["app"], "manager@example.test")
+    worker = _login(scoped_app["app"], "worker@example.test")
+    platform_admin = _platform_login(scoped_app["app"])
+
+    # Approval and platform administration remain reserved to Super Admin.
+    assert platform_admin.get("/api/v2/admin/users").status_code == 200
+    for client in (org_admin, manager, worker):
+        assert client.get("/api/v2/admin/users").status_code == 403
+
+    # Each tenant role is confined to its declared hierarchy.
+    foreign_org_response = org_admin.post("/api/v2/scoped/records", json={
+        "organization_id": other_org, "location_id": other_location,
+        "department_id": other_department, "payload": {"title": "foreign"},
+    })
+    assert foreign_org_response.status_code == 403
+
+    branch_response = manager.post("/api/v2/scoped/records", json={
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_b"],
+        "department_id": scoped_app["dept_c"], "payload": {"title": "foreign branch"},
+    })
+    assert branch_response.status_code == 403
+
+    department_response = worker.post("/api/v2/scoped/records", json={
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_a"],
+        "department_id": scoped_app["dept_b"], "payload": {"title": "foreign department"},
+    })
+    assert department_response.status_code == 403
+
+    # Super Admin can create, read and list records across organizations.
+    created = platform_admin.post("/api/v2/scoped/records", json={
+        "organization_id": other_org, "location_id": other_location,
+        "department_id": other_department, "payload": {"title": "platform-wide"},
+    })
+    assert created.status_code == 201, created.get_json()
+    record_id = created.get_json()["record_id"]
+    assert platform_admin.get(f"/api/v2/scoped/records/{record_id}").status_code == 200
+    listing = platform_admin.get("/api/v2/scoped/records")
+    assert listing.status_code == 200
+    assert record_id in {row["id"] for row in listing.get_json()["records"]}
+
+    # A tenant administrator cannot retrieve the same cross-organization record.
+    assert org_admin.get(f"/api/v2/scoped/records/{record_id}").status_code == 403

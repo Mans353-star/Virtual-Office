@@ -12,7 +12,7 @@ import pytest
 
 from model_benchmark import run_model_benchmark
 
-MODEL = "qwen2.5:1.5b"
+MODEL = "qwen2.5:1.5b-instruct"
 OLLAMA_BASE = "http://127.0.0.1:11434"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _usage = None

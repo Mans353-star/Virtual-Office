@@ -102,7 +102,21 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     backup_root = tmp_path / "backups"
     wallet_db = tmp_path / "platform_wallet.sqlite3"
     init_wallet_ledger(wallet_db)
+    platform_admin_db = tmp_path / "platform_admin.sqlite3"
+    usage_db = tmp_path / "platform_usage.sqlite3"
+    wallet_policy_db = tmp_path / "wallet_policy.sqlite3"
+    for database, table in (
+        (platform_admin_db, "platform_admins"),
+        (usage_db, "provider_usage"),
+        (wallet_policy_db, "wallet_policy_versions"),
+    ):
+        with sqlite3.connect(database) as conn:
+            conn.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, value TEXT)")
+            conn.execute(f"INSERT INTO {table}(value) VALUES('backup-test')")
     monkeypatch.setenv("MINTORA_WALLET_DB_PATH", str(wallet_db))
+    monkeypatch.setenv("MINTORA_PLATFORM_ADMIN_DB_PATH", str(platform_admin_db))
+    monkeypatch.setenv("MINTORA_PLATFORM_USAGE_DB_PATH", str(usage_db))
+    monkeypatch.setenv("MINTORA_WALLET_POLICY_DB_PATH", str(wallet_policy_db))
     monkeypatch.setenv("MINTORA_BACKUP_ENCRYPTION_KEY", key.decode("ascii"))
     monkeypatch.setenv("MINTORA_TENANT_DATA_DIR", str(data_dir))
     monkeypatch.setenv("MINTORA_TENANT_REGISTRY_PATH", str(registry))
@@ -113,12 +127,21 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     tenant_files = list((backup_root / tenant_id).glob("*.fernet"))
     asset_files = list((backup_root / tenant_id / "assets").glob("*.fernet"))
     wallet_files = list((backup_root / "platform-wallet").glob("*.fernet"))
+    admin_files = list((backup_root / "platform-admin").glob("*.fernet"))
+    usage_files = list((backup_root / "platform-usage").glob("*.fernet"))
+    policy_files = list((backup_root / "wallet-policy").glob("*.fernet"))
     assert len(registry_files) == 1
     assert len(tenant_files) == 1
     assert len(asset_files) == 1
     assert len(wallet_files) == 1
+    assert len(admin_files) == 1
+    assert len(usage_files) == 1
+    assert len(policy_files) == 1
     assert verify_backup(registry_files[0], "registry", key)["tenant_id"] == "registry"
     assert verify_backup(wallet_files[0], "platform-wallet", key)["tenant_id"] == "platform-wallet"
+    assert verify_backup(admin_files[0], "platform-admin", key)["tenant_id"] == "platform-admin"
+    assert verify_backup(usage_files[0], "platform-usage", key)["tenant_id"] == "platform-usage"
+    assert verify_backup(policy_files[0], "wallet-policy", key)["tenant_id"] == "wallet-policy"
     assert verify_backup(tenant_files[0], tenant_id, key)["tenant_id"] == tenant_id
     assert verify_assets_backup(asset_files[0], tenant_id, key)["tenant_id"] == tenant_id
 
@@ -151,6 +174,19 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     assert restored_wallet.name == "platform_wallet.sqlite3"
     with sqlite3.connect(restored_wallet) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+    restored_admin = restore_to_staging(
+        admin_files[0], "platform-admin", tmp_path / "admin-staging", key
+    )
+    restored_usage = restore_to_staging(
+        usage_files[0], "platform-usage", tmp_path / "usage-staging", key
+    )
+    restored_policy = restore_to_staging(
+        policy_files[0], "wallet-policy", tmp_path / "policy-staging", key
+    )
+    assert restored_admin.name == "platform_admin.sqlite3"
+    assert restored_usage.name == "platform_usage.sqlite3"
+    assert restored_policy.name == "wallet_policy.sqlite3"
 
     restored_assets = restore_assets_to_staging(
         asset_files[0], tenant_id, tmp_path / "asset-staging", key

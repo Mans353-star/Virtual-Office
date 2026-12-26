@@ -74,7 +74,7 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             issues.append("tenant_mismatch")
         if w["task_id"] != u["task_id"]:
             issues.append("task_mismatch")
-        if u["pricing_status"] != "priced" or u["mintora_total_units"] is None:
+        if u["pricing_status"] not in ("priced", "priced_image") or u["mintora_total_units"] is None:
             issues.append("unpriced_provider_usage")
         if w["state"] in ("pending","submitted"):
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(w["created_at"].replace("Z","+00:00"))).total_seconds()

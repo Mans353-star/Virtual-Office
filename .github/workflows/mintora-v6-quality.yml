@@ -111,7 +111,7 @@ jobs:
         run: |
           echo "MINTORA_FREE_LOCAL_BENCHMARK=false" >> "$GITHUB_ENV"
           if ! [[ "$MINTORA_FREE_LOCAL_MODEL_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::warning::Free local benchmark skipped: configure a verified SHA-256 digest for qwen2.5:1.5b."
+            echo "::warning::Free local benchmark skipped: configure a verified SHA-256 digest for qwen2.5:1.5b-instruct."
             exit 0
           fi
           if ! docker run --detach --name mintora-ollama --publish 11434:11434 ollama/ollama:0.6.8; then
@@ -128,7 +128,7 @@ jobs:
             echo "::warning::Free local benchmark skipped: local Ollama service did not become ready."
             exit 0
           fi
-          if ! docker exec mintora-ollama ollama pull qwen2.5:1.5b; then
+          if ! docker exec mintora-ollama ollama pull qwen2.5:1.5b-instruct; then
             echo "::warning::Free local benchmark skipped: the pinned local model could not be downloaded."
             exit 0
           fi
@@ -142,7 +142,7 @@ jobs:
           with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
               models = json.loads(response.read().decode("utf-8")).get("models", [])
           actual = next(
-              (item.get("digest") for item in models if item.get("name") == "qwen2.5:1.5b"),
+              (item.get("digest") for item in models if item.get("name") == "qwen2.5:1.5b-instruct"),
               None,
           )
           if actual != expected:

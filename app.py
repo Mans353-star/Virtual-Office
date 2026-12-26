@@ -6874,6 +6874,9 @@ def _resolve_image_model(provider, model):
 def image_generation_models():
     if not session.get("tenant_id"):
         return jsonify(error="يلزم تسجيل الدخول."), 401
+    if SANDBOX_MODE or STAGING_MOCK_MODE:
+        return jsonify(models=[], free_image_models=[], disabled=True,
+                       message="كتالوج الصور الخارجي معطل في بيئة الاختبار المعزولة.")
     try:
         from image_generation import fetch_image_models
         models = fetch_image_models()
@@ -6986,8 +6989,8 @@ def generate_image():
     user_id = str(session.get("tenant_user_id") or "").strip()
     if not tenant_id or not user_id:
         return jsonify(error="يلزم تسجيل الدخول."), 401
-    if SANDBOX_MODE or not _wallet_ledger_enforced_for_tenant(tenant_id):
-        return jsonify(error="إنشاء الصور متوقف حتى تكون محفظة Mintora الفعلية مفعّلة."), 409
+    if SANDBOX_MODE or STAGING_MOCK_MODE or not _wallet_ledger_enforced_for_tenant(tenant_id):
+        return jsonify(error="إنشاء الصور متوقف حتى تكون محفظة Mintora الفعلية مفعّلة وفي بيئة تسمح بالاتصال الخارجي."), 409
     data = request.get_json(silent=True) or {}
     quote = session.get("image_generation_quote") or {}
     if (

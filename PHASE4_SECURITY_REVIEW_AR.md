@@ -45,7 +45,7 @@
 
 ### النطاق المسموح
 - المزود الوحيد المسموح به في محرك Benchmark هو `ollama_local`.
-- النموذج الوحيد المسموح حالياً هو `qwen2.5:1.5b)، ويعمل محلياً داخل حاوية Ollama على GitHub Actions runner.
+- النموذج الوحيد المسموح حالياً هو `qwen2.5:1.5b-instruct)، ويعمل محلياً داخل حاوية Ollama على GitHub Actions runner.
 - الاتصال الوحيد أثناء الاختبار هو `http://127.0.0.1:11434`. لا توجد اتصالات استدلال إلى Gemini أو OpenAI أو Anthropic أو OpenRouter أو OmniRoute.
 - لا يحتاج الاختبار إلى API key. تم حذف مسار الاختبار الحي للمزودين المستضافين، وإزالة اختبار Live Provider Smoke القديم.
 - لا يقرأ Workflow أي GitHub Actions Secret ولا يمرر مفاتيح API مدفوعة. كما تحظر اختبارات الحماية الثابتة وجود مراجع `secrets.*` أو أسماء مفاتيح المزودين المدفوعة داخل Workflow.
@@ -70,7 +70,7 @@
 1. التحقق من النموذج المحلي المحدد والحصول على بصمة SHA-256 الدقيقة من مصدر موثوق.
 2. ضبط متغير Repository باسم `MINTORA_FREE_LOCAL_MODEL_DIGEST`. لا تضف أي API key أو Secret لهذا الاختبار.
 3. Push إلى فرع `mintora-security-audit-hardening` برسالة commit تحتوي `[free-local-model-benchmark]`.
-4. يبدأ Workflow حاوية Ollama، وينزّل `qwen2.5:1.5b`، ويتحقق من البصمة، ثم يسمح بثلاثة طلبات محلية فقط.
+4. يبدأ Workflow حاوية Ollama، وينزّل `qwen2.5:1.5b-instruct`، ويتحقق من البصمة، ثم يسمح بثلاثة طلبات محلية فقط.
 
 إذا لم تتوفر أدلة التحقق، يتم تخطي الاختبار (Skip) دون إرسال أي طلب. لا توجد حتى الآن نتيجة أداء حية مؤكدة لهذا النموذج؛ إعداد البروتوكول وحده لا يعني أن الاختبار قد نُفذ.
 
@@ -100,7 +100,7 @@ Pull Request workflow: https://github.com/Mans353-star/Virtual-Office/actions/ru
 - تم إزالة مفاتيح Gemini وOpenAI وAnthropic وOpenRouter وOmniRoute من Workflow الاختبارات بالكامل؛ لا توجد مراجع إلى GitHub Actions Secrets في ملف Workflow.
 - تم حذف اختبار Hosted Provider Smoke، وإزالة التفعيل المدفوع السابق ومتغيرات اختيار المزودين وتأكيد التكلفة.
 - محرك Benchmark يرفض كل مزود عدا `ollama_local`.
-- أضيف اختبار محلي فقط لنموذج `qwen2.5:1.5b` عبر Ollama على loopback، دون أي API key أو اتصال استدلال خارجي.
+- أضيف اختبار محلي فقط لنموذج `qwen2.5:1.5b-instruct` عبر Ollama على loopback، دون أي API key أو اتصال استدلال خارجي.
 - لا يبدأ الاختبار إلا بعد تطابق بصمة SHA-256 المثبتة مع بصمة النموذج المحمّل؛ نقص الدليل أو عدم التطابق يؤدي إلى Skip قبل أي استدلال.
 - تمت إضافة اختبارات ثابتة تمنع إعادة إدخال أسرار أو مفاتيح المزودين المدفوعة إلى Workflow.
 - الحدود محفوظة: 3 طلبات كحد أقصى، 128 رمز إخراج، لا retries، لا parallel calls، ومهلة 45 ثانية، وبيانات اصطناعية فقط.

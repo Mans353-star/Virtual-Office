@@ -149,9 +149,9 @@ jobs:
           export MINTORA_SANDBOX_MODE=1
           export MINTORA_SANDBOX_CONFIRM=I_ACCEPT_EPHEMERAL_TEST_DATA
           export MINTORA_SANDBOX_ROOT="$RUNNER_TEMP/mintora-ci-staging/app-sandbox"
-          export MINTORA_SANDBOX_MANAGER_PASSWORD="SandboxManager-Test-Only-2026!"
-          export MINTORA_SANDBOX_HR_PASSWORD="SandboxHumanResources-2026!"
-          export MINTORA_SANDBOX_CLIENT_PASSWORD="SandboxCustomer-Test-Only-2026!"
+          export MINTORA_SANDBOX_MANAGER_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export MINTORA_SANDBOX_HR_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export MINTORA_SANDBOX_CLIENT_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
           python app.py --test
       - name: Run Ruff
         run: python -m ruff check --config ruff.toml secret_scan.py app.py mintora_security.py mintora_tenants.py mintora_env.py mintora_backup.py env_check.py wsgi.py quality_gate.py quality_evaluation.py model_benchmark.py run_checks.py cloud_access.py media_proxy.py search_index.py office_reference_registry.py media_worker.py google_drive_adapter.py seed_demo_tenants.py platform_admin_store.py manage_platform_admin.py gmail_account_access.py gmail_oauth.py gmail_api.py agent_profile_registry.py office_factory.py storage_backend.py sandbox_runtime.py compliance_audit.py company_brain.py company_brain_ingestion.py office_factory.py office_sandbox.py supervisor_agent.py wallet_ledger.py wallet_office.py wallet_policy.py wallet_spend_approvals.py platform_token_pricing.py wallet_preflight.py provider_adapters.py image_generation.py openrouter_quota.py openrouter_catalog.py platform_usage_ledger.py provider_usage_capture.py platform_usage_routes.py local_compliance_center/reconcile.py tests

@@ -50,6 +50,9 @@ Nginx النموذجي يفعّل TLS 1.2/1.3، ويعيد توجيه HTTP إل�
 - `MINTORA_TENANT_REGISTRY_PATH=/srv/mintora/data/tenants/registry.sqlite3`
 - `MINTORA_LEGACY_DB_PATH=/srv/mintora/data/legacy.sqlite3`
 - `MINTORA_WALLET_DB_PATH=/srv/mintora/data/platform_wallet.sqlite3`
+- `MINTORA_PLATFORM_ADMIN_DB_PATH=/srv/mintora/data/platform_admin.sqlite3`
+- `MINTORA_PLATFORM_USAGE_DB_PATH=/srv/mintora/data/platform_usage.sqlite3`
+- `MINTORA_WALLET_POLICY_DB_PATH=/srv/mintora/data/wallet_policy.sqlite3`
 - `MINTORA_BACKUP_DIR=/srv/mintora/backups`
 - `MINTORA_RESTORE_STAGING_DIR=/srv/mintora/restore-staging`
 - `MINTORA_BACKUP_ENCRYPTION_KEY` من Secret Manager أو ملف البيئة المحمي.

@@ -122,13 +122,27 @@ def test_approval_requires_explicit_decision_and_cannot_be_replayed(conn):
         )
 
 
-def test_expired_approval_is_marked_expired_and_never_approved(conn):
+def test_expired_approval_is_marked_expired_and_never_approved(conn, monkeypatch):
+    from datetime import datetime as real_datetime, timezone
+    import company_brain
+
     request = create_approval_request(
         conn, action_type="company.setting.change",
         action_payload={"setting": "external_publish", "value": True},
         reason="Publish externally", requester_id="member-1",
-        idempotency_key="request-003", expires_in_hours=0,
+        idempotency_key="request-003",
     )
+
+    class FutureClock:
+        @staticmethod
+        def now(tz=None):
+            return real_datetime(2099, 1, 1, tzinfo=timezone.utc)
+
+        @staticmethod
+        def fromisoformat(value):
+            return real_datetime.fromisoformat(value)
+
+    monkeypatch.setattr(company_brain, "datetime", FutureClock)
     with pytest.raises(ValueError, match="انتهت صلاحية"):
         decide_approval_request(
             conn, request["approval_id"], approve=True, actor_id="owner-1",

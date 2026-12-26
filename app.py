@@ -127,7 +127,9 @@ def tenant_db_context(db_path):
     target = os.path.realpath(db_path)
     if has_request_context():
         tenant_id = session.get("tenant_id")
-        if tenant_id == "legacy" and session.get("platform_admin_id"):
+        if tenant_id == "legacy" and (
+            session.get("platform_admin_id") or session.get("tenant_role") == "superadmin"
+        ):
             allowed = {os.path.realpath(DB_PATH)}
             allowed.update(
                 os.path.realpath(path)

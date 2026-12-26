@@ -110,3 +110,19 @@ def test_gemini_benchmark_client_sets_one_attempt_and_zero_temperature(monkeypat
     assert captured["client"]["http_options"].retry_options.attempts == 1
     assert captured["generation"]["config"].temperature == 0
     mintora_app.clear_provider_usage()
+
+
+
+def test_paid_live_provider_workflow_requires_explicit_provider_selection_and_security_branch():
+    from pathlib import Path
+
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "mintora-v6-quality.yml"
+    ).read_text(encoding="utf-8")
+    assert workflow.count("github.ref == 'refs/heads/mintora-security-audit-hardening'") == 2
+    assert "vars.MINTORA_LIVE_PROVIDERS || 'gemini'" not in workflow
+    for provider in ("gemini", "openai", "claude", "openrouter", "omniroute"):
+        assert f",{provider}," in workflow

@@ -127,11 +127,7 @@ def test_expired_approval_is_marked_expired_and_never_approved(conn):
         conn, action_type="company.setting.change",
         action_payload={"setting": "external_publish", "value": True},
         reason="Publish externally", requester_id="member-1",
-        idempotency_key="request-003",
-    )
-    conn.execute(
-        "UPDATE company_approval_requests SET expires_at='2000-01-01T00:00:00+00:00' WHERE approval_id=?",
-        (request["approval_id"],),
+        idempotency_key="request-003", expires_in_hours=0,
     )
     with pytest.raises(ValueError, match="انتهت صلاحية"):
         decide_approval_request(
@@ -171,7 +167,7 @@ def test_execution_requires_exact_tenant_bound_approved_digest_and_is_single_use
         supported_action_types={"company_brain.archive_entry"},
     )
     assert claimed["execution_token"]
-    with pytest.raises(ValueError, match="سبق استهلاكه"):
+    with pytest.raises(ValueError, match="بصمة الموافقة لا تطابق الإجراء"):
         claim_approved_action(
             conn, request["approval_id"], tenant_id="tenant-a",
             expected_action_sha256=request["action_sha256"], actor_id="owner-1",

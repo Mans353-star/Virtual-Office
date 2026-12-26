@@ -23,4 +23,4 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
-ReadWritePaths=/srv/mintora/tenants /srv/mintora/backups /srv/mintora/platform-wallet
+ReadWritePaths=/srv/mintora/data /srv/mintora/backups

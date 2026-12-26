@@ -547,6 +547,13 @@ def login():
 
 @auth_v2.get("/api/v2/auth/session")
 def auth_session():
+    if _platform_admin():
+        response = jsonify(
+            authenticated=True, role="super_admin",
+            csrf_token=session.get("mintora_csrf"),
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
     user_id = session.get("mintora_rbac_user_id")
     org_id = session.get("mintora_rbac_org_id")
     valid = bool(

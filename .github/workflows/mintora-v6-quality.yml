@@ -148,7 +148,7 @@ jobs:
         run: |
           export MINTORA_SANDBOX_MODE=1
           export MINTORA_SANDBOX_CONFIRM=I_ACCEPT_EPHEMERAL_TEST_DATA
-          export MINTORA_SANDBOX_ROOT="$RUNNER_TEMP/mintora-ci-staging/app-sandbox"
+          export MINTORA_SANDBOX_ROOT="$RUNNER_TEMP/mintora-sandbox-ci"
           export MINTORA_SANDBOX_MANAGER_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
           export MINTORA_SANDBOX_HR_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
           export MINTORA_SANDBOX_CLIENT_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"

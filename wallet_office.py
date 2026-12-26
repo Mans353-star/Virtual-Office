@@ -33,6 +33,7 @@ def build_wallet_office_review(
     topup_requests=None,
     reservations=None,
     wallet_balance=None,
+    wallet_funded_units=None,
     token_quota=None,
     quota_recommendation=None,
 ):
@@ -143,6 +144,48 @@ def build_wallet_office_review(
     used_tokens = _nonnegative_int(quota.get("reserved_or_submitted_today"))
     available_tokens = _nonnegative_int(quota.get("available_today"))
     quota_percent = round((used_tokens / daily_limit) * 100, 1) if daily_limit else None
+    funded_units = _nonnegative_int(wallet_funded_units)
+    available_wallet_units = _nonnegative_int(balance.get("available_units"))
+    wallet_remaining_percent = (
+        round((available_wallet_units / funded_units) * 100, 1)
+        if funded_units > 0 else None
+    )
+    if wallet_remaining_percent is None:
+        wallet_alert = {
+            "status": "unknown",
+            "remaining_percent": None,
+            "warning_threshold_percent": 20,
+            "critical_threshold_percent": 10,
+            "message": "لا توجد عمليات شحن معتمدة كافية لحساب نسبة الرصيد المتبقي.",
+            "requires_topup_review": False,
+        }
+    elif wallet_remaining_percent <= 10:
+        wallet_alert = {
+            "status": "critical",
+            "remaining_percent": wallet_remaining_percent,
+            "warning_threshold_percent": 20,
+            "critical_threshold_percent": 10,
+            "message": "الرصيد المتاح وصل إلى 10% أو أقل من إجمالي الوحدات المشحونة؛ راجع طلب شحن جديد.",
+            "requires_topup_review": True,
+        }
+    elif wallet_remaining_percent <= 20:
+        wallet_alert = {
+            "status": "warning",
+            "remaining_percent": wallet_remaining_percent,
+            "warning_threshold_percent": 20,
+            "critical_threshold_percent": 10,
+            "message": "الرصيد المتاح وصل إلى 20% أو أقل من إجمالي الوحدات المشحونة؛ راقب الرصيد وراجع الشحن.",
+            "requires_topup_review": True,
+        }
+    else:
+        wallet_alert = {
+            "status": "healthy",
+            "remaining_percent": wallet_remaining_percent,
+            "warning_threshold_percent": 20,
+            "critical_threshold_percent": 10,
+            "message": "الرصيد المتاح أعلى من حد التحذير.",
+            "requires_topup_review": False,
+        }
 
     return {
         "status": "ready" if ranked or transactions or topups or pending_reservations else "insufficient_data",
@@ -160,7 +203,9 @@ def build_wallet_office_review(
         },
         "ranked_models": ranked,
         "recommendations": recommendations,
+        "wallet_balance_alert": wallet_alert,
         "ledger_review": {
+            "lifetime_customer_credited_units": funded_units,
             "transaction_count": len(transactions),
             "provider_reported_debits_units": provider_debits,
             "estimated_debits_units": estimated_debits,

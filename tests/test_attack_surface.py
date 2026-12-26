@@ -1,4 +1,5 @@
 """Regression coverage for authentication and CSRF on registered API routes."""
+import io
 import os
 import sys
 
@@ -129,3 +130,25 @@ def test_all_registered_state_changing_api_methods_require_csrf(api_client):
                 f"(registered as {rule.rule}) returned {response.status_code}, "
                 "expected 403"
             )
+
+
+def test_upload_endpoint_rejects_too_many_files_before_saving_any(api_client):
+    login = api_client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "attack-surface-test-password"},
+        headers=_HOST_HEADERS,
+    )
+    assert login.status_code == 200, login.get_json()
+    headers = {
+        **_HOST_HEADERS,
+        "X-CSRF-Token": login.get_json()["csrf_token"],
+    }
+    payload = {
+        "files": [
+            (io.BytesIO(b"%PDF-1.7"), f"document-{index}.pdf")
+            for index in range(21)
+        ]
+    }
+    response = api_client.post("/api/upload", data=payload, headers=headers)
+    assert response.status_code == 413
+    assert response.get_json()["code"] == "upload_file_count_exceeded"

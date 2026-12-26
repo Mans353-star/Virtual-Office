@@ -28,7 +28,7 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             return {"month": month, "status": "INCOMPLETE", "exceptions": [{"type":"wallet_schema_missing_usage_event_id"}], "events":[]}
         wallet_rows = [dict(r) for r in conn.execute(
             """SELECT r.reservation_id,r.usage_event_id,r.tenant_id,r.task_id,
-                      r.reserved_units,r.actual_units,r.state,r.usage_source,r.created_at,r.updated_at,
+                      r.reserved_units,r.actual_units,r.state,r.usage_source,r.policy_version_id,r.created_at,r.updated_at,
                       COALESCE((SELECT SUM(e.amount_units) FROM wallet_entries e
                                 WHERE e.transaction_id='usage:' || r.reservation_id
                                   AND e.account_id='tenant:' || r.tenant_id
@@ -82,6 +82,8 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             issues.append("tenant_mismatch")
         if w["task_id"] != u["task_id"]:
             issues.append("task_mismatch")
+        if str(w.get("policy_version_id") or "") != str(u.get("policy_version_id") or ""):
+            issues.append("policy_version_mismatch")
         if u["pricing_status"] not in ("priced", "priced_image") or u["mintora_total_units"] is None:
             issues.append("unpriced_provider_usage")
         if w["state"] in ("pending","submitted"):

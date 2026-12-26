@@ -2469,7 +2469,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     reservation_id, "released",
                     expected_state="submitted" if ai_submitted else "pending",
                 )
-            raise AIError(str(e)) from e
+            raise AIError(f"BLOCKED_INSUFFICIENT_BALANCE: {str(e)}") from e
         except AIError:
             if budget_reservation_id:
                 if not provider_called:

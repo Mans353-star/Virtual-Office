@@ -123,3 +123,16 @@ def test_benchmark_refuses_unknown_provider_and_unbounded_score():
             "ollama_local", "model", lambda *_a, **_k: "{}",
             lambda: {}, lambda: None, minimum_score=101,
         )
+
+
+
+def test_benchmark_engine_allows_only_the_local_free_model_runner():
+    from model_benchmark import ALLOWED_PROVIDERS
+
+    assert ALLOWED_PROVIDERS == ("ollama_local",)
+    for hosted_provider in ("gemini", "openai", "claude", "openrouter", "omniroute"):
+        with pytest.raises(ValueError):
+            run_model_benchmark(
+                hosted_provider, "model", lambda *_a, **_k: "{}",
+                lambda: {}, lambda: None,
+            )

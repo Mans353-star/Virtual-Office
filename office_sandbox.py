@@ -31,6 +31,36 @@ REQUIRED_OUTPUTS = {
 }
 
 
+def deterministic_role_output(role: str) -> dict:
+    """Return fixed, local-only outputs for role contract checks; never calls a model."""
+    outputs = {
+        "manager": {
+            "type": "analytical", "complexity": "simple",
+            "routing_confidence": 0.95, "brief": {},
+        },
+        "analyst": {"output": "متطلبات الاختبار ومعايير القبول المحددة."},
+        "executor": {"output": "مخرج تجريبي ثابت دون تنفيذ أدوات أو تغييرات خارجية."},
+        "monitor": {
+            "passed": True, "score": 96,
+            "evidence": "تم فحص الحقول المطلوبة وحدود الدور في الاختبار المحلي.",
+            "issues": "",
+        },
+        "research": {"output": "نتائج الاختبار المرجعية مع حدودها."},
+        "reporter": {
+            "title": "تقرير اختبار المكتب",
+            "summary": "اكتملت محاكاة الدور دون اتصال خارجي.",
+            "sections": [{"heading": "النتيجة", "body": "مخرج مرجعي للاختبار فقط."}],
+        },
+        "communicator": {
+            "headline": "اكتمل الاختبار",
+            "message": "هذه رسالة محاكاة محلية ولا يتم إرسالها.",
+        },
+    }
+    if role not in outputs:
+        raise ValueError("Unknown office-factory role")
+    return dict(outputs[role])
+
+
 def run_office_acceptance_suite(
     blueprint: dict,
     expected_digest: str,

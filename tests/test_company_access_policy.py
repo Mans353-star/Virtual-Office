@@ -1,5 +1,3 @@
-import pytest
-
 from company_access_policy import capabilities_for_role, has_capability
 
 

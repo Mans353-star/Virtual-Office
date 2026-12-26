@@ -536,3 +536,33 @@ def test_office_factory_drafts_are_isolated_between_tenants(api_client):
     assert isolated.status_code == 200
     assert isolated.get_json()["drafts"] == []
     assert tenant_a["tenant_id"] != tenant_b["tenant_id"]
+
+
+def test_office_factory_requires_explicit_approval_confirmation(api_client):
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_title": "مكتب بلا معرّف إنجليزي",
+            "purpose": "اختبار توليد معرف آمن تلقائياً.",
+            "task_types": ["مهمة"],
+            "boundaries": ["لا تتجاوز الموافقات."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    assert created.get_json()["office_id"].startswith("factory_office_")
+    draft_id = created.get_json()["draft_id"]
+    denied = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/approve",
+        json={"confirm": False},
+        headers=headers,
+    )
+    assert denied.status_code == 400
+    approved = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/approve",
+        json={"confirm": True},
+        headers=headers,
+    )
+    assert approved.status_code == 201

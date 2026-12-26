@@ -149,6 +149,15 @@ def test_sandbox_hr_login_receives_scoped_hr_session_role(tmp_path, monkeypatch)
             headers={"Host": "127.0.0.1"},
         )
         assert cloud.status_code == 503
+        monkeypatch.setattr(
+            mintora_app, "fetch_openrouter_models",
+            lambda **_kwargs: (_ for _ in ()).throw(AssertionError("live OpenRouter catalog must not be called")),
+        )
+        catalog = client.get("/api/openrouter/models", headers={"Host": "127.0.0.1"})
+        assert catalog.status_code == 200
+        assert catalog.get_json()["models"][0]["model"] == "sandbox-mock-v1"
+        images = client.get("/api/images/models", headers={"Host": "127.0.0.1"})
+        assert images.status_code == 503
 
 
 def test_sandbox_ai_provider_is_deterministic_and_never_calls_real_provider(monkeypatch):

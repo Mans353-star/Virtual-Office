@@ -5,6 +5,8 @@ All writes use BEGIN IMMEDIATE so concurrent workers cannot oversubscribe a peri
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -66,6 +68,13 @@ def init_budget_ledger(path):
             details TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS budget_policy_approval_applications (
+            approval_ref TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            request_sha256 TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TRIGGER IF NOT EXISTS budget_audit_no_update
             BEFORE UPDATE ON budget_audit_events
             BEGIN SELECT RAISE(ABORT,'budget audit is append-only'); END;
@@ -92,8 +101,11 @@ def set_tenant_budget_policy(
     tenant_id = str(tenant_id or "").strip()
     reason = str(reason or "").strip()
     actor = str(actor_user_id or "").strip()
+    approval_ref = str(approval_ref or "").strip()
     if not tenant_id or len(tenant_id) > 160 or not actor or not reason:
         raise ValueError("tenant, actor and reason are required")
+    if approval_ref and len(approval_ref) > 128:
+        raise ValueError("approval_ref is too long")
     if isinstance(daily_limit_units, bool) or not isinstance(daily_limit_units, int) or daily_limit_units < 0:
         raise ValueError("daily_limit_units must be a non-negative integer")
     if isinstance(monthly_limit_units, bool) or not isinstance(monthly_limit_units, int) or monthly_limit_units < 0:
@@ -102,7 +114,7 @@ def set_tenant_budget_policy(
         raise ValueError("finite policies require positive daily and monthly limits; unlimited needs explicit approval")
     expiry = None
     if unlimited_enabled:
-        if not str(approval_ref or "").strip() or not str(unlimited_expires_at or "").strip():
+        if not approval_ref or not str(unlimited_expires_at or "").strip():
             raise ValueError("unlimited requires an approval reference and expiry")
         try:
             expiry_dt = datetime.fromisoformat(str(unlimited_expires_at).replace("Z", "+00:00"))
@@ -111,11 +123,30 @@ def set_tenant_budget_policy(
         if expiry_dt.tzinfo is None or expiry_dt <= datetime.now(timezone.utc):
             raise ValueError("unlimited expiry must be a future timezone-aware timestamp")
         expiry = expiry_dt.astimezone(timezone.utc).isoformat(timespec="seconds")
-        reason = reason + " | approval_ref=" + str(approval_ref)[:120]
+    if approval_ref:
+        reason = reason + " | approval_ref=" + approval_ref
+    request_data = {
+        "tenant_id": tenant_id, "daily_limit_units": daily_limit_units,
+        "monthly_limit_units": monthly_limit_units, "unlimited_enabled": bool(unlimited_enabled),
+        "unlimited_expires_at": expiry, "actor_user_id": actor, "reason": reason,
+    }
+    request_sha = hashlib.sha256(
+        json.dumps(request_data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     init_budget_ledger(path)
     now = _now()
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if approval_ref:
+            prior = conn.execute(
+                "SELECT tenant_id,request_sha256,result_json FROM budget_policy_approval_applications WHERE approval_ref=?",
+                (approval_ref,),
+            ).fetchone()
+            if prior:
+                if prior["tenant_id"] != tenant_id or prior["request_sha256"] != request_sha:
+                    raise ValueError("approval reference was already applied to a different policy")
+                conn.commit()
+                return json.loads(prior["result_json"])
         old = conn.execute(
             "SELECT version FROM tenant_budget_policies WHERE tenant_id=?", (tenant_id,)
         ).fetchone()
@@ -139,11 +170,17 @@ def set_tenant_budget_policy(
         )
         _audit(conn, tenant_id, None, actor, "policy_updated",
                f"daily={daily_limit_units};monthly={monthly_limit_units};unlimited={int(bool(unlimited_enabled))};version={version};reason={reason}", now)
+        result = {"tenant_id": tenant_id, "daily_limit_units": daily_limit_units,
+                  "monthly_limit_units": monthly_limit_units, "unlimited_enabled": bool(unlimited_enabled),
+                  "unlimited_expires_at": expiry, "version": version}
+        if approval_ref:
+            conn.execute(
+                """INSERT INTO budget_policy_approval_applications
+                   (approval_ref,tenant_id,request_sha256,result_json,created_at) VALUES(?,?,?,?,?)""",
+                (approval_ref, tenant_id, request_sha, json.dumps(result, sort_keys=True), now),
+            )
         conn.commit()
-    return {"tenant_id": tenant_id, "daily_limit_units": daily_limit_units,
-            "monthly_limit_units": monthly_limit_units, "unlimited_enabled": bool(unlimited_enabled),
-            "unlimited_expires_at": expiry, "version": version}
-
+    return result
 
 def get_tenant_budget_policy(path, tenant_id, *, default_daily, default_monthly):
     init_budget_ledger(path)

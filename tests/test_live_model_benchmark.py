@@ -28,6 +28,8 @@ def test_live_model_benchmark_against_sandbox_golden_cases(provider):
         pytest.skip("Live model benchmark requires explicit opt-in.")
     if os.environ.get("MINTORA_LIVE_BENCHMARK_CONFIRM") != _CONFIRM:
         pytest.fail("Set the exact benchmark cost-confirmation repository variable before running.")
+    if len(_SELECTED) != len(set(_SELECTED)):
+        pytest.fail("MINTORA_LIVE_PROVIDERS contains duplicate providers; refusing duplicate paid benchmark runs.")
     if provider == "not_configured":
         pytest.fail("MINTORA_LIVE_PROVIDERS must select at least one provider.")
     if provider not in ALLOWED_PROVIDERS:

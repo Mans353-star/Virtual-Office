@@ -20,6 +20,9 @@ def test_sandbox_startup_wipes_only_its_dedicated_root(tmp_path):
         "MINTORA_SANDBOX_CONFIRM": _CONFIRM,
         "MINTORA_SANDBOX_ROOT": str(root),
         "MINTORA_TENANT_DATA_DIR": str(tmp_path / "live-tenants"),
+        "MINTORA_PLATFORM_ADMIN_DB_PATH": str(tmp_path / "live-platform-admin.sqlite3"),
+        "MINTORA_PLATFORM_USAGE_DB_PATH": str(tmp_path / "live-usage.sqlite3"),
+        "MINTORA_WALLET_DB_PATH": str(tmp_path / "live-wallet.sqlite3"),
     }
 
     configured = configure_sandbox_environment(env)
@@ -29,6 +32,9 @@ def test_sandbox_startup_wipes_only_its_dedicated_root(tmp_path):
     assert (root / "tenants").is_dir()
     assert env["MINTORA_TENANT_REGISTRY_PATH"] == str(root / "registry.sqlite3")
     assert env["MINTORA_RATE_LIMIT_DB"] == str(root / "rate-limits.sqlite3")
+    assert env["MINTORA_PLATFORM_ADMIN_DB_PATH"] == str(root / "platform-admin.sqlite3")
+    assert env["MINTORA_PLATFORM_USAGE_DB_PATH"] == str(root / "platform_usage.sqlite3")
+    assert env["MINTORA_WALLET_DB_PATH"] == str(root / "platform_wallet.sqlite3")
     assert env["MINTORA_DISABLE_EXTERNAL_INTEGRATIONS"] == "1"
 
 

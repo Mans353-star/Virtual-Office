@@ -610,7 +610,9 @@ def test_office_factory_sandbox_endpoint_runs_all_seven_roles_without_external_c
     assert report["passed"] is True
     assert report["passed_roles"] == 7
     assert report["external_calls"] == 0
-    assert report["side_effects"] == 0
+    assert report["external_side_effects"] == 0
+    assert report["business_state_changes"] == 0
+    assert report["audit_event_recorded"] is True
     with mintora_app.db() as conn:
         status = conn.execute(
             "SELECT status FROM office_factory_drafts WHERE id=?",

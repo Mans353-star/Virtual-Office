@@ -248,7 +248,7 @@ def upload_content_problem(upload, extension):
                     name = entry.filename
                     member = PurePosixPath(name)
                     if (
-                        not name or "\\\\" in name or "\\x00" in name
+                        not name or "\\" in name or "\x00" in name
                         or member.is_absolute() or ".." in member.parts
                     ):
                         return "أرشيف Word يحتوي على مسار داخلي غير آمن."

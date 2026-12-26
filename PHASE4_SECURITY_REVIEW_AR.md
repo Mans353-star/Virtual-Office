@@ -70,7 +70,7 @@
 
 ## 4. التحقق الآلي
 
-على الرأس 98c9582fab95e2b3a485b7b6020aa3e94de61648 نجح تشغيل Push:
+على الرأس 084bf48e46fedb6c6ec83726595fc6188427c3c2 نجح تشغيل Push وPull Request:
 - 467 اختبار وحدة ناجح، و2 متخطّيان.
 - تغطية الوحدات 87.59%، أعلى من حد 80%.
 - 113 اختباراً ناجحاً لمسارات Flask.
@@ -80,7 +80,9 @@
 - Ruff وBandit نجحا.
 - pip-audit لم يجد ثغرات معروفة؛ استثناء واحد بقي وفق سياسة CI الحالية.
 
-الرابط: https://github.com/Mans353-star/Virtual-Office/actions/runs/51877209542
+الرابط: https://github.com/Mans353-star/Virtual-Office/actions/runs/51877518349
+
+تشغيل Pull Request المقابل: https://github.com/Mans353-star/Virtual-Office/actions/runs/51877522667
 
 يشمل هذا التشغيل اختبارات إعدادات SDK الخاصة بالـBenchmark، بما فيها تعطيل إعادة المحاولة في وضع الاختبار وضبط Gemini على محاولة واحدة.
 

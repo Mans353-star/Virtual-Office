@@ -14,7 +14,12 @@ import app as mintora_app  # noqa: E402
 import mintora_security  # noqa: E402
 
 
-_PUBLIC_API_PATHS = {"/api/auth/login", "/api/auth/session", "/api/auth/register"}
+_PUBLIC_API_PATHS = {
+    "/api/auth/login", "/api/auth/session", "/api/auth/register",
+    "/api/v2/auth/login", "/api/v2/auth/session", "/api/v2/auth/register",
+    "/api/v2/auth/forgot-password", "/api/v2/auth/reset-password",
+    "/api/v2/auth/logout",
+}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _HOST_HEADERS = {"Host": "127.0.0.1"}
 

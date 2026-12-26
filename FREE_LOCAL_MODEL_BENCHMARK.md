@@ -6,6 +6,7 @@ This protocol replaces all hosted-provider smoke tests and paid model benchmarks
 
 - The only live benchmark provider is local Ollama (`ollama_local`).
 - The only currently allowed model identifier is `qwen2.5:1.5b-instruct`.
+- The upstream Qwen2.5-1.5B-Instruct model card and the Ollama model library identify the model as Apache-2.0 licensed: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct and https://ollama.com/library/qwen2.5:1.5b-instruct.
 - The model runs inside a local Ollama container on the GitHub Actions runner. The test calls only `http://127.0.0.1:11434`; it does not call Gemini, OpenAI, Anthropic, OpenRouter, OmniRoute, or any hosted inference API.
 - No API key is required. The benchmark workflow does not read, map, or pass any GitHub Actions secret. In particular it contains no paid provider API-key secret references.
 - The model's Ollama SHA-256 digest must be configured as the repository variable `MINTORA_FREE_LOCAL_MODEL_DIGEST`, in the exact format `sha256:` followed by 64 lowercase hexadecimal characters.

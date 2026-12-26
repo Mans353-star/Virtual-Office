@@ -10,11 +10,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import sqlite3
 import tempfile
 import uuid
 from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet, InvalidToken
+
+_TENANT_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
 
 def _fernet(key: str | bytes) -> Fernet:
@@ -131,21 +135,130 @@ def rotate_backup_set(
             "destination": str(destination), "manifest": str(destination / "rotation-manifest.json")}
 
 
+def rotate_gmail_tokens_in_database(
+    database_path: str | Path,
+    old_key: str | bytes,
+    new_key: str | bytes,
+    *,
+    execute: bool = False,
+) -> dict:
+    """Verify or transactionally re-encrypt active Gmail refresh tokens in one tenant DB."""
+    path = Path(database_path).resolve(strict=True)
+    if not path.is_file():
+        raise ValueError("Gmail token database must be a regular file")
+    old = _fernet(old_key)
+    new = _fernet(new_key)
+    if old_key == new_key:
+        raise ValueError("New Gmail token key must differ from the current key")
+    with sqlite3.connect(str(path), timeout=30) as conn:
+        conn.execute("PRAGMA busy_timeout=30000")
+        table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='gmail_connections'"
+        ).fetchone()
+        if not table:
+            return {"database": str(path), "found": False, "rotated": 0, "already_new": 0}
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            "SELECT id,refresh_token_ciphertext FROM gmail_connections "
+            "WHERE status='active' AND length(refresh_token_ciphertext)>0"
+        ).fetchall()
+        replacements = []
+        already_new = 0
+        for connection_id, ciphertext in rows:
+            raw = bytes(ciphertext)
+            try:
+                new.decrypt(raw)
+                already_new += 1
+                continue
+            except InvalidToken:
+                plaintext = old.decrypt(raw)
+            replacement = new.encrypt(plaintext)
+            if new.decrypt(replacement) != plaintext:
+                raise ValueError("New Gmail token key verification failed")
+            replacements.append((replacement, connection_id))
+        if execute:
+            conn.executemany(
+                "UPDATE gmail_connections SET refresh_token_ciphertext=?,updated_at=? WHERE id=?",
+                [(sqlite3.Binary(token), datetime.now(timezone.utc).isoformat(timespec="seconds"), item_id)
+                 for token, item_id in replacements],
+            )
+            conn.commit()
+        else:
+            conn.rollback()
+        return {
+            "database": str(path), "found": True,
+            "rotated": len(replacements) if execute else 0,
+            "would_rotate": len(replacements),
+            "already_new": already_new, "dry_run": not execute,
+        }
+
+
+def rotate_gmail_token_databases(
+    registry_path: str | Path,
+    data_dir: str | Path,
+    old_key: str | bytes,
+    new_key: str | bytes,
+    *,
+    legacy_database: str | Path | None = None,
+    execute: bool = False,
+) -> list[dict]:
+    """Rotate registered active and suspended tenant DBs, rejecting registry path escapes."""
+    registry = Path(registry_path).resolve(strict=True)
+    root = Path(data_dir).resolve(strict=True)
+    with sqlite3.connect(str(registry), timeout=30) as conn:
+        rows = conn.execute("SELECT id,db_path FROM tenants ORDER BY id").fetchall()
+    databases = []
+    for tenant_id, configured_path in rows:
+        if not isinstance(tenant_id, str) or not _TENANT_ID_RE.fullmatch(tenant_id):
+            raise ValueError("Tenant registry contains an invalid identifier")
+        expected = (root / tenant_id / "office.db").resolve()
+        actual = Path(configured_path).resolve()
+        if actual != expected or os.path.commonpath((str(root), str(actual))) != str(root):
+            raise ValueError("Tenant registry contains a database path outside its tenant directory")
+        if actual.is_file():
+            databases.append(actual)
+    if legacy_database:
+        legacy = Path(legacy_database).resolve()
+        if legacy.is_file():
+            databases.append(legacy)
+    results = []
+    for database in dict.fromkeys(databases):
+        results.append(rotate_gmail_tokens_in_database(
+            database, old_key, new_key, execute=execute,
+        ))
+    return results
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Non-destructive Mintora Fernet backup key rotation")
     parser.add_argument("--source-dir", default=os.environ.get("MINTORA_BACKUP_DIR", "backups"))
     parser.add_argument("--destination-dir", default=os.environ.get("MINTORA_BACKUP_ROTATED_DIR", "backups-rotated"))
     parser.add_argument("--execute", action="store_true", help="Write a separate new-key archive set")
+    parser.add_argument("--rotate-gmail", action="store_true", help="Rotate encrypted Gmail tokens in registered tenant databases")
     args = parser.parse_args(argv)
-    old_key = os.environ.get("MINTORA_BACKUP_ENCRYPTION_KEY", "").strip()
-    new_key = os.environ.get("MINTORA_BACKUP_ENCRYPTION_KEY_NEXT", "").strip()
-    if not old_key or not new_key:
-        parser.error("Set current MINTORA_BACKUP_ENCRYPTION_KEY and next MINTORA_BACKUP_ENCRYPTION_KEY_NEXT")
     try:
+        if args.rotate_gmail:
+            old_key = os.environ.get("MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY", "").strip()
+            new_key = os.environ.get("MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY_NEXT", "").strip()
+            registry = os.environ.get("MINTORA_TENANT_REGISTRY_PATH", "").strip()
+            data_dir = os.environ.get("MINTORA_TENANT_DATA_DIR", "").strip()
+            if not all((old_key, new_key, registry, data_dir)):
+                parser.error("Set current/next Gmail keys and tenant registry/data directory")
+            results = rotate_gmail_token_databases(
+                registry, data_dir, old_key, new_key,
+                legacy_database=os.environ.get("MINTORA_LEGACY_DB_PATH"),
+                execute=args.execute,
+            )
+            print(json.dumps({"dry_run": not args.execute, "databases": results}, ensure_ascii=False))
+            return 0
+        old_key = os.environ.get("MINTORA_BACKUP_ENCRYPTION_KEY", "").strip()
+        new_key = os.environ.get("MINTORA_BACKUP_ENCRYPTION_KEY_NEXT", "").strip()
+        if not old_key or not new_key:
+            parser.error("Set current MINTORA_BACKUP_ENCRYPTION_KEY and next MINTORA_BACKUP_ENCRYPTION_KEY_NEXT")
         result = rotate_backup_set(
             args.source_dir, args.destination_dir, old_key, new_key, execute=args.execute,
         )
-    except (OSError, ValueError, InvalidToken) as exc:
+    except (OSError, ValueError, InvalidToken, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps({key: value for key, value in result.items() if key != "inventory"}, ensure_ascii=False))
     return 0

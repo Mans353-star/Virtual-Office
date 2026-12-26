@@ -98,6 +98,34 @@ from company_brain_ingestion import (
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
 SANDBOX_MODE = bool(SANDBOX_ROOT)
 
+
+def _openrouter_catalog():
+    """Never access a live provider catalog from the disposable sandbox."""
+    if SANDBOX_MODE:
+        return [{
+            "provider": "openrouter",
+            "model": "sandbox-mock-v1",
+            "label": "Mintora Sandbox Mock (محاكاة محلية)",
+            "description": "مخرجات اختبار حتمية؛ لا يوجد اتصال بمزود أو تكلفة فعلية.",
+            "context_length": 8192,
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "pricing": {
+                "prompt_usd_per_token": 0.0,
+                "completion_usd_per_token": 0.0,
+                "prompt_usd_per_million": 0.0,
+                "completion_usd_per_million": 0.0,
+            },
+            "free": False,
+            "request_mode": "text_only",
+            "execution_enabled": True,
+            "supports_file_upload": False,
+            "pricing_source": "sandbox_mock",
+            "pricing_is_mintora_tariff": False,
+            "pricing_retrieved_at": "sandbox",
+        }]
+    return fetch_openrouter_models()
+
 app = Flask(__name__)
 install_security(app)
 _is_production = os.environ.get("MINTORA_ENV", "production").strip().lower() == "production"
@@ -255,10 +283,14 @@ def require_owner_session():
         return None
     if request.path == "/api/auth/register" and not session.get("mintora_authenticated"):
         return None
-    if SANDBOX_MODE and request.path.startswith((
-        "/api/gmail/", "/api/drive/", "/api/google-drive/",
-        "/api/whatsapp/", "/api/payments/", "/api/storage/gcs",
-    )):
+    if SANDBOX_MODE and (
+        request.path.startswith((
+            "/api/gmail/", "/api/drive/", "/api/google-drive/",
+            "/api/whatsapp/", "/api/payments/", "/api/storage/gcs",
+            "/api/images/",
+        ))
+        or request.path in ("/api/wallet/policy/proposals", "/api/admin/models/free-catalog")
+    ):
         return jsonify(error="التكاملات الخارجية معطلة داخل بيئة الاختبار المؤقتة.", code="sandbox_external_integration_disabled"), 503
     if not request.path.startswith("/api/"):
         return None
@@ -2128,7 +2160,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     try:
                         openrouter_free_model = any(
                             item["model"] == m and item["free"]
-                            for item in fetch_openrouter_models()
+                            for item in _openrouter_catalog()
                         )
                     except RuntimeError:
                         raise AIError("تعذر التحقق من تصنيف الموديل المجاني؛ لم نستخدم الحصة المشتركة.")
@@ -2686,7 +2718,7 @@ def openrouter_model_catalog():
     if not session.get("tenant_id"):
         return jsonify(error="يلزم تسجيل الدخول لعرض كتالوج OpenRouter."), 401
     try:
-        models = fetch_openrouter_models()
+        models = _openrouter_catalog()
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 503
     # Free-provider models are exposed only through the dedicated platform-admin review catalog.
@@ -2743,7 +2775,7 @@ def platform_free_model_review_catalog():
     if denied:
         return denied
     try:
-        openrouter_models = [item for item in fetch_openrouter_models() if item.get("free")]
+        openrouter_models = [item for item in _openrouter_catalog() if item.get("free")]
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 503
     openrouter_rows = []
@@ -2829,7 +2861,7 @@ def wallet_policy_create_proposal():
         if manual_rows and not platform_admin:
             return jsonify(error="تعديل تعريفة الموديلات يدويًا متاح لإدارة المنصة فقط."), 403
         if openrouter_ids:
-            live_models = fetch_openrouter_models()
+            live_models = _openrouter_catalog()
             live_by_id = {item["model"]: item for item in live_models}
             missing = [model for model in openrouter_ids if model not in live_by_id]
             if missing:
@@ -3384,7 +3416,7 @@ def _wallet_resolve_preflight_target(data):
     if provider not in PROVIDERS or not model:
         raise ValueError("تعذر تحديد المزوّد والموديل المعتمدين للمهمة.")
     if provider == "openrouter":
-        allowed = {item["model"] for item in fetch_openrouter_models()}
+        allowed = {item["model"] for item in _openrouter_catalog()}
     elif provider == "omniroute":
         allowed = {
             item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
@@ -4112,7 +4144,7 @@ def manager_route():
         return jsonify(error="المزوّد غير معروف: " + provider), 400
     if provider in VALID_PROVIDERS:
         if provider == "openrouter":
-            allowed_models = {item["model"] for item in fetch_openrouter_models()}
+            allowed_models = {item["model"] for item in _openrouter_catalog()}
         elif provider == "omniroute":
             allowed_models = {
                 item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")
@@ -6985,7 +7017,7 @@ def create_task_for_office():
         if wallet_provider not in VALID_PROVIDERS:
             return jsonify(error="المزوّد المختار غير معتمد."), 400
         if wallet_provider == "openrouter":
-            allowed_models = {item["model"] for item in fetch_openrouter_models()}
+            allowed_models = {item["model"] for item in _openrouter_catalog()}
         elif wallet_provider == "omniroute":
             allowed_models = {
                 item.strip() for item in os.environ.get("OMNIROUTE_MODELS", "").split(",")

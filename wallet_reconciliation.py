@@ -53,20 +53,20 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
     for event_id in sorted(set(wallet_by_id) | set(usage_by_id)):
         ws, us = wallet_by_id.get(event_id, []), usage_by_id.get(event_id, [])
         if len(ws) > 1:
-            exceptions.append({"type":"duplicate_wallet_event","usage_event_id":event_id})
+            exceptions.append({"type":"duplicate_wallet_event","usage_event_id":event_id,"tenant_id":ws[0]["tenant_id"]})
         if len(us) > 1:
-            exceptions.append({"type":"duplicate_provider_event","usage_event_id":event_id})
+            exceptions.append({"type":"duplicate_provider_event","usage_event_id":event_id,"tenant_id":us[0]["tenant_id"]})
         if not ws:
-            exceptions.append({"type":"provider_event_without_wallet_reservation","usage_event_id":event_id})
+            exceptions.append({"type":"provider_event_without_wallet_reservation","usage_event_id":event_id,"tenant_id":us[0]["tenant_id"]})
             continue
         if not us:
             for pending_row in ws:
                 if pending_row["state"] in ("pending","submitted"):
                     age = (datetime.now(timezone.utc) - datetime.fromisoformat(pending_row["created_at"].replace("Z","+00:00"))).total_seconds()
                     issue = "stale_reservation" if age > stale_minutes*60 else "reservation_pending"
-                    exceptions.append({"type":issue,"usage_event_id":event_id})
+                    exceptions.append({"type":issue,"usage_event_id":event_id,"tenant_id":pending_row["tenant_id"]})
                 elif pending_row["state"] == "settled":
-                    exceptions.append({"type":"wallet_reservation_without_provider_event","usage_event_id":event_id})
+                    exceptions.append({"type":"wallet_reservation_without_provider_event","usage_event_id":event_id,"tenant_id":pending_row["tenant_id"]})
             continue
         w, u = ws[0], us[0]
         issues = []
@@ -88,7 +88,7 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             issues.append("unit_mismatch")
         if issues:
             for issue in issues:
-                exceptions.append({"type":issue,"usage_event_id":event_id})
+                exceptions.append({"type":issue,"usage_event_id":event_id,"tenant_id":w["tenant_id"]})
         events.append({"usage_event_id":event_id,"tenant_id":w["tenant_id"],"task_id":w["task_id"],
                        "wallet_state":w["state"],"wallet_units":w["actual_units"],
                        "provider_units":u["mintora_total_units"],"status":"MATCH" if not issues else "REVIEW",
@@ -100,17 +100,29 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             request_ids.setdefault((row["provider"],request_id), []).append(row["event_id"])
     for (provider, request_id), ids in request_ids.items():
         if len(ids) > 1:
+            tenant_ids = sorted({row["tenant_id"] for row in usage_rows
+                                 if row["provider"] == provider and row["provider_request_id"] == request_id})
             exceptions.append({"type":"duplicate_provider_request_id","provider":provider,
-                              "provider_request_id":request_id,"usage_event_ids":ids})
+                              "provider_request_id":request_id,"usage_event_ids":ids,
+                              "tenant_ids":tenant_ids})
     # Unlinked legacy reservations are explicit exceptions, never silently MATCH.
     for row in wallet_rows:
         if not row.get("usage_event_id") and row["state"] in ("pending","submitted","settled"):
             exceptions.append({"type":"legacy_wallet_reservation_without_usage_event_id",
                                "tenant_id":row["tenant_id"],"task_id":row["task_id"]})
+    incomplete_types = ("unpriced_provider_usage","wallet_reservation_without_provider_event",
+                        "provider_event_without_wallet_reservation",
+                        "legacy_wallet_reservation_without_usage_event_id")
+    tenant_statuses = {}
+    for issue in exceptions:
+        affected = issue.get("tenant_ids") or ([issue["tenant_id"]] if issue.get("tenant_id") else [])
+        for tenant in affected:
+            severity = "INCOMPLETE" if issue["type"] in incomplete_types else "REVIEW"
+            if tenant_statuses.get(tenant) != "INCOMPLETE":
+                tenant_statuses[tenant] = severity
     status = "MATCH" if not exceptions and events else "INCOMPLETE" if any(
-        e["type"] in ("unpriced_provider_usage","wallet_reservation_without_provider_event",
-                      "provider_event_without_wallet_reservation","legacy_wallet_reservation_without_usage_event_id")
-        for e in exceptions
+        value == "INCOMPLETE" for value in tenant_statuses.values()
     ) else "REVIEW"
-    return {"month":month,"status":status,"event_count":len(events),
-            "exception_count":len(exceptions),"exceptions":exceptions,"events":events}
+    return {"month":month,"status":status,"tenant_statuses":tenant_statuses,
+            "event_count":len(events),"exception_count":len(exceptions),
+            "exceptions":exceptions,"events":events}

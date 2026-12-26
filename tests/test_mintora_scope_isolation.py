@@ -432,7 +432,26 @@ def test_scoped_identity_group_crud_uses_persisted_user_scope_for_all_roles(scop
     assert worker.patch(f"/api/v2/scoped/users/{org_user_id}", json={"status": "disabled"}).status_code == 403
     assert worker.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
     assert org_admin.delete(f"/api/v2/scoped/users/{platform_user_id}").status_code == 403
+    assert manager.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 403
     assert platform_admin.delete(f"/api/v2/scoped/users/{platform_user_id}").status_code == 200
+    assert org_admin.delete(f"/api/v2/scoped/users/{org_user_id}").status_code == 200
+    assert manager.delete(f"/api/v2/scoped/users/{manager_user_id}").status_code == 200
+
+    # Scope fields supplied by a caller cannot widen create or mutation authority.
+    forged_org_create = org_admin.post("/api/v2/scoped/users", json={
+        "email": "foreign-org-created@example.test", "display_name": "Foreign",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": other_org, "location_id": other_location,
+        "department_id": other_department,
+    })
+    assert forged_org_create.status_code == 403
+    forged_branch_create = manager.post("/api/v2/scoped/users", json={
+        "email": "foreign-branch-created@example.test", "display_name": "Foreign Branch",
+        "password": "New-Strong-Password-2026!", "role_key": "client_worker",
+        "organization_id": scoped_app["org"], "location_id": scoped_app["loc_b"],
+        "department_id": scoped_app["dept_c"],
+    })
+    assert forged_branch_create.status_code == 403
 
     with sqlite3.connect(scoped_app["db"]) as conn:
         status = conn.execute("SELECT status,token_version FROM users WHERE id=?", (platform_user_id,)).fetchone()

@@ -4,6 +4,7 @@
 
 - `.env.example` is the committed template. It contains variable names and safe defaults/placeholders only.
 - `.env` is the private local/server file. It must never be committed, uploaded to a public repository, or pasted into chat.
+- On POSIX hosts, startup rejects a local `.env` whose permissions allow group/other access; restrict it to owner-only (`0600`). On Windows, use a host secret manager or restrictive NTFS ACLs because POSIX mode bits do not verify Windows ACLs.
 - Production values should preferably be stored in the hosting provider's secret manager and injected as environment variables.
 - Never store API keys, OAuth client secrets, refresh tokens, webhook secrets, encryption keys, or passwords in office logic JSON files.
 - Do not use a real customer token balance as a test fixture.

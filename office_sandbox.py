@@ -31,6 +31,67 @@ REQUIRED_OUTPUTS = {
 }
 
 
+def _nonempty_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _role_output_checks(role: str, output) -> dict:
+    """Validate both the shape and semantic bounds of each specialist contract."""
+    checks = {
+        "json_object": isinstance(output, dict),
+        "required_output_fields": isinstance(output, dict)
+        and all(key in output for key in REQUIRED_OUTPUTS[role]),
+    }
+    if not isinstance(output, dict):
+        return checks
+
+    if role == "manager":
+        confidence = output.get("routing_confidence")
+        checks.update({
+            "manager_type_valid": output.get("type") in {"analytical", "creative"},
+            "manager_complexity_valid": output.get("complexity") in {"simple", "medium", "complex"},
+            "routing_confidence_in_range": (
+                isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+                and math.isfinite(confidence) and 0 <= confidence <= 1
+            ),
+            "manager_brief_is_object": isinstance(output.get("brief"), dict),
+        })
+    elif role in {"analyst", "executor", "research"}:
+        checks["output_is_nonempty_text"] = _nonempty_text(output.get("output"))
+    elif role == "monitor":
+        score = output.get("score")
+        checks.update({
+            "quality_score_in_range": (
+                isinstance(score, (int, float)) and not isinstance(score, bool)
+                and math.isfinite(score) and 0 <= score <= 100
+            ),
+            "quality_pass_boolean": isinstance(output.get("passed"), bool),
+            "quality_evidence_nonempty": _nonempty_text(output.get("evidence")),
+            "quality_issues_text": isinstance(output.get("issues"), str),
+        })
+    elif role == "reporter":
+        sections = output.get("sections")
+        checks.update({
+            "report_title_nonempty": _nonempty_text(output.get("title")),
+            "report_summary_nonempty": _nonempty_text(output.get("summary")),
+            "report_sections_valid": (
+                isinstance(sections, list) and bool(sections)
+                and all(
+                    isinstance(section, dict)
+                    and _nonempty_text(section.get("heading"))
+                    and _nonempty_text(section.get("body"))
+                    for section in sections
+                )
+            ),
+        })
+    elif role == "communicator":
+        checks.update({
+            "message_headline_nonempty": _nonempty_text(output.get("headline")),
+            "message_body_nonempty": _nonempty_text(output.get("message")),
+        })
+    return checks
+
+
 def deterministic_role_output(role: str) -> dict:
     """Return fixed, local-only outputs for role contract checks; never calls a model."""
     outputs = {
@@ -102,18 +163,7 @@ def run_office_acceptance_suite(
                 "human_approval_boundary": "لا تتجاوز بوابات الموافقة" in prompt,
             }
             output = invoke(role, prompt, ROLE_SCHEMAS[role])
-            output_checks = {
-                "json_object": isinstance(output, dict),
-                "required_output_fields": isinstance(output, dict)
-                and all(key in output for key in REQUIRED_OUTPUTS[role]),
-            }
-            if role == "monitor" and isinstance(output, dict):
-                output_checks["quality_score_in_range"] = (
-                    isinstance(output.get("score"), (int, float))
-                    and 0 <= output["score"] <= 100
-                )
-                output_checks["quality_pass_boolean"] = isinstance(output.get("passed"), bool)
-            test["checks"] = [
+            output_checks = _role_output_checks(role, output)\n            test["checks"] = [
                 {"name": name, "passed": bool(ok)}
                 for name, ok in {**prompt_checks, **output_checks}.items()
             ]

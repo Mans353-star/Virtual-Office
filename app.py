@@ -1219,6 +1219,27 @@ def init_db(db_path=None):
         )
 
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS office_factory_drafts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                office_id TEXT NOT NULL,
+                office_title TEXT NOT NULL,
+                blueprint_json TEXT NOT NULL,
+                blueprint_sha256 TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','approved','rejected')),
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                approved_by TEXT,
+                approved_at TEXT,
+                approved_office_id INTEGER,
+                FOREIGN KEY (approved_office_id) REFERENCES offices(id)
+            )"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_office_factory_drafts_status "
+            "ON office_factory_drafts(status, id DESC)"
+        )
+
+        conn.execute(
             """CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 desk_id INTEGER,
@@ -3737,6 +3758,125 @@ def office_logic_binding_api(office_id):
     )
 
 
+@app.route("/api/office-factory/drafts", methods=["GET", "POST"])
+def office_factory_drafts_api():
+    denied = require_office_admin()
+    if denied:
+        return denied
+    if request.method == "GET":
+        with db() as conn:
+            rows = conn.execute(
+                """SELECT id, office_id, office_title, status, created_by, created_at,
+                          approved_by, approved_at, approved_office_id
+                   FROM office_factory_drafts ORDER BY id DESC LIMIT 50"""
+            ).fetchall()
+        return jsonify(drafts=[dict(row) for row in rows])
+
+    data = request.get_json(silent=True) or {}
+    from office_factory import build_office_blueprint, blueprint_digest
+    title = str(data.get("office_title") or "").strip()
+    office_id = make_slug(data.get("office_id") or title)
+    if office_id == "platform_compliance":
+        return jsonify(error="هذا المعرف محجوز لمكتب الإدارة العامة الداخلي."), 403
+    try:
+        blueprint = build_office_blueprint(
+            office_id=office_id,
+            office_title=title,
+            purpose=data.get("purpose"),
+            task_types=data.get("task_types"),
+            boundaries=data.get("boundaries"),
+        )
+        digest = blueprint_digest(blueprint)
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    actor = str(
+        session.get("tenant_user_id") or session.get("tenant_email") or "office_admin"
+    )[:180]
+    with db() as conn:
+        if check_office_exists(conn, specialty=title) or check_office_exists(conn, specialty=office_id):
+            return jsonify(error="يوجد مكتب قائم بنفس الاسم أو المعرف؛ راجع الدليل قبل إنشاء مسودة."), 409
+        cur = conn.execute(
+            """INSERT INTO office_factory_drafts
+               (office_id, office_title, blueprint_json, blueprint_sha256,
+                status, created_by, created_at)
+               VALUES (?, ?, ?, ?, 'draft', ?, ?)""",
+            (
+                office_id, title,
+                json.dumps(blueprint, ensure_ascii=False, sort_keys=True),
+                digest, actor, now_iso(),
+            ),
+        )
+        draft_id = cur.lastrowid
+        log_event(
+            conn, None, "office_factory_draft_created", actor,
+            f"draft_id={draft_id}; office_id={office_id}; sha256={digest}",
+        )
+    return jsonify(
+        ok=True, draft_id=draft_id, office_id=office_id,
+        office_title=title, status="draft", blueprint=blueprint,
+        blueprint_sha256=digest,
+    ), 201
+
+
+@app.route("/api/office-factory/drafts/<int:draft_id>/approve", methods=["POST"])
+def approve_office_factory_draft_api(draft_id):
+    denied = require_office_admin()
+    if denied:
+        return denied
+    from office_factory import validate_blueprint, blueprint_digest
+    actor = str(
+        session.get("tenant_user_id") or session.get("tenant_email") or "office_admin"
+    )[:180]
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM office_factory_drafts WHERE id=?", (draft_id,)
+        ).fetchone()
+        if not row:
+            return jsonify(error="مسودة المصنع غير موجودة."), 404
+        if row["status"] != "draft" or row["approved_office_id"] is not None:
+            return jsonify(error="المسودة سبق التعامل معها ولا يمكن اعتمادها مرة أخرى."), 409
+        try:
+            blueprint = json.loads(row["blueprint_json"])
+            validate_blueprint(blueprint)
+            digest = blueprint_digest(blueprint)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return jsonify(error="محتوى المسودة غير صالح؛ تم إيقاف الاعتماد."), 409
+        if not hmac.compare_digest(digest, row["blueprint_sha256"]):
+            return jsonify(error="بصمة المسودة لا تطابق المحتوى؛ تم إيقاف الاعتماد."), 409
+        if check_office_exists(conn, specialty=row["office_title"]) or check_office_exists(conn, specialty=row["office_id"]):
+            return jsonify(error="يوجد مكتب بنفس الاسم أو المعرف؛ لم يتم إنشاء نسخة مكررة."), 409
+        final_slug = row["office_id"]
+        suffix = 2
+        while check_office_exists(conn, specialty=final_slug):
+            final_slug = f"{row['office_id']}_{suffix}"
+            suffix += 1
+        provider, model = suggest_model(final_slug, row["office_title"])
+        cur = conn.execute(
+            """INSERT INTO offices (slug, specialty, provider, model, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (final_slug, row["office_title"], provider, model, now_iso()),
+        )
+        office_db_id = cur.lastrowid
+        ensure_agents(conn, office_db_id)
+        save_office_logic_binding(conn, office_db_id, f"factory:{draft_id}")
+        conn.execute(
+            """UPDATE office_factory_drafts
+               SET status='approved', approved_by=?, approved_at=?, approved_office_id=?
+               WHERE id=? AND status='draft'""",
+            (actor, now_iso(), office_db_id, draft_id),
+        )
+        log_event(
+            conn, None, "office_factory_draft_approved", actor,
+            f"draft_id={draft_id}; office_id={office_db_id}; blueprint_sha256={digest}",
+        )
+        sync_office_config(conn)
+    return jsonify(
+        ok=True, draft_id=draft_id, office_id=office_db_id,
+        office_slug=final_slug, office_title=row["office_title"],
+        profile_office_id=f"factory:{draft_id}", status="approved",
+    ), 201
+
+
 @app.route("/api/offices", methods=["POST"])
 def create_office():
     denied = require_office_admin()
@@ -4542,6 +4682,32 @@ def agent_system(role, office, job, schema):
     if role == "supervisor":
         from supervisor_agent import build_supervisor_prompt
         agent_profile = build_supervisor_prompt(office.get("specialty"))
+    elif profile_office_id.startswith("factory:"):
+        try:
+            draft_id = int(profile_office_id.split(":", 1)[1])
+            with db() as factory_conn:
+                custom_row = factory_conn.execute(
+                    """SELECT blueprint_json, blueprint_sha256, status, approved_office_id
+                       FROM office_factory_drafts WHERE id=?""",
+                    (draft_id,),
+                ).fetchone()
+            if not custom_row or custom_row["status"] != "approved" or int(custom_row["approved_office_id"] or 0) != int(office_id or 0):
+                raise ValueError("Custom office profile is not approved for this office")
+            from office_factory import validate_blueprint, blueprint_digest, build_profile_prompt
+            blueprint = json.loads(custom_row["blueprint_json"])
+            validate_blueprint(blueprint)
+            if not hmac.compare_digest(blueprint_digest(blueprint), custom_row["blueprint_sha256"]):
+                raise ValueError("Custom office profile integrity check failed")
+            custom_profile = next(
+                (item for item in blueprint["profiles"] if item["agent_role"] == role),
+                None,
+            )
+            if custom_profile is None:
+                raise ValueError("Custom office role profile is missing")
+            agent_profile = build_profile_prompt(custom_profile, office.get("specialty"))
+        except Exception as exc:
+            app.logger.error("رفض تحميل ملف مصنع المكاتب للمكتب %s والدور %s: %s", office_id, role, exc)
+            raise RuntimeError("ملف منطق المكتب المخصص غير صالح أو غير معتمد؛ تم إيقاف التنفيذ.") from exc
     else:
         agent_profile = build_agent_profile_prompt(
             profile_office_id, role, office.get("specialty"),

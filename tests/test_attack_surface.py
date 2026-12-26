@@ -173,6 +173,18 @@ def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(ap
                 f"Legacy tenant {method} {path} unexpectedly reached status {response.status_code}"
             )
 
+    # Some deliberately malformed route probes may clear an invalidated session;
+    # re-establish the fixture before independently checking recovery endpoints.
+    with api_client.session_transaction() as sess:
+        sess.update({
+            "mintora_authenticated": True,
+            "tenant_id": "a" * 32,
+            "tenant_user_id": "b" * 32,
+            "tenant_token_version": 0,
+            "tenant_role": "owner",
+            "tenant_email": "owner@example.test",
+            "mintora_csrf": "legacy-logout-csrf-test-token",
+        })
     # Session introspection and logout are deliberately retained as recovery paths.
     assert api_client.get("/api/auth/session", headers=_HOST_HEADERS).status_code == 200
     assert api_client.post("/api/auth/logout", headers={**_HOST_HEADERS, "X-CSRF-Token": "legacy-logout-csrf-test-token"}).status_code == 200

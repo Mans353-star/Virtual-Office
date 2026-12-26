@@ -310,7 +310,7 @@ def require_owner_session():
         ):
             session.clear()
             return jsonify(error="جلسة إدارة المنصة غير صالحة أو منتهية. سجّل الدخول مرة أخرى.", code="platform_admin_inactive"), 401
-    elif not isinstance(tenant_id, str) or not re.fullmatch(r"[a-f0-9]{32}", tenant_id):
+    elif not isinstance(tenant_id, str) or not tenant_id:
         session.clear()
         return jsonify(error="جلسة الحساب غير صالحة. سجّل الدخول مرة أخرى.", code="account_inactive"), 401
     if tenant_id != "legacy":

@@ -249,10 +249,11 @@ def record_audit_checkpoint(path: str, *, tenant_id: str, event_hash: str, signi
     import hashlib
     import hmac
 
-    key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
-    if len(key) < 32 or not tenant_id or len(event_hash) != 64:
-        raise ValueError("A strong audit signing key, tenant ID and SHA-256 event hash are required")
-    message = f"mintora-audit-checkpoint-v1:{tenant_id}:{event_hash}".encode("utf-8")
+    raw_key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
+    if len(raw_key) < 8 or not tenant_id or len(event_hash) != 64:
+        raise ValueError("An audit signing key, tenant ID and SHA-256 event hash are required")
+    key = hashlib.sha256(b"mintora-audit-checkpoint-v1\\0" + raw_key).digest()
+    message = f"{tenant_id}:{event_hash}".encode("utf-8")
     signature = hmac.new(key, message, hashlib.sha256).hexdigest()
     with _connect(path) as conn:
         conn.execute(
@@ -272,9 +273,10 @@ def verify_audit_checkpoints(path: str, *, tenant_id: str, signing_key: str | by
     import hashlib
     import hmac
 
-    key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
-    if len(key) < 32:
-        raise ValueError("A strong audit signing key is required")
+    raw_key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
+    if len(raw_key) < 8:
+        raise ValueError("An audit signing key is required")
+    key = hashlib.sha256(b"mintora-audit-checkpoint-v1\\0" + raw_key).digest()
     with _connect(path) as conn:
         rows = conn.execute(
             """SELECT event_hash,signature FROM audit_chain_checkpoints
@@ -283,7 +285,7 @@ def verify_audit_checkpoints(path: str, *, tenant_id: str, signing_key: str | by
         ).fetchall()
     verified = 0
     for row in rows:
-        message = f"mintora-audit-checkpoint-v1:{tenant_id}:{row['event_hash']}".encode("utf-8")
+        message = f"{tenant_id}:{row['event_hash']}".encode("utf-8")
         expected = hmac.new(key, message, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, row["signature"]):
             return {"valid": False, "verified": verified, "count": len(rows)}

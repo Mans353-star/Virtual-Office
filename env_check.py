@@ -167,8 +167,9 @@ def validate_environment(values: dict, project_dir: Path = PROJECT_DIR):
             errors.append("MINTORA_STAGING_ROOT is required for isolated staging.")
         else:
             raw_root = Path(root_value).expanduser()
-            root = _resolved_path(root_value, project_dir)
-            if raw_root.is_symlink():
+            absolute_root = raw_root if raw_root.is_absolute() else project_dir / raw_root
+            root = absolute_root.resolve(strict=False)
+            if absolute_root.is_symlink():
                 errors.append("MINTORA_STAGING_ROOT must not be a symlink.")
             if root == project_dir.resolve() or root == Path(root.anchor):
                 errors.append("MINTORA_STAGING_ROOT must be a dedicated data directory.")
@@ -183,7 +184,8 @@ def validate_environment(values: dict, project_dir: Path = PROJECT_DIR):
                 if path == root or not path.is_relative_to(root):
                     errors.append(f"{key} must resolve inside MINTORA_STAGING_ROOT.")
                 raw_path = Path(value).expanduser()
-                if raw_path.is_symlink():
+                absolute_path = raw_path if raw_path.is_absolute() else project_dir / raw_path
+                if absolute_path.is_symlink():
                     errors.append(f"{key} must not be a symlink.")
             database_paths = [resolved[key] for key in STAGING_DATABASE_KEYS if key in resolved]
             if len(database_paths) != len(set(database_paths)):

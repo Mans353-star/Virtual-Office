@@ -87,7 +87,11 @@ def test_sandbox_workspace_seeds_manager_hr_and_customer_in_one_ephemeral_tenant
     assert {row[0] for row in rows} == {item["email"] for item in accounts}
 
 
-def test_sandbox_seeding_requires_three_unique_explicit_passwords(tmp_path):
+def test_sandbox_seeding_requires_three_unique_explicit_passwords(tmp_path, monkeypatch):
+    import sandbox_runtime
+
+    monkeypatch.setattr(sandbox_runtime, "_SANDBOX_TENANT_ID", None)
+    monkeypatch.setattr(sandbox_runtime, "_SANDBOX_ACCOUNTS", ())
     env = {"MINTORA_SANDBOX_ACTIVE": "1"}
     with pytest.raises(RuntimeError, match="three explicit passwords"):
         seed_sandbox_workspace(

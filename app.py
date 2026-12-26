@@ -23,6 +23,7 @@ import hashlib
 from decimal import Decimal, ROUND_CEILING
 from secrets import token_hex, token_urlsafe
 import mintora_env
+from mintora_proxy import configure_trusted_proxy
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
 from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_month_summary
 from platform_usage_routes import create_platform_usage_blueprint
@@ -128,6 +129,7 @@ def _openrouter_catalog():
 
 app = Flask(__name__)
 install_security(app)
+TRUSTED_PROXY_HOPS = configure_trusted_proxy(app)
 _is_production = os.environ.get("MINTORA_ENV", "production").strip().lower() == "production"
 _session_secret = os.environ.get("MINTORA_SESSION_SECRET", "").strip()
 if _is_production and len(_session_secret) < 32:
@@ -297,13 +299,20 @@ def require_owner_session():
     if not session.get("mintora_authenticated"):
         return jsonify(error="يلزم تسجيل الدخول أولاً.", code="authentication_required"), 401
     tenant_id = session.get("tenant_id")
-    if tenant_id == "legacy" and session.get("platform_admin_id"):
-        if not validate_platform_admin_session(
-            PLATFORM_ADMIN_DB_PATH, session.get("platform_admin_id"),
-            session.get("platform_admin_token_version", -1),
+    if tenant_id == "legacy":
+        if (
+            session.get("tenant_role") != "superadmin"
+            or not session.get("platform_admin_id")
+            or not validate_platform_admin_session(
+                PLATFORM_ADMIN_DB_PATH, session.get("platform_admin_id"),
+                session.get("platform_admin_token_version", -1),
+            )
         ):
             session.clear()
-            return jsonify(error="حساب إدارة المنصة غير نشط أو انتهت صلاحيته. سجّل الدخول مرة أخرى.", code="platform_admin_inactive"), 401
+            return jsonify(error="جلسة إدارة المنصة غير صالحة أو منتهية. سجّل الدخول مرة أخرى.", code="platform_admin_inactive"), 401
+    elif not isinstance(tenant_id, str) or not re.fullmatch(r"[a-f0-9]{32}", tenant_id):
+        session.clear()
+        return jsonify(error="جلسة الحساب غير صالحة. سجّل الدخول مرة أخرى.", code="account_inactive"), 401
     if tenant_id != "legacy":
         if not validate_user_session(
             TENANT_REGISTRY_PATH, tenant_id, session.get("tenant_user_id"),
@@ -395,10 +404,14 @@ def sandbox_status_api():
 @app.route("/api/auth/session", methods=["GET"])
 def auth_session():
     authenticated = bool(session.get("mintora_authenticated"))
-    if authenticated and session.get("tenant_id") == "legacy" and session.get("platform_admin_id"):
-        authenticated = validate_platform_admin_session(
-            PLATFORM_ADMIN_DB_PATH, session.get("platform_admin_id"),
-            session.get("platform_admin_token_version", -1),
+    if authenticated and session.get("tenant_id") == "legacy":
+        authenticated = bool(
+            session.get("tenant_role") == "superadmin"
+            and session.get("platform_admin_id")
+            and validate_platform_admin_session(
+                PLATFORM_ADMIN_DB_PATH, session.get("platform_admin_id"),
+                session.get("platform_admin_token_version", -1),
+            )
         )
     if authenticated and session.get("tenant_id") != "legacy":
         authenticated = validate_user_session(

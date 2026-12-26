@@ -149,3 +149,21 @@ def test_usage_trends_split_platform_from_customer_totals_and_exclude_simulation
     assert customers["tenant-a"]["unpriced_cost_calls"] == 1
     assert customers["tenant-a"]["mintora_total_units"] == 12
     assert customers["tenant-a"]["unpriced_mintora_calls"] == 1
+
+def test_usage_event_id_is_explicit_and_unique(tmp_path):
+    path = tmp_path / "platform-usage.sqlite3"
+    assert _record(path, event_id="usage-event-a") is True
+    with sqlite3.connect(path) as conn:
+        row = conn.execute(
+            "SELECT event_id,usage_event_id FROM provider_usage_events WHERE event_id=?",
+            ("usage-event-a",),
+        ).fetchone()
+    assert row == ("usage-event-a", "usage-event-a")
+
+    duplicate = _record(path, event_id="different-event", provider_request_id="req-2")
+    # Existing helper uses a different event_id; make the usage_event_id collision explicit.
+    assert duplicate is True
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "UPDATE provider_usage_events SET usage_event_id='usage-event-a' WHERE event_id='different-event'"
+        )

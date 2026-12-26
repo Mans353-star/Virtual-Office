@@ -596,6 +596,7 @@ def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
     reserve_wallet_units(
         wallet_db, "tenant-recon", "tenant-recon:9", 100,
         task_id=9, agent_role="executor", model="gemini-3.8-flash",
+        usage_event_id="recon-provider-event",
     )
     transition_wallet_reservation(wallet_db, "tenant-recon:9", "submitted")
     transition_wallet_reservation(

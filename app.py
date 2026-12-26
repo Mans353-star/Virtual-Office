@@ -1238,6 +1238,18 @@ def init_db(db_path=None):
             "CREATE INDEX IF NOT EXISTS idx_office_factory_drafts_status "
             "ON office_factory_drafts(status, id DESC)"
         )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS office_factory_approved_no_update
+               BEFORE UPDATE ON office_factory_drafts
+               WHEN OLD.status='approved'
+               BEGIN SELECT RAISE(ABORT, 'approved office factory drafts are immutable'); END"""
+        )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS office_factory_approved_no_delete
+               BEFORE DELETE ON office_factory_drafts
+               WHEN OLD.status='approved'
+               BEGIN SELECT RAISE(ABORT, 'approved office factory drafts cannot be deleted'); END"""
+        )
 
         conn.execute(
             """CREATE TABLE IF NOT EXISTS tasks (

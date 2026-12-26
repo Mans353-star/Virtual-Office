@@ -2015,6 +2015,7 @@ def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
     client_options = {"api_key": key}
     if _live_model_benchmark_mode():
         client_options["max_retries"] = 0
+        client_options["timeout"] = 45
     client = OpenAI(**client_options)
     resp = client.chat.completions.create(
         model=model or OPENAI_MODEL,
@@ -2051,6 +2052,7 @@ def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
     client_options = {"api_key": key}
     if _live_model_benchmark_mode():
         client_options["max_retries"] = 0
+        client_options["timeout"] = 45
     client = anthropic.Anthropic(**client_options)
     message_options = {
         "model": model or CLAUDE_MODEL,
@@ -2088,6 +2090,7 @@ def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
     client_options = {"api_key": key}
     if _live_model_benchmark_mode():
         client_options["http_options"] = types.HttpOptions(
+            timeout=45000,
             retry_options=types.HttpRetryOptions(attempts=1)
         )
     client = genai.Client(**client_options)

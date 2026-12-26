@@ -25,7 +25,9 @@ services:
       FLASK_ENV: testing
       SECRET_KEY: "isolated-test-only-not-a-production-secret"
       MINTORA_RBAC_DB_PATH: /tmp/mintora-rbac-test.sqlite3
-      PLATFORM_ADMIN_DB_PATH: /tmp/platform-admin-test.sqlite3
+      MINTORA_PLATFORM_ADMIN_DB_PATH: /tmp/platform-admin-test.sqlite3
+      MINTORA_TENANT_DATA_DIR: /tmp/mintora-tenants
+      MINTORA_TENANT_REGISTRY_PATH: /tmp/mintora-tenants/registry.sqlite3
       MINTORA_PUBLIC_BASE_URL: "http://localhost.invalid"
       MINTORA_SMTP_HOST: "smtp.invalid"
       MINTORA_SMTP_PORT: "2525"
@@ -41,6 +43,9 @@ services:
       RUFF_CACHE_DIR: /tmp/ruff-cache
       COVERAGE_FILE: /tmp/.coverage
       HOME: /tmp
+      TMPDIR: /tmp
+      XDG_CACHE_HOME: /tmp/.cache
+      PYTEST_ADDOPTS: "-p no:cacheprovider"
     command:
       - /bin/sh
       - -lc

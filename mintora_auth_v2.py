@@ -1103,6 +1103,52 @@ def get_scoped_record(record_id: str):
     result["payload"] = json.loads(result.pop("payload_json"))
     return jsonify(record=result)
 
+@auth_v2.route("/api/v2/scoped/records/<record_id>", methods=["PUT", "PATCH", "DELETE"])
+def mutate_scoped_record(record_id: str):
+    """Update/delete only after resolving persisted owner scope from the database."""
+    import json
+    principal = _request_scoped_principal()
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+    with rbac.connect(_db_path()) as conn:
+        row = conn.execute(
+            """SELECT id,organization_id,location_id,department_id,created_by
+               FROM scoped_records WHERE id=?""",
+            (record_id,),
+        ).fetchone()
+        if not row:
+            return jsonify(error="السجل غير موجود.", code="not_found"), 404
+        owner = dict(row)
+        requested = {
+            "organization_id": owner["organization_id"],
+            "location_id": owner["location_id"],
+            "department_id": owner["department_id"],
+        }
+        if not _scope_allowed(principal, requested["organization_id"],
+                              requested["location_id"], requested["department_id"]):
+            action = "scoped_record_delete_denied" if request.method == "DELETE" else "scoped_record_update_denied"
+            _audit_scope_denial(principal, action, record_id, requested)
+            return jsonify(error="محاولة الوصول خارج النطاق المصرح به.", code="scope_forbidden"), 403
+        # Workers may mutate only records they created; elevated scoped roles
+        # can manage records within their persisted organization/location scope.
+        if principal["role_key"] == "client_worker" and owner["created_by"] != principal["id"]:
+            action = "scoped_record_delete_denied" if request.method == "DELETE" else "scoped_record_update_denied"
+            _audit_scope_denial(principal, action, record_id, requested)
+            return jsonify(error="لا تملك صلاحية تعديل أو حذف هذا السجل.", code="resource_owner_forbidden"), 403
+        if request.method == "DELETE":
+            conn.execute("DELETE FROM scoped_records WHERE id=?", (record_id,))
+            return jsonify(ok=True, deleted=True)
+        data = request.get_json(silent=True) or {}
+        payload = data.get("payload")
+        if not isinstance(payload, dict):
+            return jsonify(error="محتوى السجل يجب أن يكون كائناً.", code="invalid_payload"), 400
+        conn.execute(
+            "UPDATE scoped_records SET payload_json=? WHERE id=?",
+            (json.dumps(payload, ensure_ascii=False), record_id),
+        )
+        return jsonify(ok=True, updated=True, record_id=record_id)
+
+
 def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str,
                       tenant_registry_db_path: str | None = None) -> None:
     app.config["MINTORA_RBAC_DB_PATH"] = rbac_db_path

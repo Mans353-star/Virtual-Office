@@ -55,7 +55,12 @@ def test_sandbox_refuses_production_and_missing_confirmation(tmp_path):
 def test_sandbox_workspace_seeds_manager_hr_and_customer_in_one_ephemeral_tenant(tmp_path):
     registry = tmp_path / "registry.sqlite3"
     data_dir = tmp_path / "tenants"
-    env = {"MINTORA_SANDBOX_ACTIVE": "1"}
+    env = {
+        "MINTORA_SANDBOX_ACTIVE": "1",
+        "MINTORA_SANDBOX_MANAGER_PASSWORD": "SandboxManager-Test-Only-2026!",
+        "MINTORA_SANDBOX_HR_PASSWORD": "SandboxHumanResources-2026!",
+        "MINTORA_SANDBOX_CLIENT_PASSWORD": "SandboxCustomer-Test-Only-2026!",
+    }
     initialized = []
 
     def initialize_tenant_db(path):
@@ -80,6 +85,16 @@ def test_sandbox_workspace_seeds_manager_hr_and_customer_in_one_ephemeral_tenant
     assert {row[1] for row in rows} == {"owner", "admin", "member"}
     assert len({row[2] for row in rows}) == 1
     assert {row[0] for row in rows} == {item["email"] for item in accounts}
+
+
+def test_sandbox_seeding_requires_three_unique_explicit_passwords(tmp_path):
+    env = {"MINTORA_SANDBOX_ACTIVE": "1"}
+    with pytest.raises(RuntimeError, match="three explicit passwords"):
+        seed_sandbox_workspace(
+            tmp_path / "registry.sqlite3", tmp_path / "tenants",
+            lambda _path: None, environ=env,
+        )
+    assert not (tmp_path / "registry.sqlite3").exists()
 
 
 def test_sandbox_seeding_is_disabled_without_explicit_runtime_flag(tmp_path):
@@ -119,7 +134,12 @@ def test_sandbox_hr_login_receives_scoped_hr_session_role(tmp_path, monkeypatch)
 
     accounts = seed_sandbox_workspace(
         registry, tenants, mintora_app.init_db,
-        environ={"MINTORA_SANDBOX_ACTIVE": "1"},
+        environ={
+            "MINTORA_SANDBOX_ACTIVE": "1",
+            "MINTORA_SANDBOX_MANAGER_PASSWORD": "SandboxManager-Test-Only-2026!",
+            "MINTORA_SANDBOX_HR_PASSWORD": "SandboxHumanResources-2026!",
+            "MINTORA_SANDBOX_CLIENT_PASSWORD": "SandboxCustomer-Test-Only-2026!",
+        },
     )
     hr = next(item for item in accounts if item["role"] == "hr")
     with mintora_app.app.test_client() as client:

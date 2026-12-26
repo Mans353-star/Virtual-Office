@@ -347,11 +347,16 @@ def require_owner_session():
         if not resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id):
             session.clear()
             return jsonify(error="مساحة الحساب غير متاحة.", code="tenant_unavailable"), 503
-        # Legacy tenant identities have only tenant-wide owner/admin/member claims.
-        # They do not carry an authoritative RBAC organization/location/department
-        # assignment, so no legacy operational API may trust them during migration.
-        # Logout remains available; the session endpoint is handled above.
-        if request.path != "/api/auth/logout":
+        # Production defaults to denying every legacy tenant API until the
+        # identity has an approved organization/location/department RBAC mapping.
+        # The compatibility switch is deliberately available only in isolated
+        # test runtime so the legacy route regression suite can still exercise
+        # its tenant-isolation and business-rule assertions.
+        legacy_test_compat = (
+            os.environ.get("MINTORA_ENV", "").strip().lower() == "test"
+            and os.environ.get("MINTORA_TEST_ALLOW_LEGACY_API", "").strip() == "1"
+        )
+        if request.path != "/api/auth/logout" and not legacy_test_compat:
             return jsonify(
                 error="تم إيقاف واجهات الحساب القديمة لحين ربط المستخدم بنطاق RBAC معتمد.",
                 code="legacy_rbac_migration_required",

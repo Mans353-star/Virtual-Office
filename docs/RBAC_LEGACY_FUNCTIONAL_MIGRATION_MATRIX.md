@@ -1,0 +1,71 @@
+# RBAC Legacy Route Functional Migration Matrix
+
+- Repository: `Mans353-star/Virtual-Office`
+- Authorized branch: `mintora-security-audit-hardening`
+- Status: **inventory/classification only — no legacy operational route is approved for opening**
+- Security rule: unmigrated routes remain default-denied. This document is not an authorization grant.
+
+## Functional groups and resource ownership contract
+
+A route is eligible to leave the default-deny boundary only after its handler resolves the resource from the tenant's authoritative store, obtains its immutable owner identity, maps that owner to an approved RBAC scope, and authorizes the requested action against the reloaded principal. A caller-supplied `tenant_id`, `office_id`, `department_id`, URL identifier, or legacy role string is never proof of ownership.
+
+| Group | Route families in the legacy inventory | Resource owner that must be resolved from storage | Required scope check | Actions to test |
+|---|---|---|---|---|
+| Identity and tenant administration | `/api/auth/*`, `/api/account/*`, `/api/admin/tenants*`, `/api/admin/audit-integrity/*` | Tenant/user record and the target tenant's registry row; platform-admin records for platform-wide actions | Super Admin for platform-wide tenant administration; Organization Admin only for its own organization; target-user org/location/department relationship must be reloaded | list/read, create, status/password update, logout/revocation; cross-org target IDs |
+| Offices and office logic | `/api/offices*`, `/api/office-logic/*`, `/api/office-factory/*` | Office row and its tenant database; office-to-department/location mapping must be authoritative | Organization Admin within org; Location Manager within location; Worker only within assigned department and only allowed reads/actions | list/read, create/update/delete, logic read/update, draft read/create/approve; foreign office IDs |
+| Tasks, reviews and HR | `/api/tasks*`, `/api/manager/*`, `/api/hr/*`, `/api/approval-center/*`, `/api/human-approvals*` | Task/review/request row, its office/department relation, and any linked approval record | Scope inherited from the persisted owning office/department; approver role/action additionally checked server-side | list/read/create/update/status/run/delete, feedback, storage/export, approve/confirm/execute; foreign task/review IDs |
+| Learning and institutional knowledge | `/api/learning/*`, `/api/company-brain/*` | Lesson/entry/ingestion row plus its persisted organization/location/department owner | Organization Admin manages org-wide content; Location Manager within location; Worker reads/creates only department-permitted content; approval requires explicit permission | list/read/create/approve/decision/stage; foreign content IDs |
+| Gmail and connected accounts | `/api/gmail/*`, `/api/drive/*`, `/api/google-drive/*` | OAuth connection/account row, tenant binding, connection owner, and per-user access grants | RBAC principal must match owning org and allowed location/department; per-connection ACL remains an additional constraint, never a replacement for RBAC | list/read/reply/activate/visibility/access grant/revoke; guessed connection IDs and cross-user access |
+| Wallet and financial operations | `/api/wallet/*`, `/api/payments/*`, `/api/admin/pricing/*` | Ledger tenant/account, wallet request/reservation/approval/proposal row, and immutable ledger owner | Tenant-facing operations confined to org scope; platform funding/pricing/reconciliation reserved for Super Admin; approval authority separately verified | read/export/create proposal/top-up, accept, approve/reject/release/decision; foreign ledger/request IDs and replay |
+| Files, media, images and search | `/api/upload`, `/api/files/*`, `/api/media/*`, `/api/images/*`, `/api/search` | File/media job/task row and storage object metadata; tenant, creator and parent task/office links | Validate persisted owner and parent-resource scope before metadata or bytes are returned or mutated | list/read/upload/generate/job status/search/delete where supported; object IDs, path traversal, cross-tenant references |
+| Platform reporting and compliance | `/api/admin/directory`, `/api/admin/administrators`, `/api/admin/audit`, `/api/admin/overview`, `/api/admin/usage/*`, `/api/admin/compliance/*` | Platform admin identity and platform reporting stores | Super Admin only; tenant roles denied regardless of tenant scope | read/export; query manipulation, tenant filter injection, cross-tenant aggregation |
+
+## Mandatory authorization algorithm
+
+1. Authenticate the session and reload the active RBAC user, active role assignment, token version, organization, location and department from the RBAC database on every request.
+2. Resolve the target record by its opaque identifier from the authoritative data store. Never authorize based on a request-body scope field.
+3. Derive the target record's tenant/org/location/department from persisted foreign-key relationships. If any required owner relation is missing, ambiguous, inactive or inconsistent, deny.
+4. Verify the legacy identity link (where the route still uses legacy tenant storage) matches the authenticated RBAC user and the expected tenant. A link alone does not prove that a particular record belongs to the user's branch or department.
+5. Apply action-specific permission: read, create, update, delete, approve, export, execute, and financial decision are distinct actions.
+6. On allow, perform the operation only after authorization and within a transaction or equivalent consistency boundary where practical. On deny, return 403 (or 404 where existence concealment is deliberately required) and write an append-only audit event with actor, action, resource type/id, resolved scope, outcome and request ID. Do not log secrets or file contents.
+7. Unclassified routes, unsupported methods, missing owner metadata, and unresolved resources remain denied.
+
+## Required four-role test matrix per route and HTTP method
+
+| Principal | Same organization | Same location | Same department | Different organization | Different location | Different department |
+|---|---|---|---|---|---|---|
+| Super Admin / Platform Admin | Allow only platform-authorized operations | Allow only platform-authorized operations | Allow only platform-authorized operations | Allow only platform-authorized operations | Allow only platform-authorized operations | Allow only platform-authorized operations |
+| Organization Admin | Allow org-authorized operations | Allow org-authorized operations | Allow org-authorized operations | Deny | Deny | Deny |
+| Location Manager | Allow within assigned location | Allow | Allow within assigned location | Deny | Deny | Deny |
+| Client / Worker | Read/write only where explicitly assigned | Read/write only where explicitly assigned | Allow only permitted department actions | Deny | Deny | Deny |
+
+For every supported `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` operation, tests must include:
+- authorized same-scope action;
+- unauthorized action by each lower-scope role;
+- cross-organization, cross-location and cross-department resource identifiers;
+- forged scope values in query/body/path;
+- inactive/suspended user, role, org, location and department;
+- revoked token version and missing legacy identity link;
+- denied-operation audit event and absence of data mutation;
+- read/list/export response does not leak records outside scope.
+
+## Current evidence and blockers
+
+- The legacy tenant identity schema is tenant-scoped and carries legacy role labels; it does not itself prove RBAC org/location/department ownership for every operational record.
+- `legacy_identity_links` links a legacy identity to an RBAC identity and declared scope. It is not a per-resource ownership mapping.
+- The current middleware keeps RBAC sessions off legacy operational endpoints and denies legacy tenant sessions by default. This boundary must remain until the above per-operation tests pass.
+- The existing four-role tests cover selected RBAC v2 scoped-record endpoints, not all legacy route families or all CRUD actions.
+- The current route-inventory test proves documentation coverage, not resource ownership or authorization correctness.
+- Platform usage blueprint routes have their own Super Admin callback and are not equivalent to tenant-resource scope checks.
+- No route in this matrix is declared migrated or opened by this document.
+
+## Exit criteria
+
+- [ ] Every registered legacy API route and HTTP method assigned to exactly one functional group.
+- [ ] Each operation has a verified resource owner and persisted org/location/department lineage.
+- [ ] Every route has a server-side action-specific guard using the reloaded RBAC principal.
+- [ ] Four-role positive/negative CRUD and cross-scope tests pass for every applicable operation.
+- [ ] IDOR, forged scope, list/export leakage, replay, revoked-session and audit tests pass.
+- [ ] Unclassified routes and methods remain default-denied.
+- [ ] Full CI and isolated Python 3.12 Docker quality gates pass on the exact branch head.
+- [ ] Independent review approves the migration; only then may Stage 3 close and Stage 4 be considered.

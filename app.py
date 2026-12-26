@@ -3303,7 +3303,8 @@ def wallet_admin_reconciliation():
         wallet_calls = int(wallet.get("wallet_provider_reported_calls") or 0)
         estimated_calls = int(wallet.get("wallet_estimated_calls") or 0)
         call_difference = wallet_calls - int(provider.get("provider_reported_calls") or 0)
-        status = "INCOMPLETE" if unpriced or event_reconciliation.get("status") == "INCOMPLETE" else "REVIEW" if difference or call_difference or pending or estimated_calls or event_reconciliation.get("status") != "MATCH" else "MATCH"
+        tenant_event_status = (event_reconciliation.get("tenant_statuses") or {}).get(tenant_id)
+        status = "INCOMPLETE" if unpriced or tenant_event_status == "INCOMPLETE" else "REVIEW" if difference or call_difference or pending or estimated_calls or tenant_event_status == "REVIEW" else "MATCH"
         results.append({
             **provider,
             "wallet_provider_reported_units": wallet_units,

@@ -12,28 +12,45 @@ jobs:
   web-backend-quality:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      MINTORA_ENV: test
-      MINTORA_TENANT_DATA_DIR: ${{ runner.temp }}/mintora-ci-staging/tenants
-      MINTORA_TENANT_REGISTRY_PATH: ${{ runner.temp }}/mintora-ci-staging/registry.sqlite3
-      MINTORA_LEGACY_DB_PATH: ${{ runner.temp }}/mintora-ci-staging/legacy.sqlite3
-      MINTORA_PLATFORM_ADMIN_DB_PATH: ${{ runner.temp }}/mintora-ci-staging/platform-admin.sqlite3
-      MINTORA_PLATFORM_USAGE_DB_PATH: ${{ runner.temp }}/mintora-ci-staging/platform-usage.sqlite3
-      MINTORA_WALLET_DB_PATH: ${{ runner.temp }}/mintora-ci-staging/platform-wallet.sqlite3
-      MINTORA_RATE_LIMIT_DB: ${{ runner.temp }}/mintora-ci-staging/rate-limits.sqlite3
-      MINTORA_BACKUP_DIR: ${{ runner.temp }}/mintora-ci-staging/backups
-      MINTORA_RESTORE_STAGING_DIR: ${{ runner.temp }}/mintora-ci-staging/restore-staging
-      MINTORA_UPLOAD_DIR: ${{ runner.temp }}/mintora-ci-staging/uploads
-      MINTORA_OUTPUT_DIR: ${{ runner.temp }}/mintora-ci-staging/outputs
-      MINTORA_OFFICES_CONFIG_PATH: ${{ runner.temp }}/mintora-ci-staging/offices_config.json
-      MINTORA_LOCAL_STORAGE_ROOT: ${{ runner.temp }}/mintora-ci-staging/local-storage
-      MINTORA_COMPLIANCE_EXPORT_DIR: ${{ runner.temp }}/mintora-ci-staging/compliance-exports
-      MINTORA_DISABLE_EXTERNAL_INTEGRATIONS: "1"
-      WHATSAPP_ENABLED: "false"
-      GOOGLE_DRIVE_ENABLED: "false"
-      PAYMENTS_ENABLED: "false"
-      MINTORA_DEMO_MODE: "false"
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Configure isolated ephemeral CI staging paths
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/mintora-ci-staging"
+          mkdir -p "$root"
+          {
+            echo "MINTORA_ENV=test"
+            echo "MINTORA_TENANT_DATA_DIR=$root/tenants"
+            echo "MINTORA_TENANT_REGISTRY_PATH=$root/registry.sqlite3"
+            echo "MINTORA_LEGACY_DB_PATH=$root/legacy.sqlite3"
+            echo "MINTORA_PLATFORM_ADMIN_DB_PATH=$root/platform-admin.sqlite3"
+            echo "MINTORA_PLATFORM_USAGE_DB_PATH=$root/platform-usage.sqlite3"
+            echo "MINTORA_WALLET_DB_PATH=$root/platform-wallet.sqlite3"
+            echo "MINTORA_RATE_LIMIT_DB=$root/rate-limits.sqlite3"
+            echo "MINTORA_BACKUP_DIR=$root/backups"
+            echo "MINTORA_RESTORE_STAGING_DIR=$root/restore-staging"
+            echo "MINTORA_UPLOAD_DIR=$root/uploads"
+            echo "MINTORA_OUTPUT_DIR=$root/outputs"
+            echo "MINTORA_OFFICES_CONFIG_PATH=$root/offices_config.json"
+            echo "MINTORA_LOCAL_STORAGE_ROOT=$root/local-storage"
+            echo "MINTORA_COMPLIANCE_EXPORT_DIR=$root/compliance-exports"
+            echo "MINTORA_DISABLE_EXTERNAL_INTEGRATIONS=1"
+            echo "WHATSAPP_ENABLED=false"
+            echo "GOOGLE_DRIVE_ENABLED=false"
+            echo "PAYMENTS_ENABLED=false"
+            echo "MINTORA_SANDBOX_MODE=false"
+            echo "MINTORA_DEMO_MODE=false"
+          } >> "$GITHUB_ENV"
       - name: Verify ephemeral CI staging paths
         run: |
           python - <<'PY'
@@ -55,18 +72,8 @@ jobs:
               assert path != root and path.is_relative_to(root), f"{key} escapes CI staging root"
           assert os.environ["MINTORA_ENV"] == "test"
           assert os.environ["MINTORA_DISABLE_EXTERNAL_INTEGRATIONS"] == "1"
-          print("PASS: all CI database and file paths are isolated under the ephemeral runner staging root.")
+          print("PASS: all CI databases and file stores are isolated under the ephemeral runner staging root.")
           PY
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
       - name: Scan tracked repository files for exposed credentials
         run: python secret_scan.py
       - name: Install system tools for media tests

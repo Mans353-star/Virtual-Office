@@ -6997,6 +6997,9 @@ def generate_image():
         or data.get("accepted") is not True
     ):
         return jsonify(error="تقدير الصورة غير صالح أو انتهت صلاحيته؛ أعد حساب السعر ووافق عليه."), 409
+    image_usage_event_id = uuid.uuid4().hex
+    image_budget_reservation_id = None
+    image_provider_called = False
     try:
         current_policy_status = tenant_policy_status(tenant_id)
         policy = current_policy_status.get("policy") or {}
@@ -7043,10 +7046,17 @@ def generate_image():
         if approval.get("status") != "approved":
             return jsonify(error="طلب الإنفاق ليس معتمدًا أو سبق استخدامه؛ لم نكرر الطلب."), 409
         reservation_id = f"{tenant_id}:image:{quote['task_id']}"
+        image_budget_reservation_id = reserve_budget(
+            WALLET_DB_PATH, tenant_id, image_usage_event_id, quote["reserve_units"],
+            task_id=quote["task_id"],
+            default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 100000),
+            default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 1000000),
+        )
         reserve_wallet_units(
             WALLET_DB_PATH, tenant_id, reservation_id, quote["reserve_units"],
             task_id=quote["task_id"], agent_role="image_generation",
             model=quote["model"], policy_version_id=quote["policy_version_id"],
+            usage_event_id=image_usage_event_id,
         )
         claim = claim_approved_spend(approval["approval_id"])
         if not claim:
@@ -7057,8 +7067,11 @@ def generate_image():
             return jsonify(error="تعذر تثبيت حجز المحفظة؛ لم نرسل طلب الصورة."), 409
         if not mark_spend_submitted(approval["approval_id"], execution_token):
             return jsonify(error="تعذر تثبيت موافقة الإنفاق؛ لم نرسل طلب الصورة."), 409
+        if not transition_budget_reservation(WALLET_DB_PATH, image_budget_reservation_id, "submitted"):
+            return jsonify(error="تعذر تثبيت حجز ميزانية الصورة؛ لم نرسل طلب الصورة."), 409
 
         from image_generation import generate_gemini_image, generate_openrouter_image
+        image_provider_called = True
         if quote["provider"] == "gemini":
             image_bytes, media_type, actual_cost, provider_request_id, provider_input_tokens, provider_output_tokens = generate_gemini_image(
                 quote["prompt"], resolution=quote["resolution"], aspect_ratio=quote["aspect_ratio"],
@@ -7104,7 +7117,7 @@ def generate_image():
                 input_units=provider_input_tokens or max(1, len(quote["prompt"]) // 4),
                 output_units=provider_output_tokens or quote.get("estimated_output_tokens", 1120),
                 total_units=(provider_input_tokens or max(1, len(quote["prompt"]) // 4)) + (provider_output_tokens or quote.get("estimated_output_tokens", 1120)),
-                provider_request_id=provider_request_id or None, event_id=str(uuid.uuid4()),
+                provider_request_id=provider_request_id or None, event_id=image_usage_event_id,
                 estimated_cost=str(actual_cost), currency="USD",
                 provider_input_cost_usd=None, provider_output_cost_usd=str(actual_cost),
                 mintora_input_units=0, mintora_output_units=actual_units,
@@ -7113,6 +7126,9 @@ def generate_image():
             )
         except Exception:
             app.logger.exception("Image was generated and wallet-settled, but usage analytics recording failed.")
+        transition_budget_reservation(
+            WALLET_DB_PATH, image_budget_reservation_id, "settled", actual_units=actual_units,
+        )
         session.pop("image_generation_quote", None)
         return jsonify(
             ok=True, task_id=quote["task_id"], file_id=file_id,
@@ -7123,8 +7139,20 @@ def generate_image():
             charged_units=actual_units, margin_percent=20,
         )
     except WalletInsufficientBalance as exc:
-        return jsonify(error=str(exc)), 402
+        if image_budget_reservation_id:
+            transition_budget_reservation(
+                WALLET_DB_PATH, image_budget_reservation_id,
+                "review" if image_provider_called else "released",
+                actual_units=quote.get("reserve_units") if image_provider_called else None,
+            )
+        return jsonify(error=str(exc), code="BLOCKED_INSUFFICIENT_BALANCE"), 402
     except Exception:
+        if image_budget_reservation_id:
+            transition_budget_reservation(
+                WALLET_DB_PATH, image_budget_reservation_id,
+                "review" if image_provider_called else "released",
+                actual_units=quote.get("reserve_units") if image_provider_called else None,
+            )
         app.logger.exception("Image generation failed")
         # Once the provider request may have been submitted, retain the submitted
         # reservation for reconciliation rather than releasing a potentially billed call.

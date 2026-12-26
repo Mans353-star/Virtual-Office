@@ -1909,46 +1909,41 @@ if($("usageMonth")) $("usageMonth").addEventListener("change", async () => { try
 $("refreshBtn").addEventListener("click", loadAll);
 
 function showAuthView(view){
-  const loginView = $("loginView");
-  const registerView = $("registerView");
-  if(!loginView || !registerView) return;
-  loginView.classList.toggle("hidden", view !== "login");
-  registerView.classList.toggle("hidden", view !== "register");
+  const views = ["loginView", "registerView", "forgotView", "resetView"];
+  views.forEach(id => {
+    const element = $(id);
+    if(element) element.classList.toggle("hidden", id !== view);
+  });
 }
-$("showRegister")?.addEventListener("click", () => showAuthView("register"));
-$("showLogin")?.addEventListener("click", () => showAuthView("login"));
+$("showRegister")?.addEventListener("click", () => showAuthView("registerView"));
+$("showLogin")?.addEventListener("click", () => showAuthView("loginView"));
+$("showForgot")?.addEventListener("click", () => showAuthView("forgotView"));
+$("forgotBack")?.addEventListener("click", () => showAuthView("loginView"));
 
 $("registerForm")?.addEventListener("submit", async e => {
   e.preventDefault();
   const form = $("registerForm");
   const button = form.querySelector("button[type='submit']");
   const password = $("registerPassword").value;
-  const confirmPassword = $("registerConfirm").value;
-  if(password !== confirmPassword){ notify("كلمتا المرور غير متطابقتين."); return; }
-  if(password.length < 12){ notify("كلمة المرور يجب ألا تقل عن 12 حرفاً."); return; }
+  if(password !== $("registerConfirm").value){ notify("كلمتا المرور غير متطابقتين."); return; }
+  if(password.length < 16){ notify("كلمة المرور يجب ألا تقل عن 16 حرفاً."); return; }
   if(button) button.disabled = true;
   try{
-    const response = await fetch("/api/auth/register", {
+    const response = await fetch("/api/v2/auth/register", {
       method:"POST", credentials:"same-origin",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({
-        name:$("registerName").value.trim(),
+        display_name:$("registerDisplayName").value.trim(),
+        place_name:$("registerName").value.trim(),
         email:$("registerEmail").value.trim(),
-        password,
-        confirm_password:confirmPassword
+        password
       })
     });
     const data = await response.json().catch(() => ({}));
     if(!response.ok) throw new Error(data.error || ("HTTP " + response.status));
-    csrfToken = data.csrf_token || "";
-    const sessionInfo = await api("/api/auth/session");
-    currentRole = sessionInfo.role || "owner";
-    applyRoleUi();
     form.reset();
-    $("login").classList.add("hidden");
-    $("app").classList.remove("hidden");
-    notify("تم إنشاء حسابك وتجهيز مساحة العمل بنجاح.");
-    await loadAll();
+    showAuthView("loginView");
+    notify("تم استلام طلبك. سيظل الحساب معلقاً حتى تراجعه الإدارة وتحدد الدور والنطاق.");
   }catch(error){ notify(error.message); }
   finally{ if(button) button.disabled = false; }
 });
@@ -1958,22 +1953,75 @@ $("loginForm").addEventListener("submit", async e => {
   const button = $("loginForm").querySelector("button[type='submit'], button:not([type])");
   if(button) button.disabled = true;
   try{
-    const result = await fetch("/api/auth/login", {
+    const response = await fetch("/api/v2/auth/login", {
       method:"POST", credentials:"same-origin",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({username:$("username").value.trim(), password:$("password").value})
+      body:JSON.stringify({
+        email:$("username").value.trim(),
+        password:$("password").value,
+        place_name:$("placeName").value.trim()
+      })
     });
-    const data = await result.json().catch(() => ({}));
-    if(!result.ok) throw new Error(data.error || ("HTTP " + result.status));
+    const data = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(data.error || ("HTTP " + response.status));
     csrfToken = data.csrf_token || "";
+    if(data.role !== "super_admin"){
+      notify("تم التحقق من الحساب. سيظل الوصول التشغيلي مغلقاً حتى اكتمال ربط صلاحيات الأدوار في المرحلة الثالثة.");
+      return;
+    }
     const sessionInfo = await api("/api/auth/session");
-    currentRole = sessionInfo.role || "";
+    currentRole = sessionInfo.role || "superadmin";
     applyRoleUi();
     $("password").value = "";
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     await loadAll();
   }catch(err){ notify(err.message); }
+  finally{ if(button) button.disabled = false; }
+});
+
+$("forgotForm")?.addEventListener("submit", async e => {
+  e.preventDefault();
+  const button = $("forgotForm").querySelector("button[type='submit']");
+  if(button) button.disabled = true;
+  try{
+    const response = await fetch("/api/v2/auth/forgot-password", {
+      method:"POST", credentials:"same-origin",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        email:$("forgotEmail").value.trim(),
+        place_name:$("forgotPlaceName").value.trim()
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+    notify(data.message || "إذا كانت البيانات مطابقة لحساب مسجل، فستصلك تعليمات الاستعادة.");
+    showAuthView("loginView");
+  }catch(error){ notify(error.message); }
+  finally{ if(button) button.disabled = false; }
+});
+
+$("resetForm")?.addEventListener("submit", async e => {
+  e.preventDefault();
+  const password = $("resetPassword").value;
+  if(password !== $("resetConfirm").value){ notify("كلمتا المرور غير متطابقتين."); return; }
+  if(password.length < 16){ notify("كلمة المرور يجب ألا تقل عن 16 حرفاً."); return; }
+  const token = new URLSearchParams(window.location.search).get("reset_token") || "";
+  const button = $("resetForm").querySelector("button[type='submit']");
+  if(button) button.disabled = true;
+  try{
+    const response = await fetch("/api/v2/auth/reset-password", {
+      method:"POST", credentials:"same-origin",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({token, new_password:password})
+    });
+    const data = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+    $("resetForm").reset();
+    window.history.replaceState({}, "", window.location.pathname);
+    showAuthView("loginView");
+    notify("تم تغيير كلمة المرور. سجّل الدخول من جديد.");
+  }catch(error){ notify(error.message); }
   finally{ if(button) button.disabled = false; }
 });
 
@@ -2214,7 +2262,7 @@ $("gmailManualSendBtn").addEventListener("click", () => sendGmailReply(false));
 $("gmailQuickSendBtn").addEventListener("click", () => sendGmailReply(true));
 
 $("logoutBtn").addEventListener("click", async () => {
-  try{ await api("/api/auth/logout", {method:"POST", body:"{}"}); }
+  try{ await api("/api/v2/auth/logout", {method:"POST", body:"{}"}); }
   catch(err){ notify(err.message); }
   csrfToken = "";
   currentRole = "";
@@ -2226,11 +2274,15 @@ $("logoutBtn").addEventListener("click", async () => {
 
 async function restoreOwnerSession(){
   try{
-    const response = await fetch("/api/auth/session", {credentials:"same-origin"});
-    const data = await response.json();
-    if(data.authenticated){
+    const response = await fetch("/api/v2/auth/session", {credentials:"same-origin"});
+    let data = await response.json();
+    if(!data.authenticated){
+      const legacyResponse = await fetch("/api/auth/session", {credentials:"same-origin"});
+      data = await legacyResponse.json();
+    }
+    if(data.authenticated && (data.role === "super_admin" || data.role === "superadmin" || data.role === "owner" || data.role === "admin")){
       csrfToken = data.csrf_token || "";
-      currentRole = data.role || "";
+      currentRole = data.role === "super_admin" ? "superadmin" : (data.role || "");
       applyRoleUi();
       $("login").classList.add("hidden");
       $("app").classList.remove("hidden");
@@ -2238,6 +2290,7 @@ async function restoreOwnerSession(){
     }else{
       $("app").classList.add("hidden");
       $("login").classList.remove("hidden");
+      if(data.authenticated) notify("تم التحقق من الحساب. الواجهات التشغيلية ستتاح بعد اكتمال المرحلة الثالثة.");
     }
   }catch(_){
     $("app").classList.add("hidden");
@@ -2247,6 +2300,8 @@ async function restoreOwnerSession(){
 }
 
 
+const resetTokenFromUrl = new URLSearchParams(window.location.search).get("reset_token");
+if(resetTokenFromUrl) showAuthView("resetView");
 const savedTheme = localStorage.getItem("mintora-theme") || "auto";
 document.querySelectorAll("[data-theme-pick]").forEach(item => item.classList.toggle("sel", item.dataset.themePick === savedTheme));
 document.querySelectorAll("[data-theme-pick]").forEach(card => {

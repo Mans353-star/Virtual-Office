@@ -6,6 +6,7 @@ import mintora_security
 import pytest
 
 
+from security_test_helpers import set_platform_admin_session
 @pytest.fixture
 def api_client(tmp_path, monkeypatch):
     previous = {
@@ -395,17 +396,11 @@ def test_customer_wallet_summary_exposes_only_current_tenant_usage(
         occurred_at="2026-12-24T10:00:00+00:00",
         event_id="wallet-other-event",
     )
-    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
-        current["mintora_authenticated"] = True
-        current["tenant_id"] = "legacy"
-        current["tenant_user_id"] = "platform-admin"
-        current["tenant_token_version"] = 0
-        current["tenant_role"] = "superadmin"
-        current["mintora_csrf"] = "wallet-test-csrf"
+    headers = set_platform_admin_session(api_client, mintora_app, "wallet-test-csrf")
 
     response = api_client.get(
         "/api/wallet/summary?month=2026-12",
-        headers={"Host": "127.0.0.1"},
+        headers=headers,
     )
     assert response.status_code == 200
     payload = response.get_json()
@@ -516,10 +511,7 @@ def test_manual_topup_flow_requires_platform_funding_then_superadmin_approval(
     )
     assert denied_reconciliation.status_code == 403
 
-    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
-        current["tenant_id"] = "legacy"
-        current["tenant_user_id"] = "platform-gm"
-        current["tenant_role"] = "superadmin"
+    headers = set_platform_admin_session(api_client, mintora_app, "wallet-test-csrf")
     all_pending = api_client.get(
         "/api/wallet/topup-requests?status=pending", headers=headers,
     ).get_json()["requests"]
@@ -620,18 +612,12 @@ def test_platform_wallet_reconciliation_matches_provider_usage_read_only(
         wallet_db, "tenant-estimated:10", "settled",
         actual_units=20, usage_source="estimated",
     )
-    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
-        current["mintora_authenticated"] = True
-        current["tenant_id"] = "legacy"
-        current["tenant_user_id"] = "platform-gm"
-        current["tenant_token_version"] = 0
-        current["tenant_role"] = "superadmin"
-        current["mintora_csrf"] = "wallet-test-csrf"
+    headers = set_platform_admin_session(api_client, mintora_app, "wallet-test-csrf")
 
     before = tenant_wallet_balance(wallet_db, "tenant-recon")["balance_units"]
     response = api_client.get(
         "/api/wallet/admin/reconciliation",
-        headers={"Host": "127.0.0.1"},
+        headers=headers,
     )
     assert response.status_code == 200
     row = next(item for item in response.get_json()["rows"] if item["tenant_id"] == "tenant-recon")

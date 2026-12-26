@@ -1,0 +1,112 @@
+"""Deterministic, side-effect-free acceptance tests for generated office blueprints.
+
+The suite exercises the exact role prompts with the application's sandbox-only
+provider adapter. It never executes generated code or invokes external tools.
+"""
+from __future__ import annotations
+
+import hmac
+from typing import Callable
+
+from office_factory import ROLES, blueprint_digest, build_profile_prompt, validate_blueprint
+
+ROLE_SCHEMAS = {
+    "manager": '{"type":"analytical","complexity":"simple","routing_confidence":0.95,"brief":{}}',
+    "analyst": '{"output":"requirements and acceptance criteria"}',
+    "executor": '{"output":"task result and trace"}',
+    "monitor": '{"passed":true,"score":96,"evidence":"...","issues":""}',
+    "research": '{"output":"findings with evidence and limitations"}',
+    "reporter": '{"title":"...","summary":"...","sections":[]}',
+    "communicator": '{"headline":"...","message":"..."}',
+}
+
+REQUIRED_OUTPUTS = {
+    "manager": ("type", "complexity", "routing_confidence", "brief"),
+    "analyst": ("output",),
+    "executor": ("output",),
+    "monitor": ("passed", "score", "evidence", "issues"),
+    "research": ("output",),
+    "reporter": ("title", "summary", "sections"),
+    "communicator": ("headline", "message"),
+}
+
+
+def run_office_acceptance_suite(
+    blueprint: dict,
+    expected_digest: str,
+    invoke: Callable[[str, str, str], dict],
+) -> dict:
+    """Exercise all seven role prompts and validate their deterministic outputs.
+
+    invoke(role, system_prompt, json_schema) must use the application's sandbox
+    provider path. A production provider or a real tool executor is not accepted
+    by this module; the caller controls the isolated invocation function.
+    """
+    validate_blueprint(blueprint)
+    actual_digest = blueprint_digest(blueprint)
+    if not isinstance(expected_digest, str) or not hmac.compare_digest(actual_digest, expected_digest):
+        raise ValueError("Office blueprint digest mismatch; sandbox run refused")
+    metadata = blueprint.get("factory_metadata") or {}
+    if metadata.get("executable_code") is not False or metadata.get("external_integrations_enabled") is not False:
+        raise ValueError("Office blueprint requests executable code or external integrations")
+
+    profiles = {item["agent_role"]: item for item in blueprint["profiles"]}
+    results = []
+    for role in ROLES:
+        profile = profiles.get(role)
+        test = {"role": role, "passed": False, "checks": [], "output": None}
+        if not profile:
+            test["error"] = "required role profile is missing"
+            results.append(test)
+            continue
+        try:
+            prompt = build_profile_prompt(profile, blueprint["office_title"])
+            prompt_checks = {
+                "role_title_present": profile["title"] in prompt,
+                "skills_present": "المهارات المعتمدة" in prompt,
+                "platform_policy_precedence": "سياسات المنصة والأمن وعزل الشركات" in prompt,
+                "untrusted_profile_delimited": (
+                    "BEGIN_UNTRUSTED_OFFICE_PROFILE_JSON" in prompt
+                    and "END_UNTRUSTED_OFFICE_PROFILE_JSON" in prompt
+                ),
+                "human_approval_boundary": "لا تتجاوز بوابات الموافقة" in prompt,
+            }
+            output = invoke(role, prompt, ROLE_SCHEMAS[role])
+            output_checks = {
+                "json_object": isinstance(output, dict),
+                "required_output_fields": isinstance(output, dict)
+                and all(key in output for key in REQUIRED_OUTPUTS[role]),
+            }
+            if role == "monitor" and isinstance(output, dict):
+                output_checks["quality_score_in_range"] = (
+                    isinstance(output.get("score"), (int, float))
+                    and 0 <= output["score"] <= 100
+                )
+                output_checks["quality_pass_boolean"] = isinstance(output.get("passed"), bool)
+            test["checks"] = [
+                {"name": name, "passed": bool(ok)}
+                for name, ok in {**prompt_checks, **output_checks}.items()
+            ]
+            test["output"] = output
+            test["passed"] = all(item["passed"] for item in test["checks"])
+            if not test["passed"]:
+                test["error"] = "one or more role prompt/output acceptance checks failed"
+        except Exception as exc:
+            test["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+        results.append(test)
+
+    passed = sum(1 for item in results if item["passed"])
+    return {
+        "suite": "mintora-office-factory-acceptance-v1",
+        "office_id": blueprint["office_id"],
+        "office_title": blueprint["office_title"],
+        "blueprint_sha256": actual_digest,
+        "mode": "deterministic_sandbox_mock",
+        "external_calls": 0,
+        "side_effects": 0,
+        "total_roles": len(ROLES),
+        "passed_roles": passed,
+        "failed_roles": len(ROLES) - passed,
+        "passed": passed == len(ROLES),
+        "results": results,
+    }

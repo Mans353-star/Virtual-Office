@@ -30,8 +30,10 @@ The separate benchmark is intentionally opt-in and does not run during ordinary 
 The expected JSON values are the deterministic sandbox golden baseline. The evaluator checks required fields directly; it does not ask another model to judge the result. This measures structured correctness on a small controlled set, not general intelligence or broad office quality.
 
 ### Hard limits
-- Exactly three sequential calls per selected provider/model.
+- Exactly three sequential calls per selected provider/model when all calls return attributable native usage.
 - One call per case, no retries and no parallel calls.
+- Stop immediately after the first provider error or missing/malformed/mismatched native usage metadata; never continue spending when the prior request cannot be attributed. The report records actual calls, planned calls, suite completeness, and stop reason.
+- Duplicate provider names in `MINTORA_LIVE_PROVIDERS` are rejected before any paid request so configuration cannot accidentally multiply the planned call count.
 - Maximum 128 output tokens per call.
 - Synthetic data only; no customer prompts, attachments, tenant records, or production wallet path.
 - The report contains model/provider IDs, per-case field checks, latency, provider-native input/output units, request IDs, and aggregate quality score. It does not record credentials. In benchmark mode, the OpenAI and Anthropic SDK retries are disabled, Gemini is configured for one SDK attempt, and the OpenRouter/OmniRoute adapters make a single direct HTTP attempt. The benchmark uses deterministic sampling settings where supported.

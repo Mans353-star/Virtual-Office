@@ -74,6 +74,8 @@ function applyRoleUi(){
   if(usageButton) usageButton.classList.toggle("hidden", !isPlatformAdmin());
   const platformAdminButton = $("platformAdminNav");
   if(platformAdminButton) platformAdminButton.classList.toggle("hidden", !isPlatformAdmin());
+  const rbacPendingPanel = $("rbacPendingReviewPanel");
+  if(rbacPendingPanel) rbacPendingPanel.classList.toggle("hidden", !isPlatformAdmin());
   const reviewsButton = document.querySelector("[data-page='reviews']");
   if(reviewsButton) reviewsButton.classList.toggle("hidden", !admin);
   const hrButton = document.querySelector("[data-page='hr']");
@@ -1360,6 +1362,7 @@ $("resultsGrid").addEventListener("click", async e => {
     if(action === "local"){
       notify("تم حفظ النتيجة محلياً داخل مساحة العميل.");
       await loadAll();
+      await loadRbacPendingUsers();
     }else{
       notify(action === "google_drive" ? "تمت مزامنة النتيجة مع Google Drive." : "تمت أرشفة النتيجة في Google Cloud Storage.");
     }
@@ -1976,6 +1979,7 @@ $("loginForm").addEventListener("submit", async e => {
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     await loadAll();
+    await loadRbacPendingUsers();
   }catch(err){ notify(err.message); }
   finally{ if(button) button.disabled = false; }
 });
@@ -2025,6 +2029,71 @@ $("resetForm")?.addEventListener("submit", async e => {
   finally{ if(button) button.disabled = false; }
 });
 
+async function loadRbacPendingUsers(){
+  const panel = $("rbacPendingUsers");
+  if(!panel || !isPlatformAdmin()) return;
+  try{
+    const data = await api("/api/v2/admin/users");
+    const users = data.users || [];
+    panel.innerHTML = users.map(user => {
+      const locations = (user.locations || []).map(item =>
+        '<option value="' + esc(item.id) + '">' + esc(item.name) + '</option>'
+      ).join("");
+      const departments = (user.departments || []).map(item =>
+        '<option value="' + esc(item.id) + '" data-location-id="' + esc(item.location_id) + '">' + esc(item.name) + '</option>'
+      ).join("");
+      return '<article class="dcard mt-10" data-rbac-pending-user="' + esc(user.id) + '" data-org-id="' + esc(user.organization_id) + '">' +
+        '<div class="pct">' + esc(user.organization_name) + ' · ' + esc(user.created_at) + '</div>' +
+        '<h4>' + esc(user.display_name) + '</h4><p dir="ltr">' + esc(user.email) + '</p>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label>الدور المطلوب</label><select data-rbac-role>' +
+            '<option value="organization_admin">مدير المؤسسة</option>' +
+            '<option value="location_manager">مدير فرع</option>' +
+            '<option value="client_worker">عميل / عامل</option>' +
+          '</select></div>' +
+          '<div class="field"><label>الفرع (للمدير والعامل)</label><select data-rbac-location><option value="">اختر الفرع</option>' + locations + '</select></div>' +
+          '<div class="field"><label>القسم (للعامل فقط)</label><select data-rbac-department><option value="">اختر القسم</option>' + departments + '</select></div>' +
+        '</div><div class="actions mt-8"><button class="primary" type="button" data-rbac-approve="' + esc(user.id) + '">اعتماد وتفعيل الحساب</button></div>' +
+      '</article>';
+    }).join("") || '<div class="empty">لا توجد طلبات تسجيل معلقة.</div>';
+  }catch(error){ panel.textContent = error.message; }
+}
+$("rbacPendingRefreshBtn")?.addEventListener("click", loadRbacPendingUsers);
+$("rbacPendingUsers")?.addEventListener("change", event => {
+  const card = event.target.closest("[data-rbac-pending-user]");
+  if(!card || !event.target.matches("[data-rbac-location]")) return;
+  const selected = event.target.value;
+  const department = card.querySelector("[data-rbac-department]");
+  Array.from(department.options).forEach(option => {
+    if(option.value) option.hidden = option.dataset.locationId !== selected;
+  });
+  if(department.selectedOptions[0]?.hidden) department.value = "";
+});
+$("rbacPendingUsers")?.addEventListener("click", async event => {
+  const button = event.target.closest("[data-rbac-approve]");
+  if(!button) return;
+  const card = button.closest("[data-rbac-pending-user]");
+  const role = card.querySelector("[data-rbac-role]").value;
+  const location = card.querySelector("[data-rbac-location]").value;
+  const department = card.querySelector("[data-rbac-department]").value;
+  const payload = {
+    role_key: role,
+    organization_id: card.dataset.orgId,
+    location_id: role === "organization_admin" ? null : location,
+    department_id: role === "client_worker" ? department : null
+  };
+  if(role !== "organization_admin" && !location){ notify("اختر الفرع أولاً."); return; }
+  if(role === "client_worker" && !department){ notify("اختر القسم أولاً."); return; }
+  button.disabled = true;
+  try{
+    await api("/api/v2/admin/users/" + encodeURIComponent(button.dataset.rbacApprove) + "/approve", {
+      method:"POST", body:JSON.stringify(payload)
+    });
+    notify("تم اعتماد الحساب وتفعيل الدور والنطاق المحددين.");
+    await loadRbacPendingUsers();
+  }catch(error){ notify(error.message); }
+  finally{ button.disabled = false; }
+});
 $("refreshApprovalsBtn").addEventListener("click", loadApprovals);
 $("approvalCenterRefreshBtn")?.addEventListener("click", loadApprovalCenter);
 $("brainRefreshBtn")?.addEventListener("click", loadCompanyBrain);

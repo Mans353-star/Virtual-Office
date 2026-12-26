@@ -362,6 +362,8 @@ def test_platform_admin_can_migrate_legacy_identity_to_explicit_rbac_scope(auth_
     import mintora_tenants
     import mintora_rbac as rbac
 
+    client = auth_app.test_client()
+    assert register(client, email="bootstrap@example.test").status_code == 202
     legacy = mintora_tenants.provision_tenant(
         auth_app.config["TEST_LEGACY_REGISTRY"],
         str(__import__("pathlib").Path(auth_app.config["TEST_LEGACY_REGISTRY"]).parent / "legacy-tenants"),
@@ -375,7 +377,6 @@ def test_platform_admin_can_migrate_legacy_identity_to_explicit_rbac_scope(auth_
         auth_app.config["TEST_RBAC_DB"], org_id, location_id,
         "Migrated Department", "migrated-department",
     )
-    client = auth_app.test_client()
     login = client.post("/api/v2/auth/login", json={
         "email": "root@example.test", "password": "Platform-Admin-Password-2026!",
     })

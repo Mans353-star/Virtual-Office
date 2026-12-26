@@ -67,7 +67,10 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
                     issue = "stale_reservation" if age > stale_minutes*60 else "reservation_pending"
                     exceptions.append({"type":issue,"usage_event_id":event_id,"tenant_id":pending_row["tenant_id"]})
                 elif pending_row["state"] == "settled":
-                    exceptions.append({"type":"wallet_reservation_without_provider_event","usage_event_id":event_id,"tenant_id":pending_row["tenant_id"]})
+                    issue_type = ("estimated_wallet_reservation_without_provider_event"
+                                  if pending_row.get("usage_source") == "estimated"
+                                  else "wallet_reservation_without_provider_event")
+                    exceptions.append({"type":issue_type,"usage_event_id":event_id,"tenant_id":pending_row["tenant_id"]})
             continue
         w, u = ws[0], us[0]
         issues = []
@@ -109,8 +112,10 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
     # Unlinked legacy reservations are explicit exceptions, never silently MATCH.
     for row in wallet_rows:
         if not row.get("usage_event_id") and row["state"] in ("pending","submitted","settled"):
-            exceptions.append({"type":"legacy_wallet_reservation_without_usage_event_id",
-                               "tenant_id":row["tenant_id"],"task_id":row["task_id"]})
+            issue_type = ("legacy_estimated_wallet_reservation_without_usage_event_id"
+                          if row.get("usage_source") == "estimated"
+                          else "legacy_wallet_reservation_without_usage_event_id")
+            exceptions.append({"type":issue_type,"tenant_id":row["tenant_id"],"task_id":row["task_id"]})
     incomplete_types = ("unpriced_provider_usage","wallet_reservation_without_provider_event",
                         "provider_event_without_wallet_reservation",
                         "legacy_wallet_reservation_without_usage_event_id")

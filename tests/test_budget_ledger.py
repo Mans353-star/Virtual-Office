@@ -86,3 +86,14 @@ def test_missing_tenant_policy_fails_closed_instead_of_becoming_unlimited(tmp_pa
         reserve_budget(path, "tenant-unconfigured", "event-no-policy", 1)
     assert exc.value.code == "BLOCKED_BUDGET_POLICY"
 
+
+def test_released_budget_event_id_cannot_be_reused(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    reserve_budget(path, "tenant-a", "event-released", 25,
+                   default_daily=100, default_monthly=100)
+    assert transition_budget_reservation(path, "event-released", "released")
+    with pytest.raises(BudgetBlocked) as exc:
+        reserve_budget(path, "tenant-a", "event-released", 25,
+                       default_daily=100, default_monthly=100)
+    assert exc.value.code == "BLOCKED_BUDGET_POLICY"
+

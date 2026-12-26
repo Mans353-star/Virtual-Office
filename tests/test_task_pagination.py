@@ -1,3 +1,5 @@
+from flask import session
+
 import app as mintora_app
 
 
@@ -19,6 +21,8 @@ def test_task_list_returns_descending_keyset_pages(tmp_path, monkeypatch):
     _seed_tasks(db_path, 5)
 
     with mintora_app.app.test_request_context("/api/tasks?limit=2"):
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
         first = mintora_app.list_tasks().get_json()
     assert [item["id"] for item in first["tasks"]] == [5, 4]
     assert first["has_more"] is True
@@ -28,6 +32,8 @@ def test_task_list_returns_descending_keyset_pages(tmp_path, monkeypatch):
     with mintora_app.app.test_request_context(
         f"/api/tasks?limit=2&before_id={first['next_cursor']}"
     ):
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
         second = mintora_app.list_tasks().get_json()
     assert [item["id"] for item in second["tasks"]] == [3, 2]
     assert second["has_more"] is True
@@ -36,6 +42,8 @@ def test_task_list_returns_descending_keyset_pages(tmp_path, monkeypatch):
     with mintora_app.app.test_request_context(
         f"/api/tasks?limit=2&before_id={second['next_cursor']}"
     ):
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
         third = mintora_app.list_tasks().get_json()
     assert [item["id"] for item in third["tasks"]] == [1]
     assert third["has_more"] is False
@@ -48,10 +56,14 @@ def test_task_list_rejects_non_positive_cursor_and_caps_page_size(tmp_path, monk
     _seed_tasks(db_path, 3)
 
     with mintora_app.app.test_request_context("/api/tasks?before_id=0"):
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
         _response, status = mintora_app.list_tasks()
     assert status == 400
 
     with mintora_app.app.test_request_context("/api/tasks?limit=10000"):
+        session["tenant_id"] = "legacy"
+        session["tenant_role"] = "superadmin"
         data = mintora_app.list_tasks().get_json()
     assert data["limit"] == 100
     assert len(data["tasks"]) == 3

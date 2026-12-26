@@ -18,7 +18,7 @@
 الملف `deploy/nginx-mintora.conf.example` نموذج Nginx يحتاج استبدال اسم النطاق ومسارات الشهادات قبل التفعيل.
 
 متطلبات النشر:
-1. شغّل WSGI/Gunicorn على `127.0.0.1:8000` فقط. لا تفتح منفذ التطبيق للإنترنت.
+1. ثبّت الاعتماديات من `requirements.txt`، ثم استخدم `deploy/gunicorn.conf.py` مع وحدة `deploy/mintora-web.service` لتشغيل WSGI/Gunicorn على `127.0.0.1:8000` فقط. لا تفتح منفذ التطبيق للإنترنت.
 2. اجعل Nginx هو نقطة الدخول العامة الوحيدة، مع شهادة صالحة وتجديد آلي للشهادة.
 3. اضبط `MINTORA_ENV=production` و`MINTORA_COOKIE_SECURE=true`.
 4. اضبط `MINTORA_ALLOWED_HOSTS` على اسم النطاق الفعلي فقط، مثل `mintora.example.com`.
@@ -40,7 +40,8 @@ Nginx النموذجي يفعّل TLS 1.2/1.3، ويعيد توجيه HTTP إل�
 - الاستعادة إلى مجلد Staging جديد فقط؛ أداة الاستعادة لا تستبدل قاعدة الإنتاج.
 
 ### جدولة النسخ
-يوجد نموذجان systemd:
+توجد وحدات systemd التالية:
+- `deploy/mintora-web.service` لتشغيل التطبيق خلف Nginx.
 - `deploy/mintora-backup.service`
 - `deploy/mintora-backup.timer`
 

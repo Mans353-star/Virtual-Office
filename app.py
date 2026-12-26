@@ -97,11 +97,16 @@ from company_brain_ingestion import (
 
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
 SANDBOX_MODE = bool(SANDBOX_ROOT)
+STAGING_MOCK_MODE = (
+    os.environ.get("MINTORA_ENV", "").strip().lower() == "staging"
+    and os.environ.get("MINTORA_DISABLE_EXTERNAL_INTEGRATIONS", "").strip().lower()
+    in ("1", "true", "yes", "on")
+)
 
 
 def _openrouter_catalog():
-    """Never access a live provider catalog from the disposable sandbox."""
-    if SANDBOX_MODE:
+    """Never access a live provider catalog from a mock-only sandbox or staging runtime."""
+    if SANDBOX_MODE or STAGING_MOCK_MODE:
         return [{
             "provider": "openrouter",
             "model": "sandbox-mock-v1",
@@ -2014,6 +2019,8 @@ def record_agent_handoff(conn, task_id, run_id, handoff_key, from_role, to_role)
 
 
 def get_key(in_code, env_name):
+    if STAGING_MOCK_MODE:
+        return ""
     return (in_code or "").strip() or os.environ.get(env_name, "").strip()
 
 

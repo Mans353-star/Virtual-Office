@@ -203,11 +203,11 @@ def reserve_budget(path, tenant_id, usage_event_id, units, *, task_id=None,
         active = ("pending","submitted","settled","review")
         marks = ",".join("?" for _ in active)
         daily_used = int(conn.execute(
-            f"SELECT COALESCE(SUM(CASE WHEN state='settled' THEN COALESCE(actual_units,reserved_units) ELSE reserved_units END),0) FROM budget_reservations WHERE tenant_id=? AND budget_day=? AND state IN ({marks})",
+            f"SELECT COALESCE(SUM(CASE WHEN state IN ('settled','review') THEN COALESCE(actual_units,reserved_units) ELSE reserved_units END),0) FROM budget_reservations WHERE tenant_id=? AND budget_day=? AND state IN ({marks})",
             (tenant,day,*active),
         ).fetchone()[0] or 0)
         monthly_used = int(conn.execute(
-            f"SELECT COALESCE(SUM(CASE WHEN state='settled' THEN COALESCE(actual_units,reserved_units) ELSE reserved_units END),0) FROM budget_reservations WHERE tenant_id=? AND budget_month=? AND state IN ({marks})",
+            f"SELECT COALESCE(SUM(CASE WHEN state IN ('settled','review') THEN COALESCE(actual_units,reserved_units) ELSE reserved_units END),0) FROM budget_reservations WHERE tenant_id=? AND budget_month=? AND state IN ({marks})",
             (tenant,month,*active),
         ).fetchone()[0] or 0)
         if not unlimited and daily_used + units > daily:

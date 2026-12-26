@@ -60,7 +60,13 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             exceptions.append({"type":"provider_event_without_wallet_reservation","usage_event_id":event_id})
             continue
         if not us:
-            exceptions.append({"type":"wallet_reservation_without_provider_event","usage_event_id":event_id})
+            for pending_row in ws:
+                if pending_row["state"] in ("pending","submitted"):
+                    age = (datetime.now(timezone.utc) - datetime.fromisoformat(pending_row["created_at"].replace("Z","+00:00"))).total_seconds()
+                    issue = "stale_reservation" if age > stale_minutes*60 else "reservation_pending"
+                    exceptions.append({"type":issue,"usage_event_id":event_id})
+                elif pending_row["state"] == "settled":
+                    exceptions.append({"type":"wallet_reservation_without_provider_event","usage_event_id":event_id})
             continue
         w, u = ws[0], us[0]
         issues = []

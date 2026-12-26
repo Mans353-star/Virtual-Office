@@ -1998,6 +1998,10 @@ def get_key(in_code, env_name):
     return (in_code or "").strip() or os.environ.get(env_name, "").strip()
 
 
+def _live_model_benchmark_mode():
+    return os.environ.get("MINTORA_LIVE_BENCHMARK", "").strip().lower() == "true"
+
+
 def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
     if files:
         raise AIError("قراءة الملفات (pdf/صور/صوت/فيديو) متاحة مع Gemini بس. غيّر موديل المكتب لـ Gemini.")
@@ -2008,7 +2012,10 @@ def ask_openai(system, user, model=None, files=None, max_output_tokens=2000):
         from openai import OpenAI
     except ImportError:
         raise AIError("مكتبة openai مش منزّلة. اكتب: pip install openai")
-    client = OpenAI(api_key=key)
+    client_options = {"api_key": key}
+    if _live_model_benchmark_mode():
+        client_options["max_retries"] = 0
+    client = OpenAI(**client_options)
     resp = client.chat.completions.create(
         model=model or OPENAI_MODEL,
         messages=[
@@ -2041,13 +2048,19 @@ def ask_claude(system, user, model=None, files=None, max_output_tokens=2000):
         import anthropic
     except ImportError:
         raise AIError("مكتبة anthropic مش منزّلة. اكتب: pip install anthropic")
-    client = anthropic.Anthropic(api_key=key)
-    resp = client.messages.create(
-        model=model or CLAUDE_MODEL,
-        max_tokens=max_output_tokens,
-        system=system,
-        messages=[{"role": "user", "content": user}],
-    )
+    client_options = {"api_key": key}
+    if _live_model_benchmark_mode():
+        client_options["max_retries"] = 0
+    client = anthropic.Anthropic(**client_options)
+    message_options = {
+        "model": model or CLAUDE_MODEL,
+        "max_tokens": max_output_tokens,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    }
+    if _live_model_benchmark_mode():
+        message_options["temperature"] = 0
+    resp = client.messages.create(**message_options)
     usage = getattr(resp, "usage", None)
     if usage is not None:
         base_input = int(getattr(usage, "input_tokens", 0) or 0)
@@ -2072,15 +2085,23 @@ def ask_gemini(system, user, model=None, files=None, max_output_tokens=2000):
         from google.genai import types
     except ImportError:
         raise AIError("مكتبة جيميناي مش منزّلة. اكتب: pip install google-genai")
-    client = genai.Client(api_key=key)
+    client_options = {"api_key": key}
+    if _live_model_benchmark_mode():
+        client_options["http_options"] = types.HttpOptions(
+            retry_options=types.HttpRetryOptions(attempts=1)
+        )
+    client = genai.Client(**client_options)
+    generation_options = {
+        "system_instruction": system,
+        "response_mime_type": "application/json",
+        "max_output_tokens": max_output_tokens,
+    }
+    if _live_model_benchmark_mode():
+        generation_options["temperature"] = 0
     resp = client.models.generate_content(
         model=model or GEMINI_MODEL,
         contents=(gemini_parts(client, types, files) + [user]) if files else user,
-        config=types.GenerateContentConfig(
-            system_instruction=system,
-            response_mime_type="application/json",
-            max_output_tokens=max_output_tokens,
-        ),
+        config=types.GenerateContentConfig(**generation_options),
     )
     usage = getattr(resp, "usage_metadata", None)
     if usage is not None:

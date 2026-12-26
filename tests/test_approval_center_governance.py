@@ -21,7 +21,8 @@ def api(tmp_path):
     wallet = tmp_path / "platform-wallet.sqlite3"
 
     def db_factory(path=None):
-        conn = sqlite3.connect(path or tmp_path / "legacy.sqlite3")
+        assert path is not None, "Company Brain approval records must never use a shared/default database"
+        conn = sqlite3.connect(path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         return conn

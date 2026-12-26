@@ -1,5 +1,7 @@
 import subprocess
 
+import pytest
+
 from upload_scanner import scan_uploaded_file
 
 
@@ -58,3 +60,15 @@ def test_scanner_timeout_fails_closed():
 def test_explicit_off_mode_is_visible_in_scan_status():
     result = scan_uploaded_file("/tmp/file.pdf", environ={"MINTORA_UPLOAD_SCAN_MODE": "off"})
     assert result == {"clean": True, "status": "disabled", "error": None}
+
+
+
+@pytest.mark.parametrize("mode", ["off", "optional"])
+def test_production_refuses_disabled_or_optional_malware_scanning(mode):
+    result = scan_uploaded_file(
+        "/tmp/file.pdf",
+        environ={"MINTORA_ENV": "production", "MINTORA_UPLOAD_SCAN_MODE": mode},
+        which=lambda _name: None,
+    )
+    assert result["clean"] is False
+    assert result["status"] == "configuration_error"

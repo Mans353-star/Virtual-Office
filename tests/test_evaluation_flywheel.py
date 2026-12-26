@@ -198,7 +198,8 @@ def test_member_cannot_approve_pending_institutional_lesson(secured_client):
     denied = client.post(
         f"/api/learning/lessons/{lesson_id}/approve", json={}, headers=headers,
     )
-    assert denied.status_code == 403
+    # A platform-admin session cannot be downgraded into a tenant-member session.
+    assert denied.status_code == 401
 
 
 @pytest.mark.parametrize("payload", [

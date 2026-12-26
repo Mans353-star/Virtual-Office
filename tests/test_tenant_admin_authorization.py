@@ -458,6 +458,31 @@ def test_office_factory_draft_requires_approval_and_binds_custom_profiles(api_cl
             )
 
 
+def test_office_factory_approval_is_blocked_until_sandbox_acceptance(api_client):
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_id": "approval_requires_sandbox",
+            "office_title": "مكتب اعتماد مشروط",
+            "purpose": "اختبار اشتراط تقرير Sandbox.",
+            "task_types": ["تحليل", "تنفيذ", "مراجعة"],
+            "boundaries": ["لا اتصالات خارجية."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    draft_id = created.get_json()["draft_id"]
+    response = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/approve",
+        json={"confirm": True},
+        headers=headers,
+    )
+    assert response.status_code == 409
+    assert "Sandbox" in response.get_json()["error"]
+
+
 def test_office_factory_rejects_tampered_blueprint_before_approval(api_client):
     set_role(api_client, "owner")
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}

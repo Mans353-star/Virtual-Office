@@ -6184,6 +6184,15 @@ def export_office(office_id):
 
 
 # ===================== سجل التشغيل =====================
+def _public_task_log_event(row):
+    item = dict(row)
+    if item.get("event") == "tool_run":
+        item["detail"] = "تم تنفيذ إجراء مساعد على مرفق المهمة."
+    elif item.get("event") == "tool_missing":
+        item["detail"] = "إحدى المساعدات التقنية غير متاحة حالياً."
+    return item
+
+
 @app.route("/api/log", methods=["GET"])
 def list_log():
     limit = min(request.args.get("limit", 300, type=int), 1000)
@@ -6195,7 +6204,7 @@ def list_log():
             rows = conn.execute(
                 "SELECT * FROM task_log WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit)
             ).fetchall()
-    return jsonify(events=[dict(r) for r in rows])
+    return jsonify(events=[_public_task_log_event(r) for r in rows])
 
 
 @app.route("/api/tasks/<int:task_id>/log", methods=["GET"])
@@ -6203,7 +6212,7 @@ def task_log(task_id):
     """مسار المهمة بالترتيب الزمني من وصولها لحد نشرها."""
     with db() as conn:
         rows = conn.execute("SELECT * FROM task_log WHERE task_id=? ORDER BY id ASC", (task_id,)).fetchall()
-    return jsonify(events=[dict(r) for r in rows])
+    return jsonify(events=[_public_task_log_event(r) for r in rows])
 
 
 # ===================== Evaluation Flywheel APIs =====================

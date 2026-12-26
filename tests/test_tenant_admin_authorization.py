@@ -496,3 +496,43 @@ def test_member_cannot_create_or_list_office_factory_drafts(api_client):
         headers=headers,
     )
     assert denied_create.status_code == 403
+
+
+def test_office_factory_drafts_are_isolated_between_tenants(api_client):
+    tenant_a = getattr(api_client, "_mintora_test_tenant")
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_id": "tenant_a_factory",
+            "office_title": "مصنع خاص بالشركة أ",
+            "purpose": "ملف مهارات خاص بالشركة أ.",
+            "task_types": ["مهمة أ"],
+            "boundaries": ["لا تشارك البيانات."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+
+    tenant_b = mintora_tenants.provision_tenant(
+        mintora_app.TENANT_REGISTRY_PATH,
+        mintora_app.TENANT_DATA_DIR,
+        "Factory Isolation Tenant B",
+        "factory-isolation-b@example.test",
+        "Factory-Isolation-Password-1",
+    )
+    mintora_app.init_db(tenant_b["db_path"])
+    with api_client.session_transaction(base_url="http://127.0.0.1") as current:
+        current["mintora_authenticated"] = True
+        current["mintora_csrf"] = "tenant-admin-csrf"
+        current["tenant_id"] = tenant_b["tenant_id"]
+        current["tenant_user_id"] = tenant_b["user_id"]
+        current["tenant_role"] = "owner"
+        current["tenant_token_version"] = 0
+        current["tenant_email"] = tenant_b["email"]
+        current["tenant_name"] = tenant_b["name"]
+    isolated = api_client.get("/api/office-factory/drafts", headers=headers)
+    assert isolated.status_code == 200
+    assert isolated.get_json()["drafts"] == []
+    assert tenant_a["tenant_id"] != tenant_b["tenant_id"]

@@ -7661,6 +7661,13 @@ def upload_files():
     os.makedirs(upload_dir, exist_ok=True)
     saved, errors = [], []
     files = request.files.getlist("files")
+    max_files = upload_limit_bytes("MINTORA_MAX_UPLOAD_FILES", 20)
+    if len(files) > max_files:
+        return jsonify(
+            error="عدد الملفات المرفوعة في الطلب الواحد تجاوز الحد المسموح.",
+            code="upload_file_count_exceeded",
+            max_files=max_files,
+        ), 413
     max_file_bytes = upload_limit_bytes("MINTORA_MAX_UPLOAD_FILE_BYTES", 500 * 1024 * 1024)
     max_total_bytes = upload_limit_bytes("MINTORA_MAX_UPLOAD_TOTAL_BYTES", 500 * 1024 * 1024)
     measured_sizes = []

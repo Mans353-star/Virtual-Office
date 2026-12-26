@@ -49,6 +49,23 @@ For every supported `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` operation, tests
 - denied-operation audit event and absence of data mutation;
 - read/list/export response does not leak records outside scope.
 
+## First migration slice — identity records (not yet closed)
+
+A first RBAC-native identity-management slice has been added under:
+
+- `GET /api/v2/scoped/users` and `GET /api/v2/scoped/users/<user_id>`: directory and direct-record reads resolve the target user's persisted organization/location/department and role from RBAC tables.
+- `POST /api/v2/scoped/users`: creates and approves a user only after validating the requested role/scope against the caller's reloaded principal.
+- `PATCH /api/v2/scoped/users/<user_id>`: changes an allowed target user's status and increments `token_version` to revoke existing sessions.
+- `DELETE /api/v2/scoped/users/<user_id>`: performs a deliberate soft-delete (status `disabled`) and increments `token_version`; user history and foreign-key references are preserved.
+
+Action policy in this slice:
+- Super Admin / Platform Admin can manage tenant identities across organizations.
+- Organization Admin can manage identities inside its organization, excluding the Super Admin identity.
+- Location Manager can create/manage Client / Worker identities inside its assigned location only.
+- Client / Worker can read its own identity record and cannot enumerate or mutate other users or create identities.
+
+This is an RBAC-native identity group slice, not a migration of the old `/api/account/*` or `/api/admin/tenants*` handlers. Those legacy handlers remain default-denied. Direct CRUD, foreign-ID, forged-scope, worker denial, audit, and token-revocation tests were added; the new CI run is the acceptance gate. The slice must not be marked complete until the exact latest commit passes both standard and isolated Docker CI.
+
 ## Current evidence and blockers
 
 - The legacy tenant identity schema is tenant-scoped and carries legacy role labels; it does not itself prove RBAC org/location/department ownership for every operational record.

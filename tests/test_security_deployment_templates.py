@@ -42,3 +42,18 @@ def test_security_runbook_marks_offsite_and_restore_drill_as_open_operational_ga
     assert "MINTORA_TRUSTED_PROXY_HOPS" in runbook
     assert "قواعد البيانات الحية ليست مشفرة" in runbook
     assert "MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY_NEXT" in runbook
+
+
+
+def test_gunicorn_and_systemd_web_service_are_loopback_only_and_hardened():
+    config = (ROOT / "deploy/gunicorn.conf.py").read_text(encoding="utf-8")
+    service = (ROOT / "deploy/mintora-web.service").read_text(encoding="utf-8")
+    requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert 'bind = "127.0.0.1:8000"' in config
+    assert 'forwarded_allow_ips = "127.0.0.1"' in config
+    assert 'secure_scheme_headers = {"X-FORWARDED-PROTO": "https"}' in config
+    assert "gunicorn>=23,<24" in requirements
+    assert "ExecStart=/opt/mintora/venv/bin/gunicorn" in service
+    assert "NoNewPrivileges=true" in service
+    assert "ProtectSystem=full" in service
+    assert "ReadWritePaths=/srv/mintora/data /srv/mintora/runtime" in service

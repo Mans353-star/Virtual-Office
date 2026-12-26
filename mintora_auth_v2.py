@@ -670,6 +670,192 @@ def approve_user(user_id: str):
     return jsonify(ok=True, user_id=user_id, status="active")
 
 
+
+def _user_management_allowed(principal: dict, target: dict | None = None) -> bool:
+    """Authorize identity-management actions against the persisted target user's RBAC scope."""
+    role = principal["role_key"]
+    if role == "super_admin":
+        return True
+    if role == "client_worker":
+        return False
+    if not target or target.get("organization_id") != principal.get("organization_id"):
+        return False
+    if role == "organization_admin":
+        return target.get("role_key") != "super_admin"
+    return (
+        role == "location_manager"
+        and target.get("location_id") == principal.get("location_id")
+        and target.get("role_key") == "client_worker"
+    )
+
+
+def _load_user_management_row(conn, user_id: str) -> dict | None:
+    row = conn.execute(
+        """SELECT u.id,u.email,u.display_name,u.status,u.organization_id,
+                  u.location_id,u.department_id,u.created_at,r.role_key
+           FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id
+           LEFT JOIN roles r ON r.id=ur.role_id WHERE u.id=?""",
+        (user_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+@auth_v2.route("/api/v2/scoped/users", methods=["GET", "POST"])
+def scoped_user_directory():
+    """First migrated functional group: identity records authorized by stored RBAC ownership."""
+    import json
+
+    principal = _request_scoped_principal()
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+
+    if request.method == "GET":
+        with rbac.connect(_db_path()) as conn:
+            rows = conn.execute(
+                """SELECT u.id,u.email,u.display_name,u.status,u.organization_id,
+                          u.location_id,u.department_id,u.created_at,r.role_key
+                   FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id
+                   LEFT JOIN roles r ON r.id=ur.role_id
+                   WHERE u.status IN ('pending','active','suspended','disabled')
+                   ORDER BY u.created_at DESC LIMIT 1000"""
+            ).fetchall()
+            users = [dict(row) for row in rows]
+        visible = [
+            row for row in users
+            if row["id"] == principal["id"] or _user_management_allowed(principal, row)
+        ]
+        rbac.record_audit(
+            _db_path(), event_type="authorization", action="user_directory_read",
+            resource_type="user_collection", actor_user_id=principal["id"],
+            outcome="success", organization_id=principal.get("organization_id"),
+            location_id=principal.get("location_id"), department_id=principal.get("department_id"),
+            details={"returned_count": len(visible)},
+            ip_address=request.remote_addr, request_id=request.headers.get("X-Request-ID", ""),
+        )
+        return jsonify(users=visible)
+
+    data = request.get_json(silent=True) or {}
+    role_key = str(data.get("role_key") or "")
+    organization_id = str(data.get("organization_id") or principal.get("organization_id") or "")
+    location_id = str(data.get("location_id") or "") or None
+    department_id = str(data.get("department_id") or "") or None
+
+    allowed_role = role_key in {"organization_admin", "location_manager", "client_worker"}
+    allowed_creator = principal["role_key"] == "super_admin" or (
+        principal["role_key"] == "organization_admin"
+        and organization_id == principal["organization_id"]
+    ) or (
+        principal["role_key"] == "location_manager"
+        and role_key == "client_worker"
+        and organization_id == principal["organization_id"]
+        and location_id == principal["location_id"]
+    )
+    if not allowed_role or not allowed_creator:
+        rbac.record_audit(
+            _db_path(), event_type="authorization", action="user_create_denied",
+            resource_type="user", actor_user_id=principal["id"], outcome="denied",
+            organization_id=principal.get("organization_id"),
+            location_id=principal.get("location_id"), department_id=principal.get("department_id"),
+            details={"requested_role": role_key, "requested_scope": {
+                "organization_id": organization_id, "location_id": location_id,
+                "department_id": department_id,
+            }},
+        )
+        return jsonify(error="غير مصرح بإنشاء مستخدم في هذا النطاق.", code="scope_forbidden"), 403
+
+    if role_key == "organization_admin" and (location_id or department_id):
+        return jsonify(error="مدير المؤسسة يحتاج نطاق المؤسسة فقط.", code="invalid_scope"), 400
+    if role_key == "location_manager" and (not location_id or department_id):
+        return jsonify(error="مدير الفرع يحتاج فرعاً واحداً فقط.", code="invalid_scope"), 400
+    if role_key == "client_worker" and (not location_id or not department_id):
+        return jsonify(error="العامل يحتاج فرعاً وقسماً محددين.", code="invalid_scope"), 400
+    try:
+        user_id = rbac.create_pending_user(
+            _db_path(), str(data.get("email") or ""),
+            str(data.get("display_name") or ""), str(data.get("password") or ""),
+            organization_id=organization_id,
+        )
+        approve_pending_user(
+            user_id, role_key=role_key, organization_id=organization_id,
+            location_id=location_id, department_id=department_id,
+            actor_admin_id=principal["id"],
+        )
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        return jsonify(error=str(exc), code="user_create_invalid"), 400
+
+    rbac.record_audit(
+        _db_path(), event_type="account", action="scoped_user_created",
+        resource_type="user", resource_id=user_id, actor_user_id=principal["id"],
+        outcome="success", organization_id=organization_id,
+        location_id=location_id, department_id=department_id,
+        details={"role_key": role_key},
+    )
+    return jsonify(ok=True, user_id=user_id, role_key=role_key,
+                   organization_id=organization_id, location_id=location_id,
+                   department_id=department_id, status="active"), 201
+
+
+@auth_v2.route("/api/v2/scoped/users/<user_id>", methods=["GET", "PATCH", "DELETE"])
+def scoped_user_detail(user_id: str):
+    principal = _request_scoped_principal()
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+
+    with rbac.connect(_db_path()) as conn:
+        target = _load_user_management_row(conn, user_id)
+        if not target:
+            return jsonify(error="المستخدم غير موجود.", code="not_found"), 404
+        is_self_read = request.method == "GET" and target["id"] == principal["id"]
+        allowed = is_self_read or _user_management_allowed(principal, target)
+        if not allowed:
+            rbac.record_audit(
+                _db_path(), event_type="authorization",
+                action=f"user_{request.method.lower()}_denied",
+                resource_type="user", resource_id=user_id,
+                actor_user_id=principal["id"], outcome="denied",
+                organization_id=principal.get("organization_id"),
+                location_id=principal.get("location_id"),
+                department_id=principal.get("department_id"),
+                details={"target_scope": {
+                    "organization_id": target["organization_id"],
+                    "location_id": target["location_id"],
+                    "department_id": target["department_id"],
+                    "role_key": target["role_key"],
+                }},
+            )
+            return jsonify(error="محاولة الوصول خارج النطاق المصرح به.", code="scope_forbidden"), 403
+
+        if request.method == "GET":
+            return jsonify(user=target)
+
+        if target["id"] == principal["id"]:
+            return jsonify(error="لا يمكن تعطيل حساب الجلسة الحالية.", code="self_change_forbidden"), 403
+
+        new_status = "disabled" if request.method == "DELETE" else str(
+            (request.get_json(silent=True) or {}).get("status") or ""
+        )
+        if new_status not in {"active", "suspended", "disabled"}:
+            return jsonify(error="حالة المستخدم غير صالحة.", code="invalid_status"), 400
+
+        stamp = _stamp()
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE users SET status=?,token_version=token_version+1,updated_at=? WHERE id=?",
+            (new_status, stamp, user_id),
+        )
+        conn.execute(
+            """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
+               resource_id,outcome,organization_id,location_id,department_id,details_json,created_at)
+               VALUES(?,'authorization',?,'user','success',?,?,?,?,?,?)""".replace(
+                   "'user','success'", "'user',?,'success'"
+               ),
+            (principal["id"], "user_disabled" if request.method == "DELETE" else "user_status_updated",
+             user_id, target["organization_id"], target["location_id"],
+             target["department_id"], json.dumps({"status": new_status}), stamp),
+        )
+    return jsonify(ok=True, user_id=user_id, status=new_status,
+                   sessions_revoked=True, deleted=request.method == "DELETE")
+
 def _legacy_registry_path() -> str | None:
     value = current_app.config.get("MINTORA_TENANT_REGISTRY_PATH")
     return str(value) if value else None

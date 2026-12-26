@@ -33,7 +33,7 @@ from wallet_ledger import (
     transition_wallet_reservation, record_platform_funding, create_topup_request,
     list_topup_requests, approve_topup_request, reject_topup_request,
     tenant_wallet_transactions, list_wallet_reservations, admin_release_wallet_reservation,
-    platform_wallet_balance, wallet_reconciliation_summary,
+    platform_wallet_balance, wallet_reconciliation_summary, tenant_wallet_credited_units,
 )
 from sandbox_runtime import seed_sandbox_workspace, sandbox_status
 from quality_evaluation import validate_detection_result, QualityDetectionError
@@ -2658,6 +2658,7 @@ def customer_wallet_summary():
 
     try:
         wallet_units = tenant_wallet_balance(WALLET_DB_PATH, tenant_id)
+        wallet_funded_units = tenant_wallet_credited_units(WALLET_DB_PATH, tenant_id)
         topups = list_topup_requests(
             WALLET_DB_PATH, tenant_id=tenant_id, limit=30,
         )
@@ -2731,6 +2732,7 @@ def customer_wallet_summary():
         topup_requests=topups,
         reservations=wallet_reservations,
         wallet_balance=wallet_units,
+        wallet_funded_units=wallet_funded_units,
         token_quota={
             "daily_limit": daily_limit,
             "reserved_or_submitted_today": used_tokens,
@@ -2755,9 +2757,11 @@ def customer_wallet_summary():
             "available_today": available_tokens,
             "unit": "tokens",
         },
+        wallet_balance_alert=wallet_office_review["wallet_balance_alert"],
         wallet_units_ledger={
             "enabled": True,
             **wallet_units,
+            "lifetime_customer_credited_units": wallet_funded_units,
             "enforced_before_provider_calls": _wallet_ledger_enforced_for_tenant(tenant_id),
         },
         topup_requests=topups,

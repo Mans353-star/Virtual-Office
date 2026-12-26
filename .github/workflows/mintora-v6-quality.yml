@@ -149,7 +149,7 @@ jobs:
               print("::warning::Free local benchmark skipped: local model digest does not match the configured verified pin.")
               sys.exit(0)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write("MINTORA_FREE_LOCAL_BENCHMARK=true\\n")
+              env_file.write("MINTORA_FREE_LOCAL_BENCHMARK=true\n")
           print("Verified local model digest. No provider API key or hosted inference endpoint is configured.")
           PY
       - name: Optional free local model benchmark against sandbox golden outputs

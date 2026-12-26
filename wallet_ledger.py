@@ -203,6 +203,22 @@ def tenant_wallet_balance(path, tenant_id):
         return {"balance_units": balance, "reserved_units": reserved, "available_units": max(0, balance - reserved)}
 
 
+def tenant_wallet_credited_units(path, tenant_id):
+    """Return all immutable customer-credit units ever posted to one tenant wallet."""
+    tenant = str(tenant_id or "").strip()
+    if not tenant or len(tenant) > 160:
+        raise ValueError("tenant_id is required")
+    init_wallet_ledger(path)
+    with _connect(path) as conn:
+        row = conn.execute(
+            """SELECT COALESCE(SUM(amount_units),0)
+               FROM wallet_transactions
+               WHERE tenant_id=? AND transaction_type='customer_credit'""",
+            (tenant,),
+        ).fetchone()
+        return int(row[0] or 0)
+
+
 def platform_wallet_balance(path):
     init_wallet_ledger(path)
     with _connect(path) as conn:

@@ -36,6 +36,7 @@
 - إضافة `MAX_CONTENT_LENGTH` افتراضيًا 512 MiB.
 - إضافة `MAX_FORM_PARTS` افتراضيًا 40.
 - إضافة `MAX_FORM_MEMORY_SIZE` افتراضيًا 1 MiB.
+- إزالة override متأخر في `app.py` كان يعيد تعيين `MAX_CONTENT_LENGTH` بعد تثبيت السياسة المركزية، وبذلك أصبحت حدود الطلب الموحدة هي المرجع الفعلي.
 - إضافة `MINTORA_MAX_UPLOAD_FILES` بحد افتراضي 20 ملفًا لكل طلب.
 - تم رفع الحد الأدنى لاعتماد Flask إلى `3.1.0` لضمان دعم حدود multipart المستخدمة.
 - تم توثيق حدود الطلب والرفع في `.env.example` و`.env.staging.example` دون إضافة أسرار.

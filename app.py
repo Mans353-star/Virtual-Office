@@ -6939,7 +6939,7 @@ def quote_image_generation():
         reserve_units = max(1, (estimated_units * 2))
         wallet = tenant_wallet_balance(WALLET_DB_PATH, tenant_id)
         if wallet["available_units"] < reserve_units:
-            return jsonify(error="رصيد وحدات Mintora غير كافٍ لتغطية تقدير الصورة والحجز الاحتياطي.", code="insufficient_wallet_balance",
+            return jsonify(error="رصيد وحدات Mintora غير كافٍ لتغطية تقدير الصورة والحجز الاحتياطي.", code="BLOCKED_INSUFFICIENT_BALANCE",
                            estimated_provider_cost_usd=str(provider_estimate), estimated_units=estimated_units,
                            required_reserve_units=reserve_units, available_units=wallet["available_units"]), 402
         with db() as conn:
@@ -7061,13 +7061,19 @@ def generate_image():
         claim = claim_approved_spend(approval["approval_id"])
         if not claim:
             transition_wallet_reservation(WALLET_DB_PATH, reservation_id, "released")
+            transition_budget_reservation(WALLET_DB_PATH, image_budget_reservation_id, "released")
             return jsonify(error="تعذر حجز موافقة المدير العام؛ قد تكون استُخدمت بالفعل."), 409
         execution_token = claim["execution_token"]
         if not transition_wallet_reservation(WALLET_DB_PATH, reservation_id, "submitted"):
+            transition_budget_reservation(WALLET_DB_PATH, image_budget_reservation_id, "released")
             return jsonify(error="تعذر تثبيت حجز المحفظة؛ لم نرسل طلب الصورة."), 409
         if not mark_spend_submitted(approval["approval_id"], execution_token):
+            transition_wallet_reservation(WALLET_DB_PATH, reservation_id, "released")
+            transition_budget_reservation(WALLET_DB_PATH, image_budget_reservation_id, "released")
             return jsonify(error="تعذر تثبيت موافقة الإنفاق؛ لم نرسل طلب الصورة."), 409
         if not transition_budget_reservation(WALLET_DB_PATH, image_budget_reservation_id, "submitted"):
+            transition_wallet_reservation(WALLET_DB_PATH, reservation_id, "released")
+            transition_budget_reservation(WALLET_DB_PATH, image_budget_reservation_id, "released")
             return jsonify(error="تعذر تثبيت حجز ميزانية الصورة؛ لم نرسل طلب الصورة."), 409
 
         from image_generation import generate_gemini_image, generate_openrouter_image
@@ -7138,6 +7144,14 @@ def generate_image():
             customer_cost_usd=str((actual_cost * Decimal("1.20")).quantize(Decimal("0.00000001"))),
             charged_units=actual_units, margin_percent=20,
         )
+    except BudgetBlocked as exc:
+        if image_budget_reservation_id:
+            transition_budget_reservation(
+                WALLET_DB_PATH, image_budget_reservation_id,
+                "review" if image_provider_called else "released",
+                actual_units=quote.get("reserve_units") if image_provider_called else None,
+            )
+        return jsonify(error=str(exc), code=exc.code), 409
     except WalletInsufficientBalance as exc:
         if image_budget_reservation_id:
             transition_budget_reservation(

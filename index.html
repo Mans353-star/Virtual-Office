@@ -15,24 +15,44 @@
       <h1 class="login-title">مرحباً بك في MINTORA</h1>
       <p class="hint">سجّل الدخول إلى مساحة العمل الخاصة بحسابك.</p>
       <form id="loginForm">
-        <div class="field"><label for="username">البريد الإلكتروني أو اسم مدير المنصة</label><input id="username" autocomplete="username" required></div>
+        <div class="field"><label for="username">البريد الإلكتروني</label><input id="username" type="email" autocomplete="username" required></div>
         <div class="field"><label for="password">كلمة المرور</label><input id="password" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="placeName">اسم المكان / المؤسسة</label><input id="placeName" autocomplete="organization" maxlength="160" placeholder="اتركه فارغاً لحساب إدارة المنصة" ></div>
         <button class="primary full-width" type="submit">تسجيل الدخول</button>
       </form>
+      <p class="hint"><button class="text-link" id="showForgot" type="button">نسيت كلمة المرور؟</button></p>
       <p class="hint register-intro-note">أول مرة تستخدم MINTORA؟ <button class="text-link" id="showRegister" type="button">سجل الآن — حساب جديد</button></p>
     </div>
     <div id="registerView" class="hidden">
       <h1 class="login-title">إنشاء حساب جديد</h1>
-      <p class="hint">أنشئ مساحة عمل مستقلة لشركتك وابدأ كمالك الحساب.</p>
+      <p class="hint">سجّل بياناتك واسم المؤسسة أو المكان. سيظل الحساب معلقاً حتى المراجعة والاعتماد.</p>
       <form id="registerForm">
-        <div class="field"><label for="registerName">اسم الشركة أو مساحة العمل</label><input id="registerName" minlength="2" maxlength="120" autocomplete="organization" required></div>
+        <div class="field"><label for="registerDisplayName">الاسم الكامل</label><input id="registerDisplayName" minlength="1" maxlength="160" autocomplete="name" required></div>
+        <div class="field"><label for="registerName">اسم المكان / المؤسسة</label><input id="registerName" minlength="2" maxlength="160" autocomplete="organization" required></div>
         <div class="field"><label for="registerEmail">البريد الإلكتروني</label><input id="registerEmail" type="email" maxlength="254" autocomplete="email" required></div>
-        <div class="field"><label for="registerPassword">كلمة المرور (12 حرفاً على الأقل)</label><input id="registerPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></div>
-        <div class="field"><label for="registerConfirm">تأكيد كلمة المرور</label><input id="registerConfirm" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></div>
-        <button class="primary full-width" type="submit">إنشاء الحساب</button>
+        <div class="field"><label for="registerPassword">كلمة المرور (16 حرفاً على الأقل)</label><input id="registerPassword" type="password" minlength="16" maxlength="256" autocomplete="new-password" required></div>
+        <div class="field"><label for="registerConfirm">تأكيد كلمة المرور</label><input id="registerConfirm" type="password" minlength="16" maxlength="256" autocomplete="new-password" required></div>
+        <button class="primary full-width" type="submit">إرسال طلب التسجيل</button>
       </form>
       <p class="hint register-intro-note">لديك حساب بالفعل؟ <button class="text-link" id="showLogin" type="button">تسجيل الدخول</button></p>
-      <p class="hint">هذا التسجيل مخصص لحسابات العملاء فقط، ولا ينشئ حساب مدير المنصة.</p>
+      <p class="hint">لن تحصل على صلاحيات تشغيلية قبل اعتماد الإدارة وتحديد الدور والنطاق.</p>
+    </div>
+    <div id="forgotView" class="hidden">
+      <h1 class="login-title">استعادة كلمة المرور</h1>
+      <form id="forgotForm">
+        <div class="field"><label for="forgotEmail">البريد الإلكتروني</label><input id="forgotEmail" type="email" autocomplete="email" required></div>
+        <div class="field"><label for="forgotPlaceName">اسم المكان / المؤسسة (اتركه فارغاً لحساب المنصة)</label><input id="forgotPlaceName" maxlength="160"></div>
+        <button class="primary full-width" type="submit">إرسال رابط الاستعادة</button>
+      </form>
+      <p class="hint"><button class="text-link" id="forgotBack" type="button">العودة لتسجيل الدخول</button></p>
+    </div>
+    <div id="resetView" class="hidden">
+      <h1 class="login-title">تعيين كلمة مرور جديدة</h1>
+      <form id="resetForm">
+        <div class="field"><label for="resetPassword">كلمة المرور الجديدة (16 حرفاً على الأقل)</label><input id="resetPassword" type="password" minlength="16" maxlength="256" required></div>
+        <div class="field"><label for="resetConfirm">تأكيد كلمة المرور</label><input id="resetConfirm" type="password" minlength="16" maxlength="256" required></div>
+        <button class="primary full-width" type="submit">حفظ كلمة المرور</button>
+      </form>
     </div>
   </div>
 </section>

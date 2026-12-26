@@ -2326,8 +2326,8 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                     budget_reservation_id = reserve_budget(
                         WALLET_DB_PATH, usage_tenant, usage_event_id, wallet_reserved_units,
                         task_id=task_id,
-                        default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 100000),
-                        default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 1000000),
+                        default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 0),
+                        default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 0),
                     )
                     reserve_wallet_units(
                         WALLET_DB_PATH, usage_tenant, wallet_reservation_id,
@@ -3224,8 +3224,8 @@ def wallet_admin_tenant_budget(tenant_id):
         try:
             policy = get_tenant_budget_policy(
                 WALLET_DB_PATH, tenant_id,
-                default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 100000),
-                default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 1000000),
+                default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 0),
+                default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 0),
             )
             return jsonify(policy=policy, read_only=True)
         except Exception:
@@ -7053,8 +7053,8 @@ def generate_image():
         image_budget_reservation_id = reserve_budget(
             WALLET_DB_PATH, tenant_id, image_usage_event_id, quote["reserve_units"],
             task_id=quote["task_id"],
-            default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 100000),
-            default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 1000000),
+            default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 0),
+            default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 0),
         )
         reserve_wallet_units(
             WALLET_DB_PATH, tenant_id, reservation_id, quote["reserve_units"],

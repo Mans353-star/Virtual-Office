@@ -96,6 +96,8 @@ from company_brain_ingestion import (
     init_ingestion_schema, stage_external_item, list_ingestion_items,
     promote_ingestion_item, reject_ingestion_item,
 )
+from approval_center_governance import create_approval_center_blueprint
+from company_access_policy import has_capability
 
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
 SANDBOX_MODE = bool(SANDBOX_ROOT)
@@ -827,6 +829,21 @@ app.register_blueprint(create_platform_usage_blueprint(
         and session.get("tenant_role") == "superadmin"
     ),
     tenant_names_loader=lambda: list_tenants(TENANT_REGISTRY_PATH),
+))
+app.register_blueprint(create_approval_center_blueprint(
+    db_factory=lambda path=None: db(path),
+    tenant_context=lambda path: tenant_db_context(path),
+    tenant_path_resolver=lambda tenant_id: resolve_tenant_db_path(
+        TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id,
+    ),
+    platform_admin_check=lambda: (
+        session.get("tenant_id") == "legacy"
+        and session.get("tenant_role") == "superadmin"
+        and bool(session.get("platform_admin_id"))
+    ),
+    wallet_db_path=lambda: WALLET_DB_PATH,
+    default_daily=lambda: _token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 0),
+    default_monthly=lambda: _token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 0),
 ))
 
 app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
@@ -3216,7 +3233,7 @@ def wallet_admin_reject_topup(request_id):
 
 
 
-@app.route("/api/wallet/admin/budgets/<tenant_id>", methods=["GET", "POST"])
+@app.route("/api/wallet/admin/budgets/<tenant_id>", methods=["GET"])
 def wallet_admin_tenant_budget(tenant_id):
     denied = _require_platform_wallet_admin()
     if denied:
@@ -6482,7 +6499,7 @@ def approve_institutional_lesson(lesson_id):
 def company_brain_list_entries():
     role = session.get("tenant_role")
     status = request.args.get("status", "approved")
-    if status != "approved" and role not in ("owner", "admin", "superadmin"):
+    if status != "approved" and not has_capability(role, "company_brain.review"):
         return jsonify(error="عرض السجلات غير المعتمدة متاح لمدير مساحة العميل فقط."), 403
     try:
         with db() as conn:
@@ -6497,6 +6514,8 @@ def company_brain_list_entries():
 
 @app.route("/api/company-brain/entries", methods=["POST"])
 def company_brain_create_entry():
+    if not has_capability(session.get("tenant_role"), "company_brain.submit"):
+        return jsonify(error="إضافة معلومات Company Brain غير متاحة لهذا الدور."), 403
     data = request.get_json(silent=True) or {}
     try:
         with db() as conn:
@@ -6514,7 +6533,7 @@ def company_brain_create_entry():
 @app.route("/api/company-brain/entries/<entry_id>/decision", methods=["POST"])
 def company_brain_decide_entry(entry_id):
     role = session.get("tenant_role")
-    if role not in ("owner", "admin", "superadmin"):
+    if not has_capability(role, "company_brain.review"):
         return jsonify(error="اعتماد معلومات Company Brain متاح لمالك الحساب أو مديره فقط."), 403
     data = request.get_json(silent=True) or {}
     decision = data.get("decision")
@@ -6537,7 +6556,7 @@ def company_brain_decide_entry(entry_id):
 
 @app.route("/api/company-brain/ingestion", methods=["GET"])
 def company_brain_ingestion_list():
-    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+    if not has_capability(session.get("tenant_role"), "company_brain.review"):
         return jsonify(error="مراجعة مصادر Company Brain متاحة لمالك الحساب أو مديره فقط."), 403
     try:
         with db() as conn:
@@ -6552,7 +6571,7 @@ def company_brain_ingestion_list():
 
 @app.route("/api/company-brain/ingestion", methods=["POST"])
 def company_brain_ingestion_stage():
-    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+    if not has_capability(session.get("tenant_role"), "company_brain.review"):
         return jsonify(error="إضافة مصادر خارجية متاحة لمالك الحساب أو مديره فقط."), 403
     data = request.get_json(silent=True) or {}
     try:
@@ -6573,7 +6592,7 @@ def company_brain_ingestion_stage():
 
 @app.route("/api/company-brain/ingestion/<item_id>/decision", methods=["POST"])
 def company_brain_ingestion_decision(item_id):
-    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+    if not has_capability(session.get("tenant_role"), "company_brain.review"):
         return jsonify(error="مراجعة مصادر Company Brain متاحة لمالك الحساب أو مديره فقط."), 403
     data = request.get_json(silent=True) or {}
     decision = data.get("decision")
@@ -6600,7 +6619,7 @@ def company_brain_ingestion_decision(item_id):
 
 @app.route("/api/approval-center/requests", methods=["GET"])
 def approval_center_list():
-    if session.get("tenant_role") not in ("owner", "admin", "superadmin"):
+    if not has_capability(session.get("tenant_role"), "company_brain.review"):
         return jsonify(error="مركز الاعتمادات متاح لمالك الحساب أو مديره فقط."), 403
     status = request.args.get("status", "pending")
     try:
@@ -6615,6 +6634,8 @@ def approval_center_list():
 
 @app.route("/api/approval-center/requests", methods=["POST"])
 def approval_center_create_request():
+    if not has_capability(session.get("tenant_role"), "approval.request"):
+        return jsonify(error="إنشاء طلب اعتماد غير متاح لهذا الدور."), 403
     data = request.get_json(silent=True) or {}
     try:
         with db() as conn:
@@ -6635,7 +6656,7 @@ def approval_center_create_request():
 @app.route("/api/approval-center/requests/<approval_id>/decision", methods=["POST"])
 def approval_center_decide_request(approval_id):
     role = session.get("tenant_role")
-    if role not in ("owner", "admin", "superadmin"):
+    if not has_capability(role, "company_brain.review"):
         return jsonify(error="قرار الاعتماد متاح لمالك الحساب أو مديره فقط."), 403
     data = request.get_json(silent=True) or {}
     decision = data.get("decision")
@@ -6660,7 +6681,7 @@ def approval_center_decide_request(approval_id):
 @app.route("/api/approval-center/requests/<approval_id>/execute", methods=["POST"])
 def approval_center_execute_request(approval_id):
     role = session.get("tenant_role")
-    if role not in ("owner", "admin", "superadmin"):
+    if not has_capability(role, "company_brain.review"):
         return jsonify(error="تنفيذ الإجراءات المعتمدة متاح لمالك الحساب أو مديره فقط."), 403
     data = request.get_json(silent=True) or {}
     expected_sha = str(data.get("action_sha256") or "")

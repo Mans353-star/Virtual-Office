@@ -24,6 +24,9 @@ STAGING_SECRET_KEYS = PROVIDER_KEYS + (
     "WHATSAPP_VERIFY_TOKEN",
     "PAYMENTS_SECRET_KEY",
     "PAYMENTS_WEBHOOK_SECRET",
+    "MINTORA_SANDBOX_MANAGER_PASSWORD",
+    "MINTORA_SANDBOX_HR_PASSWORD",
+    "MINTORA_SANDBOX_CLIENT_PASSWORD",
 )
 STAGING_PATH_KEYS = (
     "MINTORA_TENANT_DATA_DIR",
@@ -93,7 +96,7 @@ def validate_environment(values: dict, project_dir: Path = PROJECT_DIR):
             "1", "true", "yes", "on"
         }:
             errors.append("Staging requires MINTORA_DISABLE_EXTERNAL_INTEGRATIONS=1.")
-        for flag in ("WHATSAPP_ENABLED", "GOOGLE_DRIVE_ENABLED", "PAYMENTS_ENABLED"):
+        for flag in ("WHATSAPP_ENABLED", "GOOGLE_DRIVE_ENABLED", "PAYMENTS_ENABLED", "MINTORA_SANDBOX_MODE", "MINTORA_DEMO_MODE"):
             if str(values.get(flag) or "false").strip().lower() in {"1", "true", "yes", "on"}:
                 errors.append(f"Staging requires {flag}=false.")
     elif environment != "test" and not configured:
@@ -213,7 +216,7 @@ def main() -> int:
         "MINTORA_ENV", "MINTORA_ADMIN_PASSWORD_HASH", "MINTORA_SESSION_SECRET",
         "MINTORA_BACKUP_ENCRYPTION_KEY", "MINTORA_TASK_LEASE_SECONDS",
         "MINTORA_STAGING_ROOT", "MINTORA_DISABLE_EXTERNAL_INTEGRATIONS",
-        "WHATSAPP_ENABLED", "GOOGLE_DRIVE_ENABLED", "PAYMENTS_ENABLED",
+        "WHATSAPP_ENABLED", "GOOGLE_DRIVE_ENABLED", "PAYMENTS_ENABLED", "MINTORA_SANDBOX_MODE", "MINTORA_DEMO_MODE",
         *PROVIDER_KEYS, *STAGING_SECRET_KEYS, *STAGING_PATH_KEYS,
     }
     values = {

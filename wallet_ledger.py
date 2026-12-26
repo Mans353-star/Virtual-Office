@@ -498,6 +498,17 @@ def approve_topup_request(path, *, request_id, amount_units, idempotency_key, ac
             raise ValueError("topup request not found")
         if request["status"] == "approved":
             existing = request["transfer_transaction_id"]
+            transaction = conn.execute(
+                """SELECT amount_units,idempotency_key FROM wallet_transactions
+                   WHERE transaction_id=? AND transaction_type='customer_credit'""",
+                (str(existing),),
+            ).fetchone()
+            if (
+                transaction is None
+                or int(transaction["amount_units"]) != amount_units
+                or str(transaction["idempotency_key"]) != idempotency_key
+            ):
+                raise ValueError("approved top-up replay conflicts with the original amount or idempotency key")
             conn.commit()
             return existing
         if request["status"] != "pending":

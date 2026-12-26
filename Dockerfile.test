@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPYCACHEPREFIX=/tmp/pycache \
+    RUFF_CACHE_DIR=/tmp/ruff-cache \
+    COVERAGE_FILE=/tmp/.coverage
+
+WORKDIR /workspace
+
+# Install runtime and test tools at image-build time; no package installation
+# or source mutation is needed when the read-only test container starts.
+COPY requirements.txt requirements-dev.txt ./
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt \
+    && python -m pip install --no-cache-dir pytest-cov
+
+RUN groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid appuser --home-dir /home/appuser \
+       --create-home --shell /usr/sbin/nologin appuser \
+    && chown appuser:appuser /workspace
+
+USER appuser
+
+CMD ["/bin/sh", "-lc", "set -eu; python -m compileall -q -f -x '(^|/)(\\.git|\\.venv|node_modules)/' .; ruff check --config ruff.toml mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py tests; bandit -q -lll mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py; python -m pytest -q --cov=cloud_access --cov=media_proxy --cov=search_index --cov=office_reference_registry --cov=media_worker --cov=google_drive_adapter --cov=seed_demo_tenants --cov=platform_admin_store --cov=gmail_account_access --cov=gmail_oauth --cov=gmail_api --cov=agent_profile_registry --cov=office_factory --cov=office_sandbox --cov=storage_backend --cov=mintora_tenants --cov=sandbox_runtime --cov=supervisor_agent --cov=company_brain --cov=company_brain_ingestion --cov=wallet_ledger --cov=quality_evaluation --cov=model_benchmark --cov=wallet_office --cov=wallet_policy --cov=wallet_spend_approvals --cov=platform_token_pricing --cov=wallet_preflight --cov=mintora_auth_v2 --cov=mintora_rbac --cov=openrouter_catalog --cov=provider_adapters --cov=openrouter_quota --cov-report=term-missing --cov-fail-under=80"]

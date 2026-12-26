@@ -3,6 +3,9 @@ import zipfile
 
 from werkzeug.datastructures import FileStorage
 
+import app as mintora_app
+import mintora_security
+
 from mintora_security import (
     DOCX_MAX_ARCHIVE_ENTRIES,
     DOCX_MAX_MEMBER_BYTES,
@@ -65,3 +68,17 @@ def test_docx_rejects_oversized_uncompressed_member():
 def test_docx_rejects_extreme_compression_ratio():
     upload = _docx([("word/repetitive.xml", b"A" * (2 * 1024 * 1024))])
     assert "نسبة ضغط" in upload_content_problem(upload, "docx")
+
+
+def test_flask_multipart_parser_has_global_size_part_and_memory_limits():
+    assert mintora_app.app.config["MAX_CONTENT_LENGTH"] == mintora_security.MAX_REQUEST_BYTES
+    assert mintora_app.app.config["MAX_FORM_PARTS"] == mintora_security.MAX_FORM_PARTS
+    assert mintora_app.app.config["MAX_FORM_MEMORY_SIZE"] == mintora_security.MAX_FORM_MEMORY_SIZE
+    assert mintora_security.MAX_FORM_PARTS <= 100
+
+
+def test_invalid_or_nonpositive_security_limit_environment_values_fail_safe(monkeypatch):
+    monkeypatch.setenv("MINTORA_MAX_UPLOAD_FILES", "not-a-number")
+    assert mintora_security.upload_limit_bytes("MINTORA_MAX_UPLOAD_FILES", 20) == 20
+    monkeypatch.setenv("MINTORA_MAX_UPLOAD_FILES", "0")
+    assert mintora_security.upload_limit_bytes("MINTORA_MAX_UPLOAD_FILES", 20) == 20

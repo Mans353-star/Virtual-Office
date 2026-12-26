@@ -131,7 +131,10 @@ def tenant_db_context(db_path):
             allowed = {os.path.realpath(DB_PATH)}
             allowed.update(
                 os.path.realpath(path)
-                for path in active_tenant_db_paths(TENANT_REGISTRY_PATH, TENANT_DATA_DIR)
+                for tenant in list_tenants(TENANT_REGISTRY_PATH)
+                if (path := resolve_tenant_db_path(
+                    TENANT_REGISTRY_PATH, TENANT_DATA_DIR, str(tenant.get("id") or "")
+                ))
             )
             if target not in allowed:
                 abort(403, description="Platform admin database context must resolve to a registered tenant.")

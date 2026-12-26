@@ -22,6 +22,24 @@ def test_frontend_is_split_into_connected_html_css_and_javascript_assets():
     assert js.read_text(encoding="utf-8").strip()
 
 
+def test_active_task_polling_pauses_when_the_document_is_hidden():
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    assert 'document.addEventListener("visibilitychange"' in js
+    assert "document.hidden" in js
+    assert "clearPollTimer()" in js
+    assert "if(!document.hidden) loadAll()" in js
+
+
+def test_task_list_uses_cursor_pagination_and_exposes_a_load_more_control():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    assert 'id="loadMoreTasksBtn"' in html
+    assert 'id="tasksPaginationStatus"' in html
+    assert '/api/tasks?limit=50' in js
+    assert 'before_id=' in js
+    assert "taskHasMore" in js
+
+
 def test_wallet_management_office_is_embedded_and_not_a_general_office():
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     wallet_page = html.split('<section id="wallet"', 1)[1].split('<section id="platform-usage"', 1)[0]

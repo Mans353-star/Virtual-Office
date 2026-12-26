@@ -367,16 +367,15 @@ def test_platform_admin_can_cancel_and_reactivate_customer_office_without_deleti
         current["tenant_token_version"] = 0
         current["tenant_email"] = tenant["email"]
         current["tenant_name"] = tenant["name"]
-    with mintora_app.tenant_db_context(tenant["db_path"]):
-        visible_offices = api_client.get("/api/offices", headers=headers)
-        assert visible_offices.status_code == 200
-        assert office_id not in {item["id"] for item in visible_offices.get_json()["offices"]}
-        blocked_task = api_client.post(
-            "/api/tasks",
-            json={"description": "محاولة استخدام مكتب ملغي", "desk_id": office_id},
-            headers=headers,
-        )
-        assert blocked_task.status_code == 403
+    visible_offices = api_client.get("/api/offices", headers=headers)
+    assert visible_offices.status_code == 200
+    assert office_id not in {item["id"] for item in visible_offices.get_json()["offices"]}
+    blocked_task = api_client.post(
+        "/api/tasks",
+        json={"description": "محاولة استخدام مكتب ملغي", "desk_id": office_id},
+        headers=headers,
+    )
+    assert blocked_task.status_code == 403
 
     set_role(api_client, "superadmin")
     overview = api_client.get("/api/admin/overview", headers=headers)

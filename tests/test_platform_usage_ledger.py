@@ -160,10 +160,10 @@ def test_usage_event_id_is_explicit_and_unique(tmp_path):
         ).fetchone()
     assert row == ("usage-event-a", "usage-event-a")
 
-    duplicate = _record(path, event_id="different-event", provider_request_id="req-2")
-    # Existing helper uses a different event_id; make the usage_event_id collision explicit.
-    assert duplicate is True
+    assert _record(
+        path, event_id="different-event", usage_event_id="usage-event-a",
+        provider_request_id="req-2",
+    ) is False
     with sqlite3.connect(path) as conn:
-        conn.execute(
-            "UPDATE provider_usage_events SET usage_event_id='usage-event-a' WHERE event_id='different-event'"
-        )
+        count = conn.execute("SELECT COUNT(*) FROM provider_usage_events").fetchone()[0]
+    assert count == 1

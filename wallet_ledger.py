@@ -163,6 +163,10 @@ def init_wallet_ledger(path):
             BEFORE UPDATE OF policy_version_id ON wallet_reservations
             WHEN OLD.policy_version_id != NEW.policy_version_id
             BEGIN SELECT RAISE(ABORT, 'wallet reservation policy version is immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_reservation_usage_event_immutable
+            BEFORE UPDATE OF usage_event_id ON wallet_reservations
+            WHEN OLD.usage_event_id IS NOT NULL AND OLD.usage_event_id != NEW.usage_event_id
+            BEGIN SELECT RAISE(ABORT, 'wallet reservation usage event id is immutable'); END;
         """)
         conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,tenant_id,account_type,created_at) VALUES('platform:reserve','platform','platform',?)",

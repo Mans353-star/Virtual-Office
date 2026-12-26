@@ -72,7 +72,13 @@
       </div>
     </header>
     <section id="office" class="page active"><div id="officeGrid" class="grid"></div></section>
-    <section id="tasks" class="page"><div id="tasksGrid" class="grid"></div></section>
+    <section id="tasks" class="page">
+      <div id="tasksGrid" class="grid"></div>
+      <div class="toolbar">
+        <button class="secondary" id="loadMoreTasksBtn" type="button" hidden aria-controls="tasksGrid">عرض مهام أقدم</button>
+        <span id="tasksPaginationStatus" class="hint" aria-live="polite"></span>
+      </div>
+    </section>
     <section id="image-studio" class="page">
       <div class="panel">
         <h3 class="heading-reset">استوديو إنشاء الصور</h3>

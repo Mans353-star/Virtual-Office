@@ -167,7 +167,7 @@ def test_execution_requires_exact_tenant_bound_approved_digest_and_is_single_use
         supported_action_types={"company_brain.archive_entry"},
     )
     assert claimed["execution_token"]
-    with pytest.raises(ValueError, match="بصمة الموافقة لا تطابق الإجراء"):
+    with pytest.raises(ValueError, match="تم استهلاك الاعتماد"):
         claim_approved_action(
             conn, request["approval_id"], tenant_id="tenant-a",
             expected_action_sha256=request["action_sha256"], actor_id="owner-1",

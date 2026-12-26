@@ -2,6 +2,7 @@ import app as mintora_app
 from search_index import index_document
 
 
+from security_test_helpers import set_platform_admin_session
 def test_agent_system_includes_approved_office_references():
     office = {"slug": "editing_design", "specialty": "المونتاج والتصميم"}
     prompt = mintora_app.agent_system("executor", office, "نفذ المهمة", '{"result": "text"}')
@@ -31,9 +32,7 @@ def test_search_api_returns_only_current_tenant_and_office_documents(tmp_path, m
         body="تحليل إضاءة الفيديو في الكود",
     )
     client = mintora_app.app.test_client()
-    with client.session_transaction() as session:
-        session["mintora_authenticated"] = True
-        session["tenant_id"] = "legacy"
+    set_platform_admin_session(client, mintora_app)
     response = client.get("/api/search?q=تحليل إضاءة&office=editing_design")
     assert response.status_code == 200
     payload = response.get_json()
@@ -366,19 +365,16 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
              "نشر خارجي", "2026-12-24T00:00:00+00:00", approval_digest),
         )
     client = mintora_app.app.test_client()
+    set_platform_admin_session(client, mintora_app)
     with client.session_transaction() as session:
-        session["mintora_authenticated"] = True
-        session["tenant_id"] = "legacy"
         session["tenant_role"] = "member"
-        session["username"] = "member-1"
     denied = client.post(
         f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
     )
-    assert denied.status_code == 403
-    assert client.get(f"/api/tasks/{task_id}/human-approval").status_code == 403
+    assert denied.status_code == 401
+    assert client.get(f"/api/tasks/{task_id}/human-approval").status_code == 401
     with client.session_transaction() as session:
         session["tenant_role"] = "superadmin"
-        session["username"] = "platform-admin"
     pending = client.get(f"/api/tasks/{task_id}/human-approval")
     assert pending.status_code == 200
     assert pending.get_json()["approval"]["status"] == "pending"
@@ -479,11 +475,7 @@ def test_approved_critical_task_generates_local_deliverables_after_approval(tmp_
         lambda *args: delivered.append(args),
     )
     client = mintora_app.app.test_client()
-    with client.session_transaction() as session:
-        session["mintora_authenticated"] = True
-        session["tenant_id"] = "legacy"
-        session["tenant_role"] = "owner"
-        session["username"] = "owner-1"
+    set_platform_admin_session(client, mintora_app)
     response = client.post(
         f"/api/tasks/{task_id}/human-approval",
         json={"decision": "approve", "result_sha256": approval_digest},

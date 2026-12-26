@@ -95,6 +95,6 @@ print('PASS: staging bootstrapped securely; AI is deterministic mock-only and ex
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "PASS: staging app bootstrapped" in result.stdout
+    assert "PASS: staging bootstrapped securely" in result.stdout
     assert (root / "registry.sqlite3").is_file()
     assert (root / "platform-admin.sqlite3").is_file()

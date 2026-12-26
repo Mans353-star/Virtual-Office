@@ -7787,13 +7787,13 @@ def run_tool(tool_id, att):
 
 @app.route("/api/tools", methods=["GET"])
 def list_tools():
+    """Expose capability counts only; internal tool identifiers and install details stay server-side."""
     out = {}
     for slug, ids in OFFICE_TOOLS.items():
-        out[slug] = [
-            {"id": i, "title": TOOLS[i]["title"], "desc": TOOLS[i]["desc"], "exts": TOOLS[i]["exts"],
-             "available": tool_available(TOOLS[i]), "install": TOOLS[i].get("install", "")}
-            for i in ids
-        ]
+        out[slug] = {
+            "count": len(ids),
+            "available_count": sum(1 for tool_id in ids if tool_available(TOOLS[tool_id])),
+        }
     return jsonify(tools=out)
 
 
@@ -7812,7 +7812,7 @@ def run_office_tools(task_id, office, atts, profile):
                     missing.add(tid)
     with db() as conn:
         for tid in sorted(missing):
-            log_event(conn, task_id, "tool_missing", "منفذ المهام", f"أداة {TOOLS[tid]['title']} مش منزّلة: {TOOLS[tid].get('install', '')}")
+            log_event(conn, task_id, "tool_missing", "منفذ المهام", "إحدى المساعدات التقنية غير متاحة حالياً؛ لم يتم تشغيلها.")
     if not cands:
         return ""
     ids = sorted({tid for tid, _ in cands})
@@ -7835,9 +7835,9 @@ def run_office_tools(task_id, office, atts, profile):
         try:
             out = run_tool(tid, a)
         except Exception as e:
-            out = f"فشل التشغيل: {type(e).__name__}: {str(e)[:200]}"
+            out = f"تعذر تشغيل الإجراء المساعد ({type(e).__name__})."
         with db() as conn:
-            log_event(conn, task_id, "tool_run", "منفذ المهام", f"{TOOLS[tid]['title']} على {a['name']}")
+            log_event(conn, task_id, "tool_run", "منفذ المهام", "تم تشغيل إجراء مساعد على مرفق المهمة.")
         results.append(f"### {TOOLS[tid]['title']} - {a['name']}\n{out}")
     return "\n\n".join(results)[:6000]
 

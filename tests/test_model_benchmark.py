@@ -68,19 +68,41 @@ def test_benchmark_detects_incorrect_fields_and_invalid_json():
     assert score_benchmark_output(case, "not json")["error"] == "invalid_json"
 
 
-def test_benchmark_fails_when_native_usage_metadata_is_missing():
-    index = {"value": 0}
+def test_benchmark_stops_after_first_call_when_native_usage_metadata_is_missing():
+    calls = []
 
     def invoke(*_args, **_kwargs):
-        case = BENCHMARK_CASES[index["value"]]
-        index["value"] += 1
-        return json.dumps(case["expected"], ensure_ascii=False)
+        calls.append(1)
+        return json.dumps(BENCHMARK_CASES[0]["expected"], ensure_ascii=False)
 
     report = run_model_benchmark(
         "openai", "test-model", invoke, lambda: None, lambda: None,
     )
+    assert len(calls) == 1
+    assert report["calls"] == 1
+    assert report["planned_calls"] == 3
+    assert report["suite_complete"] is False
+    assert report["stop_reason"] == "usage_metadata_missing_or_invalid"
     assert report["quality_score"] == 100
     assert report["usage_complete"] is False
+    assert report["passed"] is False
+
+
+def test_benchmark_stops_after_first_provider_error_without_retrying():
+    calls = []
+
+    def invoke(*_args, **_kwargs):
+        calls.append(1)
+        raise TimeoutError("synthetic timeout")
+
+    report = run_model_benchmark(
+        "gemini", "test-model", invoke, lambda: None, lambda: None,
+    )
+    assert len(calls) == 1
+    assert report["calls"] == 1
+    assert report["suite_complete"] is False
+    assert report["stop_reason"] == "provider_call_failed"
+    assert report["results"][0]["error"] == "TimeoutError"
     assert report["passed"] is False
 
 

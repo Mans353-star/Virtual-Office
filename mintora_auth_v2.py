@@ -616,6 +616,21 @@ def logout():
     return response
 
 
+@auth_v2.get("/api/v2/admin/users")
+def list_pending_users():
+    if not _platform_admin():
+        return jsonify(error="غير مصرح.", code="forbidden"), 403
+    with rbac.connect(_db_path()) as conn:
+        rows = conn.execute(
+            """SELECT u.id,u.email,u.display_name,u.organization_id,
+                      o.name AS organization_name,u.created_at
+               FROM users u JOIN organizations o ON o.id=u.organization_id
+               WHERE u.status='pending'
+               ORDER BY u.created_at ASC LIMIT 500"""
+        ).fetchall()
+    return jsonify(users=[dict(row) for row in rows])
+
+
 @auth_v2.post("/api/v2/admin/users/<user_id>/approve")
 def approve_user(user_id: str):
     if not _platform_admin():

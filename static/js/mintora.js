@@ -30,11 +30,26 @@ const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مست
 const ACTIVE = ["planning","analysis","research","execution","revision","monitoring","reporting","communication","manager_review","supervisor_review"];
 const EVENT = {received:"وصول أمر", routed:"توجيه تلقائي", escalated_to_hr:"تصعيد للموارد البشرية", hr_approved:"اعتماد HR", reassigned:"إعادة توجيه", review_created:"مراجعة المدير", pipeline_started:"بدء التنفيذ", plan:"خطة وتقسيم العمل", agent_started:"بدأ وكيل", agent_finished:"انتهى وكيل", agent_failed:"فشل وكيل", supervisor_approved:"اعتماد Supervisor", supervisor_rejected:"رفض Supervisor", model_switched:"تبديل موديل", revision_requested:"طلب تعديل", published:"نشر", pipeline_failed:"فشل التنفيذ", routing_failed:"فشل التوجيه", status_changed:"تغيير حالة", skill:"مهارة", tool_run:"تشغيل أداة", tool_missing:"أداة ناقصة", media_plan:"خطة تعديل ميديا", file_converted:"تحويل ملف", file_skipped:"ملف اتخطى", deliverable_failed:"فشل تسليم ملف"};
 let pollTimer = null;
+let taskCursor = null, taskHasMore = false, taskLoadingMore = false;
+function clearPollTimer(){
+  if(pollTimer){ clearTimeout(pollTimer); pollTimer = null; }
+}
 function schedulePoll(){
-  if(tasks.some(t => ACTIVE.includes(t.stage)) && !pollTimer){
-    pollTimer = setTimeout(() => { pollTimer = null; loadAll(); }, 3000);
+  if(document.hidden || !tasks.some(t => ACTIVE.includes(t.stage))){
+    clearPollTimer();
+    return;
+  }
+  if(!pollTimer){
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      if(!document.hidden) loadAll();
+    }, 3000);
   }
 }
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden) clearPollTimer();
+  else if(tasks.some(t => ACTIVE.includes(t.stage))) loadAll();
+});
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -250,6 +265,9 @@ async function loadGmailAccounts(){
 }
 
 async function loadAll(){
+  const previousTasks = tasks.slice();
+  const previousTaskCursor = taskCursor;
+  const previousTaskHasMore = taskHasMore;
   try{
     const adminAccess = isTenantAdmin();
     const officeAdminAccess = isOfficeAdmin();
@@ -258,7 +276,7 @@ async function loadAll(){
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
     const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog, freeModelCatalog, rateCard, sandboxState] = await Promise.all([
       api("/api/offices"),
-      api("/api/tasks"),
+      api("/api/tasks?limit=50"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
       officeAdminAccess ? api("/api/hr/requests?status=pending_creation") : Promise.resolve({requests: []}),
       officeAdminAccess ? api("/api/office-logic/profiles") : Promise.resolve({profiles: []}),
@@ -281,7 +299,19 @@ async function loadAll(){
       api("/api/sandbox/status").catch(() => ({enabled: false})),
     ]);
     offices = o.offices;
-    tasks = t.tasks;
+    const latestTasks = t.tasks || [];
+    const latestTaskIds = new Set(latestTasks.map(item => String(item.id)));
+    tasks = [
+      ...latestTasks,
+      ...previousTasks.filter(item => !latestTaskIds.has(String(item.id))),
+    ].sort((a, b) => Number(b.id) - Number(a.id));
+    if(previousTasks.length > latestTasks.length){
+      taskCursor = previousTaskCursor;
+      taskHasMore = previousTaskHasMore;
+    }else{
+      taskCursor = t.next_cursor ?? null;
+      taskHasMore = t.has_more === true;
+    }
     reviews = rv.reviews;
     hrRequests = hr.requests;
     officeLogicProfiles = lp.profiles || [];
@@ -824,11 +854,46 @@ function renderAll(){
   renderPlatformAdminAudit();
   renderOffices();
   renderTasks();
+  renderTaskPagination();
   renderResults();
   renderLog();
   renderReviews();
   schedulePoll();
   renderHr();
+}
+
+function renderTaskPagination(){
+  const button = $("loadMoreTasksBtn");
+  const status = $("tasksPaginationStatus");
+  if(button){
+    button.hidden = !taskHasMore;
+    button.disabled = taskLoadingMore;
+    button.textContent = taskLoadingMore ? "جارٍ تحميل المهام..." : "عرض مهام أقدم";
+  }
+  if(status) status.textContent = `المهام المحمّلة: ${tasks.length}`;
+}
+
+async function loadMoreTasks(){
+  if(!taskHasMore || !taskCursor || taskLoadingMore) return;
+  taskLoadingMore = true;
+  renderTaskPagination();
+  try{
+    const data = await api(`/api/tasks?limit=50&before_id=${encodeURIComponent(taskCursor)}`);
+    const knownIds = new Set(tasks.map(item => String(item.id)));
+    tasks = [
+      ...tasks,
+      ...(data.tasks || []).filter(item => !knownIds.has(String(item.id))),
+    ].sort((a, b) => Number(b.id) - Number(a.id));
+    taskCursor = data.next_cursor ?? null;
+    taskHasMore = data.has_more === true;
+    renderStats();
+    renderTasks();
+  }catch(error){
+    notify("تعذر تحميل المهام الأقدم: " + error.message);
+  }finally{
+    taskLoadingMore = false;
+    renderTaskPagination();
+  }
 }
 
 function renderStats(){
@@ -2199,4 +2264,5 @@ document.querySelectorAll("[data-theme-pick]").forEach(card => {
   card.addEventListener("click", applyTheme);
   card.addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); applyTheme(); } });
 });
+$("loadMoreTasksBtn").addEventListener("click", loadMoreTasks);
 restoreOwnerSession();

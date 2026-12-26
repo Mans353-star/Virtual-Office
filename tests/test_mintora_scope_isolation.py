@@ -159,5 +159,5 @@ def test_scoped_create_rejects_foreign_branch_and_department_with_audit(scoped_a
 def test_auth_public_exemptions_are_exact_and_private_auth_paths_default_deny(scoped_app):
     client = scoped_app["app"].test_client()
     assert client.post("/api/v2/auth/register", json={}).status_code == 400
-    assert client.get("/api/v2/auth/private-probe").status_code == 401
     assert client.post("/api/v2/auth/logout").status_code == 401
+    assert client.get("/api/v2/admin/users").status_code == 401

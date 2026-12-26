@@ -13,6 +13,7 @@ from wallet_ledger import (
     reject_topup_request,
     reserve_wallet_units,
     tenant_wallet_balance,
+    tenant_wallet_credited_units,
     transition_wallet_reservation,
     wallet_reconciliation_summary,
 )
@@ -82,6 +83,23 @@ def test_approved_topup_replay_must_match_original_amount_and_idempotency_key(tm
             idempotency_key="different-key", actor_user_id="platform-gm",
         )
     assert tenant_wallet_balance(path, "tenant-replay")["balance_units"] == 200
+
+
+def test_lifetime_customer_credits_are_scoped_to_the_requested_tenant(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 1000)
+    for tenant, request, units in (("tenant-a", "credit-a", 100), ("tenant-b", "credit-b", 300)):
+        create_topup_request(
+            path, request_id=request, tenant_id=tenant,
+            amount_minor=1000, currency="EGP", receipt_ref="receipt-" + request,
+            requested_by="owner",
+        )
+        approve_topup_request(
+            path, request_id=request, amount_units=units,
+            idempotency_key="idem-" + request, actor_user_id="platform-gm",
+        )
+    assert tenant_wallet_credited_units(path, "tenant-a") == 100
+    assert tenant_wallet_credited_units(path, "tenant-b") == 300
 
 
 def test_wallet_reservation_blocks_overcommit_and_settles_actual_usage(tmp_path):

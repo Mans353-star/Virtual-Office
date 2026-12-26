@@ -26,9 +26,13 @@ def auth_app(tmp_path):
     bootstrap_platform_admin(
         admin_db, "root@example.test", "Platform-Admin-Password-2026!",
     )
-    auth.register_auth_v2(app, rbac_db, admin_db)
+    legacy_registry = str(tmp_path / "legacy-registry.sqlite3")
+    import mintora_tenants
+    mintora_tenants.init_registry(legacy_registry, str(tmp_path / "legacy-tenants"))
+    auth.register_auth_v2(app, rbac_db, admin_db, legacy_registry)
     app.config["TEST_RBAC_DB"] = rbac_db
     app.config["TEST_ADMIN_DB"] = admin_db
+    app.config["TEST_LEGACY_REGISTRY"] = legacy_registry
     return app
 
 
@@ -352,3 +356,54 @@ def test_organization_admin_cannot_approve_users(auth_app):
         json={"role_key": "organization_admin", "organization_id": org_id},
     )
     assert denied.status_code == 403
+
+
+def test_platform_admin_can_migrate_legacy_identity_to_explicit_rbac_scope(auth_app):
+    import mintora_tenants
+    import mintora_rbac as rbac
+
+    legacy = mintora_tenants.provision_tenant(
+        auth_app.config["TEST_LEGACY_REGISTRY"],
+        str(__import__("pathlib").Path(auth_app.config["TEST_LEGACY_REGISTRY"]).parent / "legacy-tenants"),
+        "Old Tenant", "legacy-owner@example.test", "Legacy-Owner-Password-2026!",
+    )
+    org_id = _org_id(auth_app)
+    location_id = rbac.create_location(
+        auth_app.config["TEST_RBAC_DB"], org_id, "Migrated Branch", "migrated-branch",
+    )
+    department_id = rbac.create_department(
+        auth_app.config["TEST_RBAC_DB"], org_id, location_id,
+        "Migrated Department", "migrated-department",
+    )
+    client = auth_app.test_client()
+    login = client.post("/api/v2/auth/login", json={
+        "email": "root@example.test", "password": "Platform-Admin-Password-2026!",
+    })
+    assert login.status_code == 200
+
+    queue = client.get("/api/v2/admin/legacy-users")
+    assert queue.status_code == 200
+    assert any(row["legacy_user_id"] == legacy["user_id"] for row in queue.get_json()["users"])
+
+    migrated = client.post(
+        f"/api/v2/admin/legacy-users/{legacy['tenant_id']}/{legacy['user_id']}/migrate",
+        json={"role_key": "client_worker", "organization_id": org_id,
+              "location_id": location_id, "department_id": department_id},
+    )
+    assert migrated.status_code == 201, migrated.get_json()
+    assert migrated.get_json()["legacy_sessions_revoked"] is True
+
+    # The copied password hash permits the user to enter only through the new RBAC login.
+    user_login = client.post("/api/v2/auth/login", json={
+        "email": "legacy-owner@example.test",
+        "password": "Legacy-Owner-Password-2026!",
+        "place_name": "Mintora Cairo",
+    })
+    assert user_login.status_code == 200, user_login.get_json()
+    assert user_login.get_json()["role"] == "client_worker"
+
+    with sqlite3.connect(auth_app.config["TEST_LEGACY_REGISTRY"]) as conn:
+        token_version = conn.execute(
+            "SELECT token_version FROM tenant_users WHERE id=?", (legacy["user_id"],)
+        ).fetchone()[0]
+    assert token_version == 1

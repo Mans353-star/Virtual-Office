@@ -37,7 +37,7 @@ def test_daily_backup_timer_is_persistent_and_service_is_hardened():
 
 def test_security_runbook_marks_offsite_and_restore_drill_as_open_operational_gates():
     runbook = (ROOT / "SECURITY_OPERATIONS_RUNBOOK_AR.md").read_text(encoding="utf-8")
-    assert "لم يُربط النسخ بمخزن Off-site" in runbook
+    assert "لم يتم ربط النسخ بمخزن Off-site" in runbook
     assert "لم تُنفّذ استعادة فعلية من خادم إنتاج" in runbook
     assert "MINTORA_TRUSTED_PROXY_HOPS" in runbook
     assert "MINTORA_GMAIL_TOKEN_ENCRYPTION_KEY_NEXT" in runbook

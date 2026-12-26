@@ -55,6 +55,35 @@ def test_double_entry_manual_funding_and_tenant_transfer(tmp_path):
     assert unbalanced == []
 
 
+def test_approved_topup_replay_must_match_original_amount_and_idempotency_key(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 500)
+    create_topup_request(
+        path, request_id="request-replay", tenant_id="tenant-replay",
+        amount_minor=1000, currency="EGP", receipt_ref="receipt-replay",
+        requested_by="owner-replay",
+    )
+    first = approve_topup_request(
+        path, request_id="request-replay", amount_units=200,
+        idempotency_key="credit-replay", actor_user_id="platform-gm",
+    )
+    assert approve_topup_request(
+        path, request_id="request-replay", amount_units=200,
+        idempotency_key="credit-replay", actor_user_id="platform-gm",
+    ) == first
+    with pytest.raises(ValueError, match="replay conflicts"):
+        approve_topup_request(
+            path, request_id="request-replay", amount_units=201,
+            idempotency_key="credit-replay", actor_user_id="platform-gm",
+        )
+    with pytest.raises(ValueError, match="replay conflicts"):
+        approve_topup_request(
+            path, request_id="request-replay", amount_units=200,
+            idempotency_key="different-key", actor_user_id="platform-gm",
+        )
+    assert tenant_wallet_balance(path, "tenant-replay")["balance_units"] == 200
+
+
 def test_wallet_reservation_blocks_overcommit_and_settles_actual_usage(tmp_path):
     path = tmp_path / "wallet.sqlite3"
     _fund_platform(path, 500)

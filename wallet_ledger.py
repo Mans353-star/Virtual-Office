@@ -98,7 +98,8 @@ def init_wallet_ledger(path):
                 state TEXT NOT NULL CHECK(state IN ('pending','submitted','settled','released')),
                 usage_source TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                usage_event_id TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_wallet_reservations_tenant_state
                 ON wallet_reservations(tenant_id, state);
@@ -154,6 +155,9 @@ def init_wallet_ledger(path):
         reservation_columns = {row[1] for row in conn.execute("PRAGMA table_info(wallet_reservations)")}
         if "policy_version_id" not in reservation_columns:
             conn.execute("ALTER TABLE wallet_reservations ADD COLUMN policy_version_id TEXT NOT NULL DEFAULT ''")
+        if "usage_event_id" not in reservation_columns:
+            conn.execute("ALTER TABLE wallet_reservations ADD COLUMN usage_event_id TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_wallet_reservations_usage_event ON wallet_reservations(usage_event_id)")
         conn.executescript("""
             CREATE TRIGGER IF NOT EXISTS wallet_reservation_policy_version_immutable
             BEFORE UPDATE OF policy_version_id ON wallet_reservations
@@ -225,11 +229,12 @@ def platform_wallet_balance(path):
         return _balance(conn, "platform:reserve")
 
 
-def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model="", policy_version_id=""):
+def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None, agent_role="", model="", policy_version_id="", usage_event_id=None):
     units = _strict_int(units, "units")
     tenant_id = str(tenant_id or "").strip()
     reservation_id = str(reservation_id or "").strip()
     policy_version_id = str(policy_version_id or "")
+    usage_event_id = str(usage_event_id or "").strip() or None
     if (
         not (0 < units <= MAX_LEDGER_AMOUNT)
         or not tenant_id or len(tenant_id) > 160
@@ -242,7 +247,7 @@ def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None
         conn.execute("BEGIN IMMEDIATE")
         account_id = _ensure_tenant_account(conn, tenant_id)
         existing = conn.execute(
-            "SELECT tenant_id,reserved_units,state,policy_version_id FROM wallet_reservations WHERE reservation_id=?",
+            "SELECT tenant_id,reserved_units,state,policy_version_id,usage_event_id FROM wallet_reservations WHERE reservation_id=?",
             (str(reservation_id),),
         ).fetchone()
         if existing:
@@ -250,6 +255,7 @@ def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None
                 existing["tenant_id"] != str(tenant_id)
                 or int(existing["reserved_units"]) != units
                 or str(existing["policy_version_id"] or "") != policy_version_id
+                or (usage_event_id and str(existing["usage_event_id"] or "") != usage_event_id)
             ):
                 raise ValueError("wallet reservation idempotency conflict")
             return str(reservation_id)
@@ -263,9 +269,9 @@ def reserve_wallet_units(path, tenant_id, reservation_id, units, *, task_id=None
         now = _now()
         conn.execute(
             """INSERT INTO wallet_reservations
-               (reservation_id,tenant_id,task_id,agent_role,model,reserved_units,state,created_at,updated_at,policy_version_id)
-               VALUES(?,?,?,?,?,?,'pending',?,?,?)""",
-            (str(reservation_id), str(tenant_id), task_id, str(agent_role), str(model), units, now, now, policy_version_id),
+               (reservation_id,tenant_id,task_id,agent_role,model,reserved_units,state,created_at,updated_at,policy_version_id,usage_event_id)
+               VALUES(?,?,?,?,?,?,'pending',?,?,?,?)""",
+            (str(reservation_id), str(tenant_id), task_id, str(agent_role), str(model), units, now, now, policy_version_id, usage_event_id),
         )
         conn.execute(
             """INSERT INTO wallet_events(tenant_id,event_type,actor_user_id,details,created_at)

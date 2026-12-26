@@ -1340,7 +1340,7 @@ $("officeFactoryCreateBtn").addEventListener("click", async () => {
       }),
     });
     status.textContent = "اتعملت مسودة #" + result.draft_id + " بسبعة أدوار. راجعها ثم اعتمدها من قائمة المسودات.";
-    officeFactoryDrafts.unshift({id:result.draft_id,office_id:result.office_id,office_title:result.office_title,status:"draft",created_at:"الآن"});
+    officeFactoryDrafts.unshift({id:result.draft_id,office_id:result.office_id,office_title:result.office_title,status:"draft",created_at:"الآن",blueprint:result.blueprint});
     renderHr();
   }catch(err){ status.textContent = err.message; }
 });

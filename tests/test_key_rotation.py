@@ -1,7 +1,9 @@
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 import pytest
 
-from mintora_key_rotation import inspect_backup_set, rotate_backup_set
+from mintora_key_rotation import (
+    inspect_backup_set, rotate_backup_set, rotate_gmail_tokens_in_database,
+)
 
 
 def test_backup_key_rotation_writes_verified_separate_copy_and_preserves_originals(tmp_path):
@@ -46,7 +48,7 @@ def test_rotation_rejects_wrong_old_key_same_key_and_existing_destination(tmp_pa
     source.mkdir()
     (source / "one.fernet").write_bytes(Fernet(old_key).encrypt(b"data"))
 
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidToken):
         inspect_backup_set(source, new_key)
     with pytest.raises(ValueError, match="must differ"):
         rotate_backup_set(source, tmp_path / "same", old_key, old_key, execute=True)
@@ -65,3 +67,47 @@ def test_rotation_rejects_nested_source_and_destination(tmp_path):
     (source / "one.fernet").write_bytes(Fernet(key_a).encrypt(b"data"))
     with pytest.raises(ValueError, match="separate"):
         rotate_backup_set(source, source / "rotated", key_a, key_b, execute=True)
+
+
+
+def test_gmail_token_rotation_is_transactional_and_rerunnable(tmp_path):
+    old_key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    database = tmp_path / "tenant.sqlite3"
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """CREATE TABLE gmail_connections (
+                id TEXT PRIMARY KEY,
+                refresh_token_ciphertext BLOB NOT NULL,
+                status TEXT NOT NULL,
+                updated_at TEXT
+            )"""
+        )
+        conn.execute(
+            "INSERT INTO gmail_connections(id,refresh_token_ciphertext,status) VALUES(?,?,?)",
+            ("connection-1", Fernet(old_key).encrypt(b"refresh-token"), "active"),
+        )
+        conn.execute(
+            "INSERT INTO gmail_connections(id,refresh_token_ciphertext,status) VALUES(?,?,?)",
+            ("connection-revoked", b"", "revoked"),
+        )
+
+    dry_run = rotate_gmail_tokens_in_database(database, old_key, new_key)
+    assert dry_run["would_rotate"] == 1
+    with sqlite3.connect(database) as conn:
+        ciphertext = conn.execute(
+            "SELECT refresh_token_ciphertext FROM gmail_connections WHERE id='connection-1'"
+        ).fetchone()[0]
+    assert Fernet(old_key).decrypt(ciphertext) == b"refresh-token"
+
+    result = rotate_gmail_tokens_in_database(database, old_key, new_key, execute=True)
+    assert result["rotated"] == 1
+    with sqlite3.connect(database) as conn:
+        ciphertext = conn.execute(
+            "SELECT refresh_token_ciphertext FROM gmail_connections WHERE id='connection-1'"
+        ).fetchone()[0]
+    assert Fernet(new_key).decrypt(ciphertext) == b"refresh-token"
+
+    rerun = rotate_gmail_tokens_in_database(database, old_key, new_key, execute=True)
+    assert rerun["rotated"] == 0
+    assert rerun["already_new"] == 1

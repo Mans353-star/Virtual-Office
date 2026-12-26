@@ -5,11 +5,13 @@ import math
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 import unicodedata
 import zipfile
 from urllib.parse import urlsplit
+from pathlib import PurePosixPath
 
 from flask import jsonify, request
 from flask.json.provider import DefaultJSONProvider
@@ -17,9 +19,27 @@ from werkzeug.routing import IntegerConverter
 
 
 MAX_ID = 9_223_372_036_854_775_807
-MAX_JSON_BYTES = int(os.environ.get("MINTORA_MAX_JSON_BYTES", "1048576"))
-MAX_TEXT_CHARS = int(os.environ.get("MINTORA_MAX_INPUT_CHARS", "20000"))
-WRITE_LIMIT = int(os.environ.get("MINTORA_RATE_LIMIT", "300"))
+
+
+def _positive_env_int(name, default):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return int(default)
+    return value if value > 0 else int(default)
+
+
+MAX_JSON_BYTES = _positive_env_int("MINTORA_MAX_JSON_BYTES", 1024 * 1024)
+MAX_TEXT_CHARS = _positive_env_int("MINTORA_MAX_INPUT_CHARS", 20000)
+WRITE_LIMIT = _positive_env_int("MINTORA_RATE_LIMIT", 300)
+MAX_REQUEST_BYTES = _positive_env_int("MINTORA_MAX_REQUEST_BYTES", 512 * 1024 * 1024)
+MAX_FORM_PARTS = _positive_env_int("MINTORA_MAX_FORM_PARTS", 40)
+MAX_FORM_MEMORY_SIZE = _positive_env_int("MINTORA_MAX_FORM_MEMORY_SIZE", 1024 * 1024)
+MAX_UPLOAD_FILES = _positive_env_int("MINTORA_MAX_UPLOAD_FILES", 20)
+DOCX_MAX_ARCHIVE_ENTRIES = 2048
+DOCX_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
+DOCX_MAX_MEMBER_BYTES = 32 * 1024 * 1024
+DOCX_MAX_COMPRESSION_RATIO = 200
 _RATE_DB_LOCK = threading.Lock()
 _RATE_DATA_DIR = os.environ.get(
     "MINTORA_TENANT_DATA_DIR",
@@ -219,10 +239,38 @@ def upload_content_problem(upload, extension):
     if ext == "docx":
         try:
             with zipfile.ZipFile(stream) as archive:
-                names = set(archive.namelist())
+                entries = archive.infolist()
+                if not entries or len(entries) > DOCX_MAX_ARCHIVE_ENTRIES:
+                    return "أرشيف Word يحتوي على عدد عناصر غير مسموح."
+                names = set()
+                total_uncompressed = 0
+                for entry in entries:
+                    name = entry.filename
+                    member = PurePosixPath(name)
+                    if (
+                        not name or "\\" in name or "\x00" in name
+                        or member.is_absolute() or ".." in member.parts
+                    ):
+                        return "أرشيف Word يحتوي على مسار داخلي غير آمن."
+                    mode = (entry.external_attr >> 16) & 0o170000
+                    if mode == stat.S_IFLNK:
+                        return "روابط الملفات الرمزية غير مسموحة داخل أرشيف Word."
+                    if entry.file_size < 0 or entry.compress_size < 0:
+                        return "بيانات أحجام أرشيف Word غير صالحة."
+                    if entry.file_size > DOCX_MAX_MEMBER_BYTES:
+                        return "أحد عناصر أرشيف Word أكبر من الحد المسموح."
+                    total_uncompressed += entry.file_size
+                    if total_uncompressed > DOCX_MAX_UNCOMPRESSED_BYTES:
+                        return "الحجم بعد فك ضغط أرشيف Word أكبر من الحد المسموح."
+                    if (
+                        entry.file_size > 1024 * 1024
+                        and entry.file_size / max(entry.compress_size, 1) > DOCX_MAX_COMPRESSION_RATIO
+                    ):
+                        return "نسبة ضغط أرشيف Word غير آمنة."
+                    names.add(name)
                 if "[Content_Types].xml" not in names or "word/document.xml" not in names:
                     return "ملف Word غير صالح."
-        except (OSError, zipfile.BadZipFile):
+        except (OSError, zipfile.BadZipFile, ValueError):
             return "ملف Word غير صالح."
         finally:
             stream.seek(position)
@@ -248,6 +296,10 @@ class BoundedIntConverter(IntegerConverter):
 def install_security(app):
     app.json = SafeJSONProvider(app)
     app.url_map.converters["int"] = BoundedIntConverter
+    # Bound multipart parsing before Flask allocates a FileStorage object per part.
+    app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
+    app.config["MAX_FORM_PARTS"] = MAX_FORM_PARTS
+    app.config["MAX_FORM_MEMORY_SIZE"] = MAX_FORM_MEMORY_SIZE
 
     @app.before_request
     def _mintora_request_hardening():
@@ -345,11 +397,7 @@ def install_security(app):
 
 def upload_limit_bytes(env_name, default_bytes):
     """Read a positive upload limit without allowing malformed env values to disable limits."""
-    try:
-        value = int(os.environ.get(env_name, str(default_bytes)))
-    except (TypeError, ValueError):
-        return int(default_bytes)
-    return value if value > 0 else int(default_bytes)
+    return _positive_env_int(env_name, default_bytes)
 
 
 def upload_size_bytes(upload):

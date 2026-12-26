@@ -24,6 +24,8 @@ def test_factory_builds_seven_complete_non_overlapping_roles():
     assert {p["agent_role"] for p in blueprint["profiles"]} == set(ROLES)
     assert len({p["profile_id"] for p in blueprint["profiles"]}) == 7
     assert all(p["skills"] for p in blueprint["profiles"])
+    executor = next(p for p in blueprint["profiles"] if p["agent_role"] == "executor")
+    assert "تنفيذ متابعة الطلبات" in executor["skills"]
     assert blueprint["factory_metadata"]["executable_code"] is False
     assert blueprint["factory_metadata"]["external_integrations_enabled"] is False
 

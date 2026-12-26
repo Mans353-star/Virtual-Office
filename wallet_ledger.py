@@ -140,6 +140,15 @@ def init_wallet_ledger(path):
                 BEFORE UPDATE ON wallet_events BEGIN SELECT RAISE(ABORT, 'wallet events are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS wallet_events_no_delete
                 BEFORE DELETE ON wallet_events BEGIN SELECT RAISE(ABORT, 'wallet events are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS wallet_tenant_debit_nonnegative
+                BEFORE INSERT ON wallet_entries
+                WHEN NEW.direction='debit'
+                  AND (SELECT account_type FROM wallet_accounts WHERE account_id=NEW.account_id)='tenant'
+                  AND (
+                    SELECT COALESCE(SUM(CASE WHEN direction='credit' THEN amount_units ELSE -amount_units END),0)
+                    FROM wallet_entries WHERE account_id=NEW.account_id
+                  ) < NEW.amount_units
+                BEGIN SELECT RAISE(ABORT, 'tenant wallet balance cannot become negative'); END;
             """
         )
         reservation_columns = {row[1] for row in conn.execute("PRAGMA table_info(wallet_reservations)")}
@@ -321,6 +330,20 @@ def transition_wallet_reservation(path, reservation_id, state, *, actual_units=N
                 conn.commit()
                 return True
             account_id = _ensure_tenant_account(conn, tenant_id)
+            current_balance = _balance(conn, account_id)
+            other_held = int(conn.execute(
+                """SELECT COALESCE(SUM(reserved_units),0)
+                   FROM wallet_reservations
+                   WHERE tenant_id=? AND state IN ('pending','submitted')
+                     AND reservation_id<>?""",
+                (tenant_id, str(reservation_id)),
+            ).fetchone()[0] or 0)
+            if current_balance - other_held < units:
+                conn.rollback()
+                raise WalletInsufficientBalance(
+                    "الاستهلاك الفعلي يتجاوز الرصيد المتاح بعد حماية الحجوزات الأخرى؛ "
+                    "أبقينا الحجز للمراجعة ولم نسمح برصيد سالب."
+                )
             transaction_id = "usage:" + str(reservation_id)
             idem = transaction_id
             conn.execute(

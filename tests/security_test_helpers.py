@@ -27,13 +27,14 @@ def set_platform_admin_session(client, app_module, csrf_token="test-csrf"):
                 ("ci-security-admin",),
             ).fetchone()
 
-    with client.session_transaction(base_url="http://localhost") as state:
-        state.clear()
-        state["mintora_authenticated"] = True
-        state["tenant_id"] = "legacy"
-        state["tenant_role"] = "superadmin"
-        state["platform_admin_id"] = row[0]
-        state["platform_admin_token_version"] = row[1]
-        state["tenant_email"] = app_module.app.config.get("ADMIN_USERNAME", "platform-admin")
-        state["mintora_csrf"] = csrf_token
+    for base_url in ("http://localhost", "http://127.0.0.1"):
+        with client.session_transaction(base_url=base_url) as state:
+            state.clear()
+            state["mintora_authenticated"] = True
+            state["tenant_id"] = "legacy"
+            state["tenant_role"] = "superadmin"
+            state["platform_admin_id"] = row[0]
+            state["platform_admin_token_version"] = row[1]
+            state["tenant_email"] = app_module.app.config.get("ADMIN_USERNAME", "platform-admin")
+            state["mintora_csrf"] = csrf_token
     return {"Host": "127.0.0.1", "X-CSRF-Token": csrf_token}

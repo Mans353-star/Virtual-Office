@@ -30,7 +30,7 @@
 | Google Cloud Storage | Project, bucket and prefix | Adapter exists; server ADC/IAM and live access still need verification |
 | WhatsApp Business | Phone/WABA IDs, access token, app secret, verify token | Reserved; webhook signature/replay protection and sandbox E2E remain |
 | Payments | Provider-neutral sandbox/live keys and webhook secret | Reserved; select provider and complete sandbox E2E first |
-| Backups | Encryption key, backup and staging paths | Backup utility exists; scheduler, offsite retention and full restore drill remain |
+| Backups | Encryption key, backup and staging paths | Encrypted backup utility and daily systemd timer templates exist; offsite retention and production restore drill remain |
 
 The template intentionally includes empty values for integrations that are not wired end-to-end. Presence of a variable does not mean the integration is implemented or active.
 
@@ -38,7 +38,7 @@ The template intentionally includes empty values for integrations that are not w
 
 The `MINTORA_DEMO_*` values feed a read-only demo preview through `/api/wallet/demo` only when `MINTORA_ENV` is `development` or `test`, `MINTORA_DEMO_MODE=true`, and the authenticated session tenant exactly matches `MINTORA_DEMO_TENANT_ID`. The sidebar displays the balance/top-up/spent figures and only renders support channels that are explicitly configured. The endpoint logs a non-secret visibility diagnostic. This preview is not a wallet ledger: it does not accept top-ups, reserve/debit tokens, reconcile provider usage, refund, or integrate payments. Never enable it in production.
 
-## Rotation and incident response
+## Reverse proxy and backup operations\n\n- `MINTORA_TRUSTED_PROXY_HOPS` defaults to `0`. Set it to `1` only behind the single trusted Nginx hop in `deploy/nginx-mintora.conf.example`, with the app bound to localhost and forwarded headers overwritten by Nginx.\n- Set `MINTORA_ALLOWED_HOSTS` to the exact production hostname. Never trust arbitrary forwarded headers or expose the WSGI port publicly.\n- The daily systemd backup timer is a deployment template, not proof it is installed or monitored. Off-site copies, retention, alerting, and a real restore drill remain operational requirements.\n- See `SECURITY_OPERATIONS_RUNBOOK_AR.md` for restore acceptance and non-destructive key rotation steps.\n\n## Rotation and incident response
 
 - Rotate a credential at its provider first, then update the private server secret.
 - Restart/reload the relevant service after updating environment values.

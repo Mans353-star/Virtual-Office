@@ -33,7 +33,7 @@ def main() -> int:
             parser.error("Passwords do not match.")
         try:
             seed_superadmin(args.db, args.email, args.display_name, password)
-        except (ValueError, Exception) as exc:
+        except ValueError as exc:
             parser.error(str(exc))
         print("RBAC database initialized and the first Super Admin was seeded.")
     else:

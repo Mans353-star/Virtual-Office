@@ -34,7 +34,7 @@ The expected JSON values are the deterministic sandbox golden baseline. The eval
 - One call per case, no retries and no parallel calls.
 - Maximum 128 output tokens per call.
 - Synthetic data only; no customer prompts, attachments, tenant records, or production wallet path.
-- The report contains model/provider IDs, per-case field checks, latency, provider-native input/output units, request IDs, and aggregate quality score. It does not record credentials.
+- The report contains model/provider IDs, per-case field checks, latency, provider-native input/output units, request IDs, and aggregate quality score. It does not record credentials. In benchmark mode, the OpenAI and Anthropic SDK retries are disabled, Gemini is configured for one SDK attempt, and the OpenRouter/OmniRoute adapters make a single direct HTTP attempt. The benchmark uses deterministic sampling settings where supported.
 - Default minimum aggregate score is 80/100; override with MINTORA_BENCHMARK_MIN_SCORE only for a documented experiment.
 - Native usage metadata is mandatory. Missing or malformed usage makes the benchmark fail even if the output looks correct.
 - Provider billing remains external. Set a strict provider-side spend limit before opting in; this benchmark does not deduct from or reconcile a Mintora wallet.

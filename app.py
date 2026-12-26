@@ -3783,7 +3783,10 @@ def office_factory_drafts_api():
     data = request.get_json(silent=True) or {}
     from office_factory import build_office_blueprint, blueprint_digest
     title = str(data.get("office_title") or "").strip()
-    office_id = make_slug(data.get("office_id") or title)
+    raw_office_id = str(data.get("office_id") or "").strip()
+    if raw_office_id and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", raw_office_id):
+        return jsonify(error="اكتب معرّف المكتب بالإنجليزية والأرقام والشرطة السفلية فقط، أو اتركه فارغاً للتوليد التلقائي."), 400
+    office_id = make_slug(raw_office_id) if raw_office_id else f"factory_office_{uuid.uuid4().hex[:10]}"
     if office_id == "platform_compliance":
         return jsonify(error="هذا المعرف محجوز لمكتب الإدارة العامة الداخلي."), 403
     try:
@@ -3831,6 +3834,9 @@ def approve_office_factory_draft_api(draft_id):
     denied = require_office_admin()
     if denied:
         return denied
+    approval_data = request.get_json(silent=True) or {}
+    if approval_data.get("confirm") is not True:
+        return jsonify(error="يلزم تأكيد صريح من مسؤول المكتب لاعتماد المسودة."), 400
     from office_factory import validate_blueprint, blueprint_digest
     actor = str(
         session.get("tenant_user_id") or session.get("tenant_email") or "office_admin"

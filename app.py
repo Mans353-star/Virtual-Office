@@ -286,7 +286,11 @@ def require_owner_session():
         return jsonify(error="بيئة الاختبار المؤقتة متاحة محلياً فقط.", code="sandbox_local_only"), 403
     if request.path == "/" or request.path.startswith("/static/"):
         return None
-    if request.path.startswith("/api/v2/auth/"):
+    if request.path in {
+        "/api/v2/auth/register", "/api/v2/auth/login",
+        "/api/v2/auth/session", "/api/v2/auth/forgot-password",
+        "/api/v2/auth/reset-password",
+    }:
         return None
     if session.get("mintora_rbac_authenticated"):
         from mintora_auth_v2 import validate_scoped_session

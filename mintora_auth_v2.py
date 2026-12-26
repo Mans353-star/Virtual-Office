@@ -803,7 +803,6 @@ def _enforce_scoped_api_guard():
 def scoped_records():
     """Reference scoped data API; all filtering and authorization are server-side."""
     import json
-    _init_scoped_records()
     user_id = session["mintora_rbac_user_id"]
     principal = _scoped_principal(
         user_id, session["mintora_rbac_org_id"],
@@ -823,8 +822,22 @@ def scoped_records():
             _audit_scope_denial(principal, "scoped_record_create_denied", None, requested)
             return jsonify(error="محاولة الوصول خارج النطاق المصرح به.", code="scope_forbidden"), 403
         payload = data.get("payload")
+        if not requested["location_id"] or not requested["department_id"]:
+            return jsonify(error="يجب تحديد الفرع والقسم المستهدفين.", code="scope_required"), 400
         if not isinstance(payload, dict):
             return jsonify(error="محتوى السجل يجب أن يكون كائناً.", code="invalid_payload"), 400
+        with rbac.connect(_db_path()) as conn:
+            target = conn.execute(
+                """SELECT 1 FROM departments d JOIN locations l
+                   ON l.id=d.location_id AND l.organization_id=d.organization_id
+                   WHERE d.id=? AND d.organization_id=? AND d.location_id=?
+                     AND d.status='active' AND l.status='active'""",
+                (requested["department_id"], requested["organization_id"],
+                 requested["location_id"]),
+            ).fetchone()
+            if not target:
+                return jsonify(error="الفرع أو القسم غير موجود ضمن المؤسسة المحددة.",
+                               code="invalid_scope"), 400
         record_id, stamp = uuid.uuid4().hex, _stamp()
         with rbac.connect(_db_path()) as conn:
             conn.execute(
@@ -858,7 +871,6 @@ def scoped_records():
 @auth_v2.get("/api/v2/scoped/records/<record_id>")
 def get_scoped_record(record_id: str):
     import json
-    _init_scoped_records()
     principal = _scoped_principal(
         session["mintora_rbac_user_id"], session["mintora_rbac_org_id"],
         session.get("mintora_rbac_token_version", -1),

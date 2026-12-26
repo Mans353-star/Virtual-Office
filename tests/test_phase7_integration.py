@@ -134,9 +134,7 @@ def test_media_job_api_is_tenant_scoped_and_accepts_only_local_files(tmp_path, m
     monkeypatch.setattr(mintora_app, "db", lambda: FakeConnection())
 
     client = mintora_app.app.test_client()
-    with client.session_transaction() as session:
-        session["mintora_authenticated"] = True
-        session["tenant_id"] = "legacy"
+    set_platform_admin_session(client, mintora_app)
     rejected = client.post("/api/media/jobs", json={
         "task_id": 5, "source_ref": {"provider": "signed_url", "object_id": "https://example.test/a"},
     })
@@ -366,17 +364,38 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
             (task_id, f"task:{task_id}:office:editing_design",
              "نشر خارجي", "2026-12-24T00:00:00+00:00", approval_digest),
         )
-    client = mintora_app.app.test_client()
-    set_platform_admin_session(client, mintora_app)
-    with client.session_transaction() as session:
+    tenant_id = "a" * 32
+    monkeypatch.setattr(mintora_app, "validate_user_session", lambda *_args: True)
+    monkeypatch.setattr(mintora_app, "resolve_tenant_db_path", lambda *_args: str(db_path))
+    monkeypatch.setattr(mintora_app, "current_tenant_db_path", lambda: str(db_path))
+
+    member_client = mintora_app.app.test_client()
+    with member_client.session_transaction() as session:
+        session["mintora_authenticated"] = True
+        session["tenant_id"] = tenant_id
+        session["tenant_user_id"] = "member-user"
+        session["tenant_token_version"] = 0
         session["tenant_role"] = "member"
-    denied = client.post(
-        f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
+        session["mintora_csrf"] = "member-csrf"
+    member_headers = {"X-CSRF-Token": "member-csrf"}
+    denied = member_client.post(
+        f"/api/tasks/{task_id}/human-approval",
+        json={"decision": "approve"}, headers=member_headers,
     )
-    assert denied.status_code == 401
-    assert client.get(f"/api/tasks/{task_id}/human-approval").status_code == 401
+    assert denied.status_code == 403
+    assert member_client.get(
+        f"/api/tasks/{task_id}/human-approval"
+    ).status_code == 403
+
+    client = mintora_app.app.test_client()
     with client.session_transaction() as session:
-        session["tenant_role"] = "superadmin"
+        session["mintora_authenticated"] = True
+        session["tenant_id"] = tenant_id
+        session["tenant_user_id"] = "owner-user"
+        session["tenant_token_version"] = 0
+        session["tenant_role"] = "owner"
+        session["mintora_csrf"] = "owner-csrf"
+    owner_headers = {"X-CSRF-Token": "owner-csrf"}
     pending = client.get(f"/api/tasks/{task_id}/human-approval")
     assert pending.status_code == 200
     assert pending.get_json()["approval"]["status"] == "pending"
@@ -384,6 +403,7 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
     approved = client.post(
         f"/api/tasks/{task_id}/human-approval",
         json={"decision": "approve", "result_sha256": approval_digest},
+        headers=owner_headers,
     )
     assert approved.status_code == 200
     assert client.get(f"/api/tasks/{task_id}/human-approval").get_json()["approval"]["status"] == "approved"

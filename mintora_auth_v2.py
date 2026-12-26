@@ -736,6 +736,9 @@ def _audit_scope_denial(principal: dict, action: str, resource_id: str | None,
 def _scope_allowed(principal: dict, organization_id: str,
                    location_id: str, department_id: str) -> bool:
     role = principal["role_key"]
+    # The single Platform/Super Admin identity is the only platform-wide principal.
+    if role == "super_admin":
+        return True
     if organization_id != principal["organization_id"]:
         return False
     if role == "organization_admin":
@@ -745,6 +748,25 @@ def _scope_allowed(principal: dict, organization_id: str,
     if role == "location_manager":
         return True
     return role == "client_worker" and department_id == principal["department_id"]
+
+
+def _request_scoped_principal() -> dict | None:
+    """Return an authoritative RBAC principal, including the mirrored platform admin."""
+    if _platform_admin():
+        return {
+            "id": session["platform_admin_id"],
+            "role_key": "super_admin",
+            "organization_id": None,
+            "location_id": None,
+            "department_id": None,
+        }
+    user_id = session.get("mintora_rbac_user_id")
+    organization_id = session.get("mintora_rbac_org_id")
+    if not user_id or not organization_id:
+        return None
+    return _scoped_principal(
+        user_id, organization_id, session.get("mintora_rbac_token_version", -1)
+    )
 
 
 def _init_scoped_records() -> None:
@@ -803,13 +825,10 @@ def _enforce_scoped_api_guard():
 def scoped_records():
     """Reference scoped data API; all filtering and authorization are server-side."""
     import json
-    user_id = session["mintora_rbac_user_id"]
-    principal = _scoped_principal(
-        user_id, session["mintora_rbac_org_id"],
-        session.get("mintora_rbac_token_version", -1),
-    )
+    principal = _request_scoped_principal()
     if not principal:
         return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+    user_id = principal["id"]
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
         requested = {
@@ -850,7 +869,11 @@ def scoped_records():
             )
         return jsonify(ok=True, record_id=record_id), 201
     with rbac.connect(_db_path()) as conn:
-        if principal["role_key"] == "organization_admin":
+        if principal["role_key"] == "super_admin":
+            rows = conn.execute(
+                "SELECT id,organization_id,location_id,department_id,payload_json,created_at FROM scoped_records ORDER BY created_at DESC"
+            ).fetchall()
+        elif principal["role_key"] == "organization_admin":
             rows = conn.execute(
                 "SELECT id,organization_id,location_id,department_id,payload_json,created_at FROM scoped_records WHERE organization_id=? ORDER BY created_at DESC",
                 (principal["organization_id"],),
@@ -871,10 +894,9 @@ def scoped_records():
 @auth_v2.get("/api/v2/scoped/records/<record_id>")
 def get_scoped_record(record_id: str):
     import json
-    principal = _scoped_principal(
-        session["mintora_rbac_user_id"], session["mintora_rbac_org_id"],
-        session.get("mintora_rbac_token_version", -1),
-    )
+    principal = _request_scoped_principal()
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
     with rbac.connect(_db_path()) as conn:
         row = conn.execute(
             "SELECT * FROM scoped_records WHERE id=?", (record_id,)

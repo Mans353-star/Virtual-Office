@@ -1,0 +1,542 @@
+"""Scoped registration, organization-aware authentication and password recovery."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import smtplib
+import sqlite3
+import unicodedata
+import uuid
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from email.utils import formataddr
+
+from flask import Blueprint, current_app, jsonify, request, session
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import mintora_rbac as rbac
+from platform_admin_store import validate_platform_admin_session
+
+auth_v2 = Blueprint("mintora_auth_v2", __name__)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _stamp(value: datetime | None = None) -> str:
+    return (value or _now()).isoformat(timespec="seconds")
+
+
+def _db_path() -> str:
+    return str(current_app.config["MINTORA_RBAC_DB_PATH"])
+
+
+def _normalize_place(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", str(value or ""))
+    return " ".join(normalized.split()).casefold()
+
+
+def _hash_key(value: str) -> str:
+    key = str(current_app.config["SECRET_KEY"]).encode("utf-8")
+    return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _init_auth_tables() -> None:
+    path = _db_path()
+    rbac.init_rbac_db(path)
+    with rbac.connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS organization_name_keys (
+                normalized_name TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL UNIQUE
+                    REFERENCES organizations(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at TEXT NOT NULL,
+                consumed_at TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_password_reset_user
+                ON password_reset_tokens(user_id, created_at DESC);
+            CREATE TABLE IF NOT EXISTS auth_rate_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                key_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_auth_rate_events
+                ON auth_rate_events(action, key_hash, created_at);
+            """
+        )
+        # Rebuild normalized aliases without exposing or changing organization IDs.
+        for row in conn.execute("SELECT id,name FROM organizations").fetchall():
+            normalized = _normalize_place(row["name"])
+            if normalized:
+                conn.execute(
+                    """INSERT OR IGNORE INTO organization_name_keys
+                       (normalized_name,organization_id,created_at) VALUES(?,?,?)""",
+                    (normalized, row["id"], _stamp()),
+                )
+
+
+def _rate_limited(action: str, keys: list[str], *, limit: int, window_seconds: int) -> bool:
+    path = _db_path()
+    now = _now()
+    cutoff = _stamp(now - timedelta(seconds=window_seconds))
+    hashes = {_hash_key(f"{action}:{key}") for key in keys if key}
+    if not hashes:
+        hashes = {_hash_key(f"{action}:unknown")}
+    with rbac.connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM auth_rate_events WHERE created_at < ?", (_stamp(now - timedelta(days=2)),))
+        placeholders = ",".join("?" for _ in hashes)
+        count = conn.execute(
+            f"""SELECT COUNT(*) FROM auth_rate_events
+                WHERE action=? AND key_hash IN ({placeholders}) AND created_at>=?""",
+            (action, *sorted(hashes), cutoff),
+        ).fetchone()[0]
+        if count >= limit:
+            return True
+        conn.executemany(
+            "INSERT INTO auth_rate_events(action,key_hash,created_at) VALUES(?,?,?)",
+            [(action, item, _stamp(now)) for item in sorted(hashes)],
+        )
+    return False
+
+
+def _audit(action: str, outcome: str, *, user_id: str | None = None,
+           organization_id: str | None = None, details: dict | None = None) -> None:
+    try:
+        rbac.record_audit(
+            _db_path(), event_type="authentication", action=action,
+            resource_type="user" if user_id else "session", resource_id=user_id,
+            actor_user_id=user_id, outcome=outcome, organization_id=organization_id,
+            details=details or {}, ip_address=request.remote_addr,
+            user_agent=request.headers.get("User-Agent", "")[:512],
+            request_id=request.headers.get("X-Request-ID", ""),
+        )
+    except (sqlite3.Error, ValueError):
+        current_app.logger.exception("RBAC authentication audit write failed")
+
+
+def _resolve_or_create_org(place_name: str) -> str:
+    normalized = _normalize_place(place_name)
+    if not 2 <= len(normalized) <= 160:
+        raise ValueError("اسم المكان مطلوب ويجب أن يكون بين 2 و160 حرفاً.")
+    path = _db_path()
+    with rbac.connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT organization_id FROM organization_name_keys
+               WHERE normalized_name=?""", (normalized,),
+        ).fetchone()
+        if row:
+            return str(row["organization_id"])
+        org_id = uuid.uuid4().hex
+        stamp = _stamp()
+        slug = "org-" + hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
+        conn.execute(
+            """INSERT INTO organizations(id,name,slug,status,created_at,updated_at)
+               VALUES(?,?,?,'active',?,?)""",
+            (org_id, " ".join(str(place_name).split()), slug, stamp, stamp),
+        )
+        conn.execute(
+            """INSERT INTO organization_name_keys(normalized_name,organization_id,created_at)
+               VALUES(?,?,?)""", (normalized, org_id, stamp),
+        )
+        return org_id
+
+
+def register_pending_user(*, email: str, display_name: str, password: str,
+                          place_name: str) -> str:
+    organization_id = _resolve_or_create_org(place_name)
+    user_id = rbac.create_pending_user(
+        _db_path(), email, display_name, password, organization_id=organization_id,
+    )
+    _audit("registration_pending", "pending", user_id=user_id,
+           organization_id=organization_id)
+    return user_id
+
+
+def authenticate_scoped_user(email: str, password: str, place_name: str) -> dict | None:
+    clean_email = str(email or "").strip().lower()
+    normalized = _normalize_place(place_name)
+    with rbac.connect(_db_path()) as conn:
+        row = conn.execute(
+            """SELECT u.id,u.email,u.display_name,u.password_hash,u.status,
+                      u.organization_id,u.location_id,u.department_id,u.token_version,
+                      o.name AS organization_name,o.status AS organization_status,
+                      r.role_key
+               FROM users u
+               JOIN organizations o ON o.id=u.organization_id
+               LEFT JOIN user_roles ur ON ur.user_id=u.id
+               LEFT JOIN roles r ON r.id=ur.role_id
+               JOIN organization_name_keys nk ON nk.organization_id=o.id
+               WHERE u.email=? COLLATE NOCASE AND nk.normalized_name=?
+               ORDER BY CASE WHEN r.role_key IS NULL THEN 1 ELSE 0 END LIMIT 1""",
+            (clean_email, normalized),
+        ).fetchone()
+    if not row:
+        _audit("login_failed", "failure", details={"reason": "invalid_credentials"})
+        return None
+    if not check_password_hash(row["password_hash"], str(password or "")):
+        _audit("login_failed", "failure", user_id=row["id"],
+               organization_id=row["organization_id"],
+               details={"reason": "invalid_credentials"})
+        return None
+    if row["status"] != "active" or row["organization_status"] != "active" or not row["role_key"]:
+        _audit("login_denied", "denied", user_id=row["id"],
+               organization_id=row["organization_id"],
+               details={"reason": "account_pending_or_inactive"})
+        return {"pending": True}
+    result = dict(row)
+    result.pop("password_hash", None)
+    result["pending"] = False
+    _audit("login_succeeded", "success", user_id=row["id"],
+           organization_id=row["organization_id"])
+    return result
+
+
+def validate_scoped_session(user_id: str, organization_id: str, token_version: int) -> bool:
+    with rbac.connect(_db_path()) as conn:
+        row = conn.execute(
+            """SELECT 1 FROM users u JOIN organizations o ON o.id=u.organization_id
+               WHERE u.id=? AND u.organization_id=? AND u.token_version=?
+                 AND u.status='active' AND o.status='active'
+                 AND EXISTS(SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id)""",
+            (user_id, organization_id, int(token_version)),
+        ).fetchone()
+    return row is not None
+
+
+def _send_reset_email(email: str, token: str) -> bool:
+    host = os.environ.get("MINTORA_SMTP_HOST", "").strip()
+    sender = os.environ.get("MINTORA_SMTP_FROM", "").strip()
+    if not host or not sender:
+        current_app.logger.error("Password reset email is not configured; SMTP host/from are required.")
+        return False
+    port = int(os.environ.get("MINTORA_SMTP_PORT", "587"))
+    username = os.environ.get("MINTORA_SMTP_USERNAME", "")
+    password = os.environ.get("MINTORA_SMTP_PASSWORD", "")
+    use_tls = os.environ.get("MINTORA_SMTP_STARTTLS", "1").strip().lower() not in {"0", "false", "no"}
+    base_url = current_app.config.get("MINTORA_PUBLIC_BASE_URL", "").rstrip("/")
+    reset_url = f"{base_url}/reset-password?token={token}"
+    message = EmailMessage()
+    message["Subject"] = "Mintora password reset"
+    message["From"] = sender
+    message["To"] = email
+    message.set_content(
+        "A password reset was requested for your Mintora account.\n"
+        f"Use this one-time link within 20 minutes: {reset_url}\n"
+        "If you did not request this, ignore this message."
+    )
+    try:
+        with smtplib.SMTP(host, port, timeout=10) as server:
+            if use_tls:
+                server.starttls()
+            if username:
+                server.login(username, password)
+            server.send_message(message)
+        return True
+    except (OSError, smtplib.SMTPException):
+        current_app.logger.exception("Password reset email delivery failed.")
+        return False
+
+
+def request_password_reset(email: str, place_name: str, ip_address: str) -> None:
+    clean_email = str(email or "").strip().lower()
+    normalized = _normalize_place(place_name)
+    if _rate_limited("forgot_password", [clean_email, ip_address], limit=5, window_seconds=3600):
+        _audit("password_reset_rate_limited", "denied")
+        return
+    with rbac.connect(_db_path()) as conn:
+        user = conn.execute(
+            """SELECT u.id,u.email,u.organization_id FROM users u
+               JOIN organization_name_keys nk ON nk.organization_id=u.organization_id
+               JOIN organizations o ON o.id=u.organization_id
+               WHERE u.email=? COLLATE NOCASE AND nk.normalized_name=?
+                 AND u.status IN ('active','pending') AND o.status='active'""",
+            (clean_email, normalized),
+        ).fetchone()
+        if not user:
+            _audit("password_reset_requested", "pending",
+                   details={"result": "not_eligible"})
+            return
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        now = _now()
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """INSERT INTO password_reset_tokens(token_hash,user_id,expires_at,created_at)
+               VALUES(?,?,?,?)""",
+            (token_hash, user["id"], _stamp(now + timedelta(minutes=20)), _stamp(now)),
+        )
+    _audit("password_reset_requested", "pending", user_id=user["id"],
+           organization_id=user["organization_id"])
+    _send_reset_email(user["email"], raw_token)
+
+
+def consume_password_reset(token: str, new_password: str) -> bool:
+    password = str(new_password or "")
+    if not 16 <= len(password) <= 256:
+        raise ValueError("كلمة المرور يجب أن تكون من 16 إلى 256 حرفاً.")
+    raw_token = str(token or "")
+    if not 32 <= len(raw_token) <= 256:
+        return False
+    if _rate_limited("reset_password", [request.remote_addr or "unknown",
+                                        hashlib.sha256(raw_token.encode()).hexdigest()],
+                     limit=10, window_seconds=3600):
+        return False
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now = _stamp()
+    with rbac.connect(_db_path()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT t.user_id,u.organization_id FROM password_reset_tokens t
+               JOIN users u ON u.id=t.user_id
+               WHERE t.token_hash=? AND t.consumed_at IS NULL
+                 AND t.expires_at>? AND u.status IN ('active','pending')""",
+            (token_hash, now),
+        ).fetchone()
+        if not row:
+            return False
+        conn.execute(
+            """UPDATE users SET password_hash=?,token_version=token_version+1,updated_at=?
+               WHERE id=?""",
+            (generate_password_hash(password), now, row["user_id"]),
+        )
+        conn.execute(
+            "UPDATE password_reset_tokens SET consumed_at=? WHERE token_hash=?",
+            (now, token_hash),
+        )
+        conn.execute(
+            """UPDATE password_reset_tokens SET consumed_at=?
+               WHERE user_id=? AND consumed_at IS NULL""",
+            (now, row["user_id"]),
+        )
+        conn.execute(
+            """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
+               resource_id,outcome,organization_id,details_json,created_at)
+               VALUES(?,'authentication','password_reset_completed','user',?,'success',?,'{}',?)""",
+            (row["user_id"], row["user_id"], row["organization_id"], now),
+        )
+    return True
+
+
+def approve_pending_user(user_id: str, *, role_key: str, organization_id: str,
+                         location_id: str | None, department_id: str | None,
+                         actor_admin_id: str) -> None:
+    if role_key not in {"organization_admin", "location_manager", "client_worker"}:
+        raise ValueError("الدور المطلوب غير مسموح به.")
+    if role_key == "organization_admin" and (location_id or department_id):
+        raise ValueError("مدير المؤسسة لا يحتاج نطاق فرع أو قسم.")
+    if role_key == "location_manager" and (not location_id or department_id):
+        raise ValueError("مدير الفرع يحتاج فرعاً واحداً فقط.")
+    if role_key == "client_worker" and (not location_id or not department_id):
+        raise ValueError("العامل يحتاج فرعاً وقسماً محددين.")
+    stamp = _stamp()
+    with rbac.connect(_db_path()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        user = conn.execute(
+            "SELECT organization_id,status FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        if not user or user["status"] != "pending" or user["organization_id"] != organization_id:
+            raise ValueError("الحساب غير موجود أو لم يعد في حالة انتظار داخل المؤسسة المحددة.")
+        if location_id:
+            location = conn.execute(
+                "SELECT 1 FROM locations WHERE id=? AND organization_id=? AND status='active'",
+                (location_id, organization_id),
+            ).fetchone()
+            if not location:
+                raise ValueError("الفرع غير تابع للمؤسسة أو غير نشط.")
+        if department_id:
+            department = conn.execute(
+                """SELECT 1 FROM departments WHERE id=? AND organization_id=?
+                   AND location_id=? AND status='active'""",
+                (department_id, organization_id, location_id),
+            ).fetchone()
+            if not department:
+                raise ValueError("القسم غير تابع للفرع والمؤسسة المحددين.")
+        conn.execute(
+            """UPDATE users SET location_id=?,department_id=?,status='active',
+               token_version=token_version+1,updated_at=? WHERE id=?""",
+            (location_id, department_id, stamp, user_id),
+        )
+        role = conn.execute("SELECT id FROM roles WHERE role_key=?", (role_key,)).fetchone()
+        conn.execute(
+            """INSERT INTO user_roles(id,user_id,role_id,organization_id,location_id,
+               department_id,created_at) VALUES(?,?,?,?,?,?,?)""",
+            (uuid.uuid4().hex, user_id, role["id"], organization_id,
+             location_id, department_id, stamp),
+        )
+        conn.execute(
+            "UPDATE organizations SET status='active',updated_at=? WHERE id=?",
+            (stamp, organization_id),
+        )
+        conn.execute(
+            """INSERT INTO audit_logs(event_type,action,resource_type,resource_id,
+               outcome,organization_id,location_id,department_id,details_json,created_at)
+               VALUES('authorization','user_approved','user',?,'success',?,?,?,?,?)""",
+            (user_id, organization_id, location_id, department_id,
+             '{"role":"' + role_key + '","approved_by":"' + actor_admin_id + '"}', stamp),
+        )
+
+
+def _platform_admin() -> bool:
+    admin_id = session.get("platform_admin_id")
+    return bool(
+        session.get("mintora_authenticated")
+        and session.get("tenant_id") == "legacy"
+        and session.get("tenant_role") == "superadmin"
+        and admin_id
+        and validate_platform_admin_session(
+            current_app.config["PLATFORM_ADMIN_DB_PATH"], admin_id,
+            session.get("platform_admin_token_version", -1),
+        )
+    )
+
+
+@auth_v2.before_request
+def _auth_v2_rate_limit_guard():
+    if request.path.endswith("/login"):
+        data = request.get_json(silent=True) or {}
+        email = str(data.get("email") or data.get("username") or "").strip().lower()
+        if _rate_limited("login_v2", [email, request.remote_addr or "unknown"],
+                         limit=10, window_seconds=900):
+            _audit("login_rate_limited", "denied")
+            return jsonify(error="تعذر تسجيل الدخول حالياً. حاول لاحقاً.", code="rate_limited"), 429
+
+
+@auth_v2.post("/api/v2/auth/register")
+def register():
+    data = request.get_json(silent=True) or {}
+    try:
+        user_id = register_pending_user(
+            email=data.get("email"), display_name=data.get("display_name"),
+            password=data.get("password"), place_name=data.get("place_name"),
+        )
+    except sqlite3.IntegrityError:
+        return jsonify(message="إذا كانت البيانات صالحة فسيتم إرسالها للمراجعة.", status="pending"), 202
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, status="pending", user_id=user_id,
+                   message="تم استلام طلب التسجيل وسيظل معلقاً حتى اعتماده."), 202
+
+
+@auth_v2.post("/api/v2/auth/login")
+def login():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    place_name = str(data.get("place_name") or "")
+    if not email or not password or not place_name:
+        return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
+    account = authenticate_scoped_user(email, password, place_name)
+    if not account:
+        return jsonify(error="بيانات الدخول غير صحيحة.", code="invalid_credentials"), 401
+    if account.get("pending"):
+        return jsonify(error="الحساب قيد المراجعة ولم يتم اعتماده بعد.", code="account_pending"), 403
+    session.clear()
+    session.permanent = True
+    session["mintora_authenticated"] = True
+    session["mintora_rbac_authenticated"] = True
+    session["mintora_rbac_user_id"] = account["id"]
+    session["mintora_rbac_org_id"] = account["organization_id"]
+    session["mintora_rbac_token_version"] = account["token_version"]
+    session["mintora_rbac_role"] = account["role_key"]
+    session["mintora_csrf"] = secrets.token_urlsafe(32)
+    response = jsonify(ok=True, authenticated=True, role=account["role_key"],
+                       organization_id=account["organization_id"],
+                       organization_name=account["organization_name"],
+                       csrf_token=session["mintora_csrf"])
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@auth_v2.get("/api/v2/auth/session")
+def auth_session():
+    user_id = session.get("mintora_rbac_user_id")
+    org_id = session.get("mintora_rbac_org_id")
+    valid = bool(
+        session.get("mintora_rbac_authenticated") and user_id and org_id
+        and validate_scoped_session(user_id, org_id,
+                                    session.get("mintora_rbac_token_version", -1))
+    )
+    if not valid and session.get("mintora_rbac_authenticated"):
+        session.clear()
+    response = jsonify(
+        authenticated=valid,
+        role=session.get("mintora_rbac_role") if valid else None,
+        organization_id=org_id if valid else None,
+        csrf_token=session.get("mintora_csrf") if valid else None,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@auth_v2.post("/api/v2/auth/forgot-password")
+def forgot_password():
+    data = request.get_json(silent=True) or {}
+    # The same generic response is returned for known, unknown and rate-limited accounts.
+    request_password_reset(data.get("email"), data.get("place_name"),
+                           request.remote_addr or "unknown")
+    response = jsonify(message="إذا كانت البيانات مطابقة لحساب مسجل، فستصلك تعليمات الاستعادة.")
+    response.headers["Cache-Control"] = "no-store"
+    return response, 202
+
+
+@auth_v2.post("/api/v2/auth/reset-password")
+def reset_password():
+    data = request.get_json(silent=True) or {}
+    try:
+        changed = consume_password_reset(data.get("token"), data.get("new_password"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    if not changed:
+        return jsonify(error="الرابط غير صالح أو منتهي الصلاحية أو سبق استخدامه.",
+                       code="invalid_or_expired_token"), 400
+    session.clear()
+    response = jsonify(ok=True, authenticated=False, reauthentication_required=True)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@auth_v2.post("/api/v2/auth/logout")
+def logout():
+    session.clear()
+    response = jsonify(ok=True, authenticated=False)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@auth_v2.post("/api/v2/admin/users/<user_id>/approve")
+def approve_user(user_id: str):
+    if not _platform_admin():
+        return jsonify(error="غير مصرح.", code="forbidden"), 403
+    data = request.get_json(silent=True) or {}
+    try:
+        approve_pending_user(
+            user_id, role_key=str(data.get("role_key") or ""),
+            organization_id=str(data.get("organization_id") or ""),
+            location_id=data.get("location_id"),
+            department_id=data.get("department_id"),
+            actor_admin_id=session["platform_admin_id"],
+        )
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, user_id=user_id, status="active")
+
+
+def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str) -> None:
+    app.config["MINTORA_RBAC_DB_PATH"] = rbac_db_path
+    app.config["PLATFORM_ADMIN_DB_PATH"] = platform_admin_db_path
+    with app.app_context():
+        _init_auth_tables()
+    app.register_blueprint(auth_v2)

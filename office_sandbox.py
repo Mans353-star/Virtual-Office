@@ -163,7 +163,8 @@ def run_office_acceptance_suite(
                 "human_approval_boundary": "لا تتجاوز بوابات الموافقة" in prompt,
             }
             output = invoke(role, prompt, ROLE_SCHEMAS[role])
-            output_checks = _role_output_checks(role, output)\n            test["checks"] = [
+            output_checks = _role_output_checks(role, output)
+            test["checks"] = [
                 {"name": name, "passed": bool(ok)}
                 for name, ok in {**prompt_checks, **output_checks}.items()
             ]

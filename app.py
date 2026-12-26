@@ -347,6 +347,15 @@ def require_owner_session():
         if not resolve_tenant_db_path(TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id):
             session.clear()
             return jsonify(error="مساحة الحساب غير متاحة.", code="tenant_unavailable"), 503
+        # Legacy tenant identities have only tenant-wide owner/admin/member claims.
+        # They do not carry an authoritative RBAC organization/location/department
+        # assignment, so no legacy operational API may trust them during migration.
+        # Logout remains available; the session endpoint is handled above.
+        if request.path != "/api/auth/logout":
+            return jsonify(
+                error="تم إيقاف واجهات الحساب القديمة لحين ربط المستخدم بنطاق RBAC معتمد.",
+                code="legacy_rbac_migration_required",
+            ), 403
     if not app.testing and request.method not in ("GET", "HEAD", "OPTIONS"):
         supplied = request.headers.get("X-CSRF-Token", "")
         expected = session.get("mintora_csrf", "")

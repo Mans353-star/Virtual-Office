@@ -263,3 +263,98 @@ def test_four_role_permission_matrix_and_platform_wide_super_admin_access(scoped
 
     # A tenant administrator cannot retrieve the same cross-organization record.
     assert org_admin.get(f"/api/v2/scoped/records/{record_id}").status_code == 403
+
+
+def test_scoped_records_full_crud_uses_persisted_owner_for_all_four_roles(scoped_app):
+    app = scoped_app["app"]
+    org_admin = _login(app, "org@example.test")
+    manager = _login(app, "manager@example.test")
+    worker = _login(app, "worker@example.test")
+    platform_admin = _platform_login(app)
+
+    other_org = rbac.create_organization(
+        scoped_app["db"], "CRUD Foreign Organization", "crud-foreign-organization"
+    )
+    other_location = rbac.create_location(
+        scoped_app["db"], other_org, "CRUD Foreign Branch", "crud-foreign-branch"
+    )
+    other_department = rbac.create_department(
+        scoped_app["db"], other_org, other_location, "CRUD Foreign Team", "crud-foreign-team"
+    )
+
+    # Each principal creates a record with scope persisted by the server.
+    org_record = _create_record(
+        org_admin, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_a"], "org-owned"
+    )
+    manager_record = _create_record(
+        manager, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_a"], "manager-owned"
+    )
+    worker_record = _create_record(
+        worker, scoped_app["org"], scoped_app["loc_a"], scoped_app["dept_a"], "worker-owned"
+    )
+    platform_record_response = platform_admin.post("/api/v2/scoped/records", json={
+        "organization_id": other_org, "location_id": other_location,
+        "department_id": other_department, "payload": {"title": "platform-owned"},
+    })
+    assert platform_record_response.status_code == 201
+    platform_record = platform_record_response.get_json()["record_id"]
+
+    # Read access is derived from the stored organization/location/department.
+    assert org_admin.get(f"/api/v2/scoped/records/{org_record}").status_code == 200
+    assert manager.get(f"/api/v2/scoped/records/{manager_record}").status_code == 200
+    assert worker.get(f"/api/v2/scoped/records/{worker_record}").status_code == 200
+    assert platform_admin.get(f"/api/v2/scoped/records/{platform_record}").status_code == 200
+
+    # Each role can update within its scope; a worker can update only its own row.
+    for client, record_id in (
+        (org_admin, org_record), (manager, manager_record),
+        (worker, worker_record), (platform_admin, platform_record),
+    ):
+        response = client.patch(
+            f"/api/v2/scoped/records/{record_id}",
+            json={"payload": {"title": "updated"}},
+        )
+        assert response.status_code == 200, response.get_json()
+
+    # A same-department worker cannot mutate another actor's record.
+    for method in ("patch", "delete"):
+        response = getattr(worker, method)(
+            f"/api/v2/scoped/records/{manager_record}",
+            **({"json": {"payload": {"title": "forged"}}} if method == "patch" else {}),
+        )
+        assert response.status_code == 403
+
+    # Cross-scope attempts are rejected based on the persisted row, not forged body scope.
+    foreign_branch_record = _create_record(
+        org_admin, scoped_app["org"], scoped_app["loc_b"], scoped_app["dept_c"], "foreign-branch"
+    )
+    assert manager.patch(
+        f"/api/v2/scoped/records/{foreign_branch_record}",
+        json={"organization_id": scoped_app["org"], "location_id": scoped_app["loc_a"],
+              "department_id": scoped_app["dept_a"], "payload": {"title": "forged-scope"}},
+    ).status_code == 403
+    assert org_admin.delete(f"/api/v2/scoped/records/{platform_record}").status_code == 403
+    assert worker.delete(f"/api/v2/scoped/records/{foreign_branch_record}").status_code == 403
+
+    # Delete is independently authorized for each role, and successful mutations persist.
+    for client, record_id in (
+        (org_admin, org_record), (manager, manager_record),
+        (worker, worker_record), (platform_admin, platform_record),
+    ):
+        response = client.delete(f"/api/v2/scoped/records/{record_id}")
+        assert response.status_code == 200, response.get_json()
+        assert client.get(f"/api/v2/scoped/records/{record_id}").status_code == 404
+
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        remaining = conn.execute(
+            "SELECT id,payload_json FROM scoped_records WHERE id IN (?,?,?,?)",
+            (org_record, manager_record, worker_record, platform_record),
+        ).fetchall()
+        assert remaining == []
+        denied = conn.execute(
+            """SELECT COUNT(*) FROM audit_logs
+               WHERE outcome='denied' AND action IN (
+                 'scoped_record_update_denied','scoped_record_delete_denied'
+               )"""
+        ).fetchone()[0]
+        assert denied >= 4

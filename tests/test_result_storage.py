@@ -7,6 +7,8 @@ import pytest
 
 
 from security_test_helpers import set_platform_admin_session
+
+
 @pytest.fixture
 def storage_client(tmp_path, monkeypatch):
     old = {

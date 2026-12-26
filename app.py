@@ -2168,7 +2168,7 @@ def build_chain(provider, model):
 def call_with_fallback(provider, model, system, user, parse=None, chain=None, files=None,
                        task_id=None, agent_role="manager", pre_reserved_id=None):
     """ينفذ على موديل واحد محدد؛ لا ينتقل إلى موديل آخر عند الفشل."""
-    if SANDBOX_MODE:
+    if SANDBOX_MODE or STAGING_MOCK_MODE:
         schema_marker = "رد بـ JSON فقط بالشكل:"
         schema_start = system.rfind(schema_marker)
         schema = system[schema_start + len(schema_marker):].strip().splitlines()[0] if schema_start >= 0 else system
@@ -6794,7 +6794,7 @@ def quote_image_generation():
     user_id = str(session.get("tenant_user_id") or "").strip()
     if not tenant_id or not user_id:
         return jsonify(error="يلزم تسجيل الدخول."), 401
-    if SANDBOX_MODE:
+    if SANDBOX_MODE or STAGING_MOCK_MODE:
         return jsonify(error="إنشاء الصور الخارجي متوقف داخل بيئة الاختبار المعزولة."), 403
     if not _wallet_ledger_enforced_for_tenant(tenant_id):
         return jsonify(error="إنشاء الصور يتطلب تفعيل محفظة Mintora الفعلية؛ لم نسمح بطلب غير محسوب."), 409

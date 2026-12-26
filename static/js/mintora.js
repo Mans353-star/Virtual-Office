@@ -395,9 +395,14 @@ function renderWallet(){
   </tr>`).join("");
   const quotaText = `حصة اليوم: ${format(quota.daily_limit)} | محجوز/مرسل: ${format(quota.reserved_or_submitted_today)} | متاح: ${format(quota.available_today)} توكنز`;
   const financialText = walletSummaryData?.financial_ledger?.message || "لا توجد بيانات مالية مفعّلة.";
+  const balanceAlert = walletSummaryData?.wallet_balance_alert;
+  const balanceAlertText = balanceAlert && balanceAlert.status !== "unknown"
+    ? `تنبيه الرصيد: ${balanceAlert.status === "critical" ? "حرج" : balanceAlert.status === "warning" ? "تحذير" : "طبيعي"} — المتاح ${format(balanceAlert.remaining_percent)}% من إجمالي الشحن المعتمد. ${balanceAlert.message || ""}`
+    : (balanceAlert?.message || "");
   $("walletUsageSummary").innerHTML = `
     <div class="wallet-demo-label">${esc(quotaText)}</div>
     <div class="wallet-demo-label">رصيد وحدات Mintora: ${format(walletSummaryData?.wallet_units_ledger?.balance_units)} | محجوز: ${format(walletSummaryData?.wallet_units_ledger?.reserved_units)} | متاح: ${format(walletSummaryData?.wallet_units_ledger?.available_units)}</div>
+    ${balanceAlertText ? `<div class="wallet-demo-label" role="status">${esc(balanceAlertText)}</div>` : ""}
     <div class="table-scroll"><table class="usage-table"><thead><tr>
       <th>الترتيب</th><th>التصنيف</th><th>المصدر</th><th>المزوّد</th><th>الموديل</th><th>إدخال</th><th>إخراج</th><th>الإجمالي</th><th>وحدات Mintora</th><th>تكلفة المزود</th><th>التسعير</th>
     </tr></thead><tbody>${rows || '<tr><td colspan="11">لا يوجد استهلاك مسجل لهذا الشهر.</td></tr>'}</tbody></table></div>

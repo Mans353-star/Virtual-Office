@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.staging.example
 *.pem
 *.key
 
@@ -30,3 +31,6 @@ platform_usage.sqlite3
 platform_usage.sqlite3-*
 platform_wallet.sqlite3
 platform_wallet.sqlite3-*
+
+# Isolated staging runtime data (never commit databases, uploads or credentials)
+staging-data/

@@ -57,6 +57,41 @@ def test_wallet_office_sanitizes_invalid_negative_and_non_finite_usage_values():
     assert result["metrics"]["unidentified_provider_rows"] == 1
 
 
+@pytest.mark.parametrize(
+    ("available", "expected_status", "expected_percent"),
+    [
+        (800, "healthy", 80.0),
+        (200, "warning", 20.0),
+        (100, "critical", 10.0),
+        (0, "critical", 0.0),
+    ],
+)
+def test_wallet_balance_alert_thresholds(available, expected_status, expected_percent):
+    result = build_wallet_office_review(
+        [], [],
+        wallet_balance={
+            "balance_units": available, "reserved_units": 0,
+            "available_units": available,
+        },
+        wallet_funded_units=1000,
+    )
+    alert = result["wallet_balance_alert"]
+    assert alert["status"] == expected_status
+    assert alert["remaining_percent"] == expected_percent
+    assert alert["warning_threshold_percent"] == 20
+    assert alert["critical_threshold_percent"] == 10
+
+
+def test_wallet_balance_alert_is_unknown_without_verified_funding_total():
+    result = build_wallet_office_review(
+        [], [],
+        wallet_balance={"balance_units": 0, "reserved_units": 0, "available_units": 0},
+        wallet_funded_units=0,
+    )
+    assert result["wallet_balance_alert"]["status"] == "unknown"
+    assert result["wallet_balance_alert"]["requires_topup_review"] is False
+
+
 def test_wallet_office_breaks_ties_deterministically():
     records = [
         {"usage_source": "provider_reported", "provider": "z", "model": "b", "call_count": 1, "total_units": 10},

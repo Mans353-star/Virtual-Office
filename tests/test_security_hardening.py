@@ -288,3 +288,42 @@ def test_html_content_security_policy_blocks_inline_scripts_and_styles(secured_c
     assert "script-src 'self'" in policy
     assert "style-src 'self'" in policy
     assert "'unsafe-inline'" not in policy
+
+
+
+def test_tools_api_exposes_only_capability_counts_not_internal_tool_names(secured_client):
+    import json
+
+    client, headers = secured_client
+    response = client.get("/api/tools", headers=headers)
+    assert response.status_code == 200
+    payload = json.dumps(response.get_json(), ensure_ascii=False).lower()
+    for internal_name in (
+        "ruff", "py_compile", "bandit", "semgrep", "sympy",
+        "cantools", "pandas", "ffmpeg", "pillow", "install",
+    ):
+        assert internal_name not in payload
+    for office_tools in response.get_json()["tools"].values():
+        assert set(office_tools) == {"count", "available_count"}
+
+
+def test_task_log_api_masks_historical_internal_tool_names(secured_client):
+    client, headers = secured_client
+    with mintora_app.db() as conn:
+        mintora_app.log_event(
+            conn, None, "tool_run", "منفذ المهام",
+            "Bandit على customer.docx; pip install bandit",
+        )
+        mintora_app.log_event(
+            conn, None, "tool_missing", "منفذ المهام",
+            "أداة Ruff مش منزّلة: pip install ruff",
+        )
+
+    response = client.get("/api/log", headers=headers)
+    assert response.status_code == 200
+    events = response.get_json()["events"]
+    tool_events = [item for item in events if item["event"] in {"tool_run", "tool_missing"}]
+    assert len(tool_events) == 2
+    assert all("bandit" not in item["detail"].lower() for item in tool_events)
+    assert all("ruff" not in item["detail"].lower() for item in tool_events)
+    assert all("pip install" not in item["detail"].lower() for item in tool_events)

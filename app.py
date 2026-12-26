@@ -3886,7 +3886,8 @@ def office_factory_sandbox_test_api(draft_id):
             actor,
             f"draft_id={draft_id}; passed={report['passed_roles']}; failed={report['failed_roles']}; sha256={digest}",
         )
-    return jsonify(ok=report["passed"], draft_id=draft_id, draft_status=row["status"], report=report), (200 if report["passed"] else 422)
+    report["audit_event_recorded"] = True
+    return jsonify(ok=report["passed"], draft_id=draft_id, draft_status=row["status"], report=report)
 
 
 @app.route("/api/office-factory/drafts/<int:draft_id>/approve", methods=["POST"])

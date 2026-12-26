@@ -31,7 +31,7 @@ def test_docx_rejects_path_traversal_and_windows_separator_members():
     traversal = _docx([("../outside.txt", b"x")])
     assert "مسار داخلي غير آمن" in upload_content_problem(traversal, "docx")
 
-    windows_path = _docx([("word\\\\..\\\\outside.txt", b"x")])
+    windows_path = _docx([("word\\..\\outside.txt", b"x")])
     assert "مسار داخلي غير آمن" in upload_content_problem(windows_path, "docx")
 
 

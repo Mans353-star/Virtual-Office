@@ -506,7 +506,7 @@ def test_member_cannot_create_or_list_office_factory_drafts(api_client):
     assert denied_create.status_code == 403
 
 
-def test_office_factory_drafts_are_isolated_between_tenants(api_client):
+def test_office_factory_drafts_are_isolated_between_tenants(api_client, monkeypatch):
     tenant_a = getattr(api_client, "_mintora_test_tenant")
     set_role(api_client, "owner")
     headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
@@ -544,6 +544,13 @@ def test_office_factory_drafts_are_isolated_between_tenants(api_client):
     assert isolated.status_code == 200
     assert isolated.get_json()["drafts"] == []
     assert tenant_a["tenant_id"] != tenant_b["tenant_id"]
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    cross_tenant_test = api_client.post(
+        f"/api/office-factory/drafts/{created.get_json()['draft_id']}/sandbox-test",
+        json={},
+        headers=headers,
+    )
+    assert cross_tenant_test.status_code == 404
 
 
 def test_office_factory_requires_explicit_approval_confirmation(api_client):

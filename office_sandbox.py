@@ -6,6 +6,7 @@ provider adapter. It never executes generated code or invokes external tools.
 from __future__ import annotations
 
 import hmac
+import math
 from typing import Callable
 
 from office_factory import ROLES, blueprint_digest, build_profile_prompt, validate_blueprint

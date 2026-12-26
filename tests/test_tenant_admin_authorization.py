@@ -619,10 +619,82 @@ def test_office_factory_sandbox_endpoint_runs_all_seven_roles_without_external_c
             (draft_id,),
         ).fetchone()["status"]
     assert status == "draft"
+    approved = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/approve",
+        json={"confirm": True},
+        headers=headers,
+    )
+    assert approved.status_code == 201, approved.get_json()
+
+
+def test_office_factory_sandbox_test_is_available_in_opted_in_development_without_provider_calls(api_client, monkeypatch):
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", False)
+    monkeypatch.setenv("MINTORA_ENV", "development")
+    monkeypatch.setenv("MINTORA_OFFICE_FACTORY_SANDBOX_TESTS", "1")
+    monkeypatch.setattr(
+        mintora_app, "call_with_fallback",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("live provider must not be called")),
+    )
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_id": "dev_sandbox_test",
+            "office_title": "مكتب اختبار التطوير",
+            "purpose": "اختبار قبول محلي.",
+            "task_types": ["تحليل", "تنفيذ", "مراجعة"],
+            "boundaries": ["لا اتصالات خارجية."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    tested = api_client.post(
+        f"/api/office-factory/drafts/{created.get_json()['draft_id']}/sandbox-test",
+        json={}, headers=headers,
+    )
+    assert tested.status_code == 200, tested.get_json()
+    assert tested.get_json()["report"]["passed"] is True
+
+
+def test_office_factory_approval_rejects_tampered_sandbox_report(api_client, monkeypatch):
+    monkeypatch.setattr(mintora_app, "SANDBOX_MODE", True)
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_id": "tampered_sandbox_report",
+            "office_title": "مكتب تقرير اختبار معدل",
+            "purpose": "اختبار رفض تقرير غير موثوق.",
+            "task_types": ["تحليل", "تنفيذ", "مراجعة"],
+            "boundaries": ["لا اتصالات خارجية."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    draft_id = created.get_json()["draft_id"]
+    tested = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/sandbox-test",
+        json={}, headers=headers,
+    )
+    assert tested.status_code == 200
+    with mintora_app.db() as conn:
+        conn.execute(
+            "UPDATE office_factory_drafts SET sandbox_report_json=? WHERE id=?",
+            ("{}", draft_id),
+        )
+    approval = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/approve",
+        json={"confirm": True}, headers=headers,
+    )
+    assert approval.status_code == 409
 
 
 def test_office_factory_sandbox_endpoint_is_hidden_outside_sandbox(api_client, monkeypatch):
     monkeypatch.setattr(mintora_app, "SANDBOX_MODE", False)
+    monkeypatch.delenv("MINTORA_ENV", raising=False)
+    monkeypatch.delenv("MINTORA_OFFICE_FACTORY_SANDBOX_TESTS", raising=False)
     set_role(api_client, "owner")
     response = api_client.post(
         "/api/office-factory/drafts/1/sandbox-test",

@@ -31,7 +31,7 @@ def test_benchmark_runs_three_cases_sequentially_and_compares_with_golden_baseli
         state["index"] += 1
         calls.append((model, files, max_output_tokens, user))
         case = BENCHMARK_CASES[index]
-        state["usage"] = _usage("gemini", model, index)
+        state["usage"] = _usage("ollama_local", model, index)
         return json.dumps(case["expected"], ensure_ascii=False)
 
     def consume():
@@ -40,7 +40,7 @@ def test_benchmark_runs_three_cases_sequentially_and_compares_with_golden_baseli
         return value
 
     report = run_model_benchmark(
-        "gemini", "test-model", invoke, consume, clear,
+        "ollama_local", "test-model", invoke, consume, clear,
         clock=iter([0.0, 0.1, 1.0, 1.2, 2.0, 2.3]).__next__,
     )
 
@@ -76,7 +76,7 @@ def test_benchmark_stops_after_first_call_when_native_usage_metadata_is_missing(
         return json.dumps(BENCHMARK_CASES[0]["expected"], ensure_ascii=False)
 
     report = run_model_benchmark(
-        "openai", "test-model", invoke, lambda: None, lambda: None,
+        "ollama_local", "test-model", invoke, lambda: None, lambda: None,
     )
     assert len(calls) == 1
     assert report["calls"] == 1
@@ -96,7 +96,7 @@ def test_benchmark_stops_after_first_provider_error_without_retrying():
         raise TimeoutError("synthetic timeout")
 
     report = run_model_benchmark(
-        "gemini", "test-model", invoke, lambda: None, lambda: None,
+        "ollama_local", "test-model", invoke, lambda: None, lambda: None,
     )
     assert len(calls) == 1
     assert report["calls"] == 1
@@ -110,7 +110,7 @@ def test_benchmark_stops_after_first_provider_error_without_retrying():
 def test_benchmark_refuses_unsafe_output_token_limits(limit):
     with pytest.raises(ValueError):
         run_model_benchmark(
-            "gemini", "test-model", lambda *_a, **_k: "{}",
+            "ollama_local", "test-model", lambda *_a, **_k: "{}",
             lambda: {}, lambda: None, max_output_tokens=limit,
         )
 
@@ -120,6 +120,6 @@ def test_benchmark_refuses_unknown_provider_and_unbounded_score():
         run_model_benchmark("unknown", "model", lambda *_a, **_k: "{}", lambda: {}, lambda: None)
     with pytest.raises(ValueError):
         run_model_benchmark(
-            "gemini", "model", lambda *_a, **_k: "{}",
+            "ollama_local", "model", lambda *_a, **_k: "{}",
             lambda: {}, lambda: None, minimum_score=101,
         )

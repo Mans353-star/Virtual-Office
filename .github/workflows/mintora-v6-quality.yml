@@ -160,3 +160,16 @@ jobs:
       - name: Stop free local model container
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/mintora-security-audit-hardening' && contains(github.event.head_commit.message, '[free-local-model-benchmark]')
         run: docker rm --force mintora-ollama || true
+
+  docker-isolated-python312:
+    name: Docker isolated Python 3.12 RBAC test
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout authorized hardening branch
+        uses: actions/checkout@v4
+        with:
+          ref: mintora-security-audit-hardening
+          persist-credentials: false
+      - name: Build and run isolated read-only test container
+        run: docker compose -f docker-compose.test.yml run --build --rm mintora-test

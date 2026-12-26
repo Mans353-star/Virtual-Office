@@ -1357,7 +1357,7 @@ $("officeFactoryDraftList").addEventListener("click", async e => {
     try{
       const response = await api(`/api/office-factory/drafts/${draftId}/sandbox-test`, {method:"POST", body:JSON.stringify({})});
       const report = response.report || {};
-      if(resultBox) resultBox.innerHTML = `<strong>${report.passed ? "نجح اختبار المكتب بالكامل" : "الاختبار كشف إخفاقات"}</strong> — ${esc(report.passed_roles)}/7 أدوار ناجحة، ${esc(report.failed_roles)} إخفاقات. لا اتصالات خارجية ولا آثار تنفيذية.<ul>${(report.results || []).map(item => `<li>${esc(item.role)}: ${item.passed ? "نجح" : "فشل"} ${esc(item.error || "")}</li>`).join("")}</ul>`;
+      if(resultBox) resultBox.innerHTML = `<strong>${report.passed ? "نجح اختبار المكتب بالكامل" : "الاختبار كشف إخفاقات"}</strong> — ${esc(report.passed_roles)}/7 أدوار ناجحة، ${esc(report.failed_roles)} إخفاقات. لا اتصالات خارجية ولا تغييرات على حالة المكتب.<ul>${(report.results || []).map(item => `<li>${esc(item.role)}: ${item.passed ? "نجح" : "فشل"} ${esc(item.error || "")}</li>`).join("")}</ul>`;
     }catch(err){
       if(resultBox) resultBox.textContent = err.message;
     }finally{ sandboxBtn.disabled = false; }

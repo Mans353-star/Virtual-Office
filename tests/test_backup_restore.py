@@ -119,10 +119,39 @@ def test_backup_all_includes_registry_and_registered_tenants(tmp_path, monkeypat
     assert len(wallet_files) == 1
     assert verify_backup(registry_files[0], "registry", key)["tenant_id"] == "registry"
     assert verify_backup(wallet_files[0], "platform-wallet", key)["tenant_id"] == "platform-wallet"
-    restored_wallet = restore_to_staging(wallet_files[0], "platform-wallet", tmp_path / "wallet-staging", key)
-    assert restored_wallet.name == "platform_wallet.sqlite3"
     assert verify_backup(tenant_files[0], tenant_id, key)["tenant_id"] == tenant_id
     assert verify_assets_backup(asset_files[0], tenant_id, key)["tenant_id"] == tenant_id
+
+    # Restore every member of the backup set to isolated staging and verify
+    # tenant identity plus representative records across registry, tenant DB,
+    # wallet DB, uploads, and generated outputs.
+    restored_registry = restore_to_staging(
+        registry_files[0], "registry", tmp_path / "registry-staging", key
+    )
+    with sqlite3.connect(restored_registry) as conn:
+        registry_row = conn.execute(
+            "SELECT id, db_path FROM tenants WHERE id=?", (tenant_id,)
+        ).fetchone()
+    assert registry_row == (tenant_id, str(tenant_db))
+
+    restored_tenant = restore_to_staging(
+        tenant_files[0], tenant_id, tmp_path / "tenant-staging", key
+    )
+    with sqlite3.connect(restored_tenant) as conn:
+        tenant_values = [
+            row[0] for row in conn.execute(
+                "SELECT value FROM customer_records ORDER BY id"
+            )
+        ]
+    assert tenant_values == ["before-backup"]
+
+    restored_wallet = restore_to_staging(
+        wallet_files[0], "platform-wallet", tmp_path / "wallet-staging", key
+    )
+    assert restored_wallet.name == "platform_wallet.sqlite3"
+    with sqlite3.connect(restored_wallet) as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
     restored_assets = restore_assets_to_staging(
         asset_files[0], tenant_id, tmp_path / "asset-staging", key
     )

@@ -54,7 +54,7 @@ For every supported `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` operation, tests
 - The legacy tenant identity schema is tenant-scoped and carries legacy role labels; it does not itself prove RBAC org/location/department ownership for every operational record.
 - `legacy_identity_links` links a legacy identity to an RBAC identity and declared scope. It is not a per-resource ownership mapping.
 - The current middleware keeps RBAC sessions off legacy operational endpoints and denies legacy tenant sessions by default. This boundary must remain until the above per-operation tests pass.
-- The existing four-role tests cover selected RBAC v2 scoped-record endpoints, not all legacy route families or all CRUD actions.
+- The RBAC v2 reference resource `/api/v2/scoped/records` now has database-resolved read/list/create/update/delete handlers and direct four-role CRUD tests, including cross-organization, cross-location, cross-department, forged-scope, and worker non-owner mutation denials. This is a reference proof for the RBAC scope mechanism only; it does **not** migrate or prove ownership for any legacy route family below.
 - The current route-inventory test proves documentation coverage, not resource ownership or authorization correctness.
 - Platform usage blueprint routes have their own Super Admin callback and are not equivalent to tenant-resource scope checks.
 - No route in this matrix is declared migrated or opened by this document.

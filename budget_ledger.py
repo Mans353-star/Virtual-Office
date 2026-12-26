@@ -187,6 +187,8 @@ def reserve_budget(path, tenant_id, usage_event_id, units, *, task_id=None,
         if existing:
             if existing["tenant_id"] != tenant or int(existing["reserved_units"]) != units:
                 raise ValueError("budget reservation idempotency conflict")
+            if existing["state"] == "released":
+                raise BudgetBlocked("BLOCKED_BUDGET_POLICY", "لا يمكن إعادة استخدام معرف حجز ميزانية تم تحريره.")
             conn.commit()
             return event_id
         policy = conn.execute(

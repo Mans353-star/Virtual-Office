@@ -1,9 +1,12 @@
 import json
 
 import app as mintora_app
+import mintora_tenants
 
 
 from security_test_helpers import set_platform_admin_session
+
+
 def _login_as(client, role, tenant=None):
     if tenant is None and role == "superadmin":
         return set_platform_admin_session(client, mintora_app, "test-csrf")

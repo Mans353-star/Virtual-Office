@@ -27,7 +27,7 @@ def set_platform_admin_session(client, app_module, csrf_token="test-csrf"):
                 ("ci-security-admin",),
             ).fetchone()
 
-    with client.session_transaction(base_url="http://127.0.0.1") as state:
+    with client.session_transaction(base_url="http://localhost") as state:
         state.clear()
         state["mintora_authenticated"] = True
         state["tenant_id"] = "legacy"

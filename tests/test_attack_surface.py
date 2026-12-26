@@ -1,6 +1,8 @@
 """Regression coverage for authentication and CSRF on registered API routes."""
 import os
+import re
 import sys
+from pathlib import Path
 
 import pytest
 from werkzeug.routing import BuildError
@@ -155,10 +157,31 @@ def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(ap
             "tenant_email": "owner@example.test",
         })
 
-    response = api_client.get("/api/tasks", headers=_HOST_HEADERS)
-    assert response.status_code == 403
-    assert response.get_json()["code"] == "legacy_rbac_migration_required"
+    # Every registered legacy API route is denied before its handler executes.
+    for rule in _api_rules():
+        if rule.rule.startswith("/api/v2/"):
+            continue
+        path = _rule_url(rule)
+        for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
+            response = api_client.open(path, method=method, headers=_HOST_HEADERS)
+            assert response.status_code == 403, (
+                f"Legacy tenant {method} {path} returned {response.status_code}"
+            )
+            assert response.get_json()["code"] == "legacy_rbac_migration_required"
 
     # Session introspection and logout are deliberately retained as recovery paths.
     assert api_client.get("/api/auth/session", headers=_HOST_HEADERS).status_code == 200
     assert api_client.post("/api/auth/logout", headers=_HOST_HEADERS).status_code == 200
+
+
+
+def test_legacy_route_inventory_covers_every_registered_legacy_api_route():
+    inventory_path = Path(ROOT) / "docs" / "RBAC_LEGACY_ROUTE_INVENTORY.md"
+    inventory = inventory_path.read_text(encoding="utf-8")
+    documented = set(re.findall(r"`(/api/(?!v2/)[^`]+)`", inventory))
+    registered = {
+        rule.rule for rule in mintora_app.app.url_map.iter_rules()
+        if rule.rule.startswith("/api/") and not rule.rule.startswith("/api/v2/")
+    }
+    missing = sorted(registered - documented)
+    assert not missing, f"Undocumented legacy API routes: {missing}"

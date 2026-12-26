@@ -840,12 +840,13 @@ function renderOffices(){
   $("officeGrid").innerHTML = offices.map(o => {
     const count = tasks.filter(t => t.desk_id === o.id).length;
     const internalOffice = o.slug === "platform_compliance";
+    const toolInfo = toolsBy[o.slug] || {};
     return `<article class="dcard">
       <h3>${esc(o.specialty)} <span class="pill">#${o.id}</span>${internalOffice ? ' <span class="pill on">داخلي — الإدارة فقط</span>' : ""}</h3>
       <div class="hint">عدد المهام: ${count}</div>
       <div class="mt-6"><span class="pill on" dir="ltr">${esc(o.model || "—")}</span></div>
       <details class="mt-8"><summary class="pct cursor-pointer">فريق المكتب (${(o.agents || []).length}/8)</summary>${(o.agents || []).map(a => `<div class="pct">• ${esc(a.name)} <span dir="ltr">${esc(a.last_model || "تلقائي")}</span></div>`).join("")}</details>
-      ${(toolsBy[o.slug] || []).length ? `<details class="mt-6"><summary class="pct cursor-pointer">أدوات المكتب (${toolsBy[o.slug].length})</summary>${toolsBy[o.slug].map(x => `<div class="pct">• ${esc(x.title)} - ${esc(x.desc)} ${x.available ? "✅" : `❌ مش منزّلة <span dir="ltr">${esc(x.install)}</span>`}</div>`).join("")}</details>` : ""}
+      ${toolInfo.count ? `<div class="hint mt-6">المساعدات التقنية المتاحة: ${Number(toolInfo.available_count) || 0} من ${Number(toolInfo.count) || 0}</div>` : ""}
       <div class="actions mt-10">
         <button class="primary" data-task-for="${o.id}">+ مهمة لهذا المكتب</button>
               ${!internalOffice && isOfficeAdmin() ? '<button class="secondary" data-edit-office="' + o.id + '">تعديل</button>' : ""}${!internalOffice && isTenantAdmin() ? '<button class="danger" data-delete-office="' + o.id + '">حذف</button>' : ""}

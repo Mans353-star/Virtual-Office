@@ -20,6 +20,16 @@
 5. Store each generated value in the private `.env` or host secret manager. Do not commit it.
 6. Set `MINTORA_ENV=production` and `MINTORA_COOKIE_SECURE=true` only behind correctly configured HTTPS.
 
+## Staging environment — isolated and mock-only
+
+- Use the committed `.env.staging.example` as the staging template; the private runtime file remains `.env` and is ignored by Git.
+- Staging requires its own session secret, admin password hash, and Fernet backup key. Generate these locally and never commit them.
+- Every tenant database, platform-admin database, wallet/usage/rate-limit database, upload/output directory, backup, restore area, office configuration, local storage and compliance export path must resolve beneath `MINTORA_STAGING_ROOT`.
+- The preflight rejects any staging path outside that root, path aliasing, symlinks, provider API keys, OAuth client secrets, WhatsApp tokens, payment secrets, or enabled external integrations.
+- Staging cookies are Secure and staging startup runs the preflight before Flask initializes any database. Serve a deployed staging instance only behind HTTPS.
+- The GitHub Actions quality gate uses an ephemeral runner-only data root and explicitly disables external integrations, WhatsApp, Google Drive, payments and demo mode. It has no provider credentials and does not access production databases.
+- The staging template is configuration only; it does not provision a public staging host. Hosting, DNS, TLS and a separate host secret manager must be configured by the operator before a network-accessible staging service exists.
+
 ## Integration status
 
 | Integration | Configuration in template | Live status |

@@ -147,6 +147,21 @@
 | 8439 | GET | `/api/voice` | `voice_get` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 8445 | POST | `/api/voice` | `voice_set` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 
+## مسارات Blueprint القديمة خارج app.py
+
+أضيفت إلى الجرد أيضاً مسارات لوحة إدارة المنصة المعرفة في `platform_usage_routes.py`. هي مخصصة لـ Platform/Super Admin، ويظل الحارس العام يتحقق من جلسة المنصة قبل وصول الطلب إليها:
+
+| الطرق | المسار | الدالة | الحالة |
+|---|---|---|---|
+| GET | `/api/admin/directory` | `admin_directory` | Platform Admin only |
+| GET | `/api/admin/administrators` | `admin_administrators` | Platform Admin only |
+| GET | `/api/admin/audit` | `admin_audit` | Platform Admin only |
+| GET | `/api/admin/overview` | `admin_overview` | Platform Admin only |
+| GET | `/api/admin/usage/summary` | `admin_usage_summary` | Platform Admin only |
+| GET | `/api/admin/usage/trends` | `admin_usage_trends` | Platform Admin only |
+| GET | `/api/admin/usage/monthly-export` | `admin_usage_monthly_export` | Platform Admin only |
+| GET | `/api/admin/compliance/monthly-export` | `admin_compliance_monthly_export` | Platform Admin only |
+
 ## استثناءات وحدود واضحة
 
 - `/api/auth/login` و`/api/auth/register` و`/api/auth/session` و`/api/auth/logout` هي مسارات دورة حياة الهوية القديمة؛ لا يمنح نجاح تسجيل الدخول حق استخدام المسارات التشغيلية القديمة.

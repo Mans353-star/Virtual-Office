@@ -883,3 +883,48 @@ def test_external_source_requires_quarantine_then_two_human_reviews_before_ai_co
         with mintora_app.db() as conn:
             context = mintora_app.build_company_brain_context(conn)
     assert "Returns are accepted within 30 days." in context
+
+
+def test_cross_tenant_task_id_cannot_be_read_or_modified(tenant_environment):
+    admin = mintora_app.app.test_client()
+    admin_headers = _login(admin, "admin", "legacy-admin-password")
+    tenant_a = _create_tenant(admin, admin_headers, "Customer A", "idor-a@example.test", "Customer-A-password-1")
+    _create_tenant(admin, admin_headers, "Customer B", "idor-b@example.test", "Customer-B-password-1")
+
+    path_a = mintora_tenants.resolve_tenant_db_path(
+        mintora_app.TENANT_REGISTRY_PATH, mintora_app.TENANT_DATA_DIR, tenant_a["tenant_id"]
+    )
+    with mintora_app.tenant_db_context(path_a):
+        with mintora_app.db() as conn:
+            cursor = conn.execute(
+                """INSERT INTO tasks(title,description,status,progress,created_at)
+                   VALUES('private-id-only-task','belongs to A','new',0,?)""",
+                (mintora_app.now_iso(),),
+            )
+            private_task_id = cursor.lastrowid
+
+    client_a = mintora_app.app.test_client()
+    headers_a = _login(client_a, "idor-a@example.test", "Customer-A-password-1")
+    client_b = mintora_app.app.test_client()
+    headers_b = _login(client_b, "idor-b@example.test", "Customer-B-password-1")
+
+    own = client_a.get(f"/api/tasks/{private_task_id}/export", headers=headers_a)
+    foreign_read = client_b.get(f"/api/tasks/{private_task_id}/export", headers=headers_b)
+    foreign_log = client_b.get(f"/api/tasks/{private_task_id}/log", headers=headers_b)
+    foreign_write = client_b.post(
+        f"/api/tasks/{private_task_id}/status",
+        json={"status": "working"},
+        headers=headers_b,
+    )
+
+    assert own.status_code == 404  # The task has no published result yet.
+    assert foreign_read.status_code == 404
+    assert foreign_log.status_code == 200
+    assert foreign_log.get_json()["events"] == []
+    assert foreign_write.status_code == 404
+    with mintora_app.tenant_db_context(path_a):
+        with mintora_app.db() as conn:
+            status = conn.execute(
+                "SELECT status FROM tasks WHERE id=?", (private_task_id,)
+            ).fetchone()["status"]
+    assert status == "new"

@@ -138,6 +138,8 @@ def test_all_registered_state_changing_api_methods_require_csrf(api_client):
 
 def test_legacy_tenant_sessions_are_default_denied_until_rbac_scope_migration(api_client, monkeypatch):
     """A valid legacy tenant login is not proof of org/location/department scope."""
+    monkeypatch.setenv("MINTORA_ENV", "test")
+    monkeypatch.setenv("MINTORA_TEST_ALLOW_LEGACY_API", "0")
     monkeypatch.setattr(mintora_app, "validate_user_session", lambda *args, **kwargs: True)
     monkeypatch.setattr(
         mintora_app, "resolve_tenant_db_path",

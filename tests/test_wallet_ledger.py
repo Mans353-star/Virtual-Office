@@ -90,6 +90,77 @@ def test_wallet_reservation_blocks_overcommit_and_settles_actual_usage(tmp_path)
     assert entry == ("debit", 200)
 
 
+def test_wallet_settlement_cannot_overdraw_or_consume_other_reservations(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 500)
+    create_topup_request(
+        path, request_id="request-overrun", tenant_id="tenant-overrun",
+        amount_minor=1000, currency="EGP", receipt_ref="receipt-overrun",
+        requested_by="owner-overrun",
+    )
+    approve_topup_request(
+        path, request_id="request-overrun", amount_units=100,
+        idempotency_key="credit-overrun", actor_user_id="platform-gm",
+    )
+    reserve_wallet_units(path, "tenant-overrun", "reservation-a", 40)
+    reserve_wallet_units(path, "tenant-overrun", "reservation-b", 50)
+    transition_wallet_reservation(path, "reservation-a", "submitted")
+
+    # The actual charge cannot consume units held for the second task.
+    with pytest.raises(WalletInsufficientBalance, match="يتجاوز الرصيد المتاح"):
+        transition_wallet_reservation(
+            path, "reservation-a", "settled", actual_units=60,
+            usage_source="provider_reported",
+        )
+    balance = tenant_wallet_balance(path, "tenant-overrun")
+    assert balance == {
+        "balance_units": 100, "reserved_units": 90, "available_units": 10,
+    }
+    with sqlite3.connect(path) as conn:
+        state = conn.execute(
+            "SELECT state FROM wallet_reservations WHERE reservation_id='reservation-a'"
+        ).fetchone()[0]
+        count = conn.execute(
+            "SELECT COUNT(*) FROM wallet_transactions WHERE transaction_id='usage:reservation-a'"
+        ).fetchone()[0]
+    assert state == "submitted"
+    assert count == 0
+
+    # Once the other reservation is released, actual usage may exceed this
+    # reservation's estimate, but must remain within the tenant's available balance.
+    assert transition_wallet_reservation(path, "reservation-b", "released")
+    assert transition_wallet_reservation(
+        path, "reservation-a", "settled", actual_units=60,
+        usage_source="provider_reported",
+    )
+    balance = tenant_wallet_balance(path, "tenant-overrun")
+    assert balance == {
+        "balance_units": 40, "reserved_units": 0, "available_units": 40,
+    }
+
+
+def test_sqlite_guard_rejects_direct_negative_tenant_debit(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    _fund_platform(path, 100)
+    create_topup_request(
+        path, request_id="request-trigger", tenant_id="tenant-trigger",
+        amount_minor=100, currency="EGP", receipt_ref="receipt-trigger",
+        requested_by="owner-trigger",
+    )
+    approve_topup_request(
+        path, request_id="request-trigger", amount_units=25,
+        idempotency_key="credit-trigger", actor_user_id="platform-gm",
+    )
+    with sqlite3.connect(path) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="cannot become negative"):
+            conn.execute(
+                """INSERT INTO wallet_entries
+                   (transaction_id,account_id,direction,amount_units,created_at)
+                   VALUES('direct-overdraft','tenant:tenant-trigger','debit',26,'2026-12-26T00:00:00Z')"""
+            )
+    assert tenant_wallet_balance(path, "tenant-trigger")["balance_units"] == 25
+
+
 def test_wallet_reservation_release_does_not_debit(tmp_path):
     path = tmp_path / "wallet.sqlite3"
     _fund_platform(path, 100)

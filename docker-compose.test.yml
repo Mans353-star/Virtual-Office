@@ -26,6 +26,9 @@ services:
       SECRET_KEY: "isolated-test-only-not-a-production-secret"
       MINTORA_RBAC_DB_PATH: /tmp/mintora-rbac-test.sqlite3
       MINTORA_PLATFORM_ADMIN_DB_PATH: /tmp/platform-admin-test.sqlite3
+      MINTORA_LEGACY_DB_PATH: /tmp/mintora-legacy-test.sqlite3
+      MINTORA_PLATFORM_USAGE_DB_PATH: /tmp/mintora-platform-usage-test.sqlite3
+      MINTORA_WALLET_DB_PATH: /tmp/mintora-wallet-test.sqlite3
       MINTORA_TENANT_DATA_DIR: /tmp/mintora-tenants
       MINTORA_TENANT_REGISTRY_PATH: /tmp/mintora-tenants/registry.sqlite3
       MINTORA_PUBLIC_BASE_URL: "http://localhost.invalid"

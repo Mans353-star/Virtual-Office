@@ -73,14 +73,15 @@ def _sync_platform_admin_identity() -> None:
                 """INSERT INTO users
                    (id,email,display_name,password_hash,token_version,status,
                     created_at,updated_at)
-                   VALUES(?,?,?,?,?,'active',?,?)
+                   VALUES(?,?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
                      email=excluded.email,display_name=excluded.display_name,
                      password_hash=excluded.password_hash,
-                     token_version=excluded.token_version,status='active',
+                     token_version=excluded.token_version,status=excluded.status,
                      updated_at=excluded.updated_at""",
                 (admin["id"], admin["username"], admin["username"],
-                 admin["password_hash"], admin["token_version"], stamp, stamp),
+                 admin["password_hash"], admin["token_version"],
+                 "active" if admin["status"] == "active" else "disabled", stamp, stamp),
             )
             conn.execute(
                 """INSERT OR IGNORE INTO user_roles
@@ -143,12 +144,13 @@ def _rate_limited(action: str, keys: list[str], *, limit: int, window_seconds: i
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM auth_rate_events WHERE created_at < ?", (_stamp(now - timedelta(days=2)),))
         placeholders = ",".join("?" for _ in hashes)
-        count = conn.execute(
-            f"""SELECT COUNT(*) FROM auth_rate_events
-                WHERE action=? AND key_hash IN ({placeholders}) AND created_at>=?""",
+        counts = conn.execute(
+            f"""SELECT key_hash,COUNT(*) AS total FROM auth_rate_events
+                WHERE action=? AND key_hash IN ({placeholders}) AND created_at>=?
+                GROUP BY key_hash""",
             (action, *sorted(hashes), cutoff),
-        ).fetchone()[0]
-        if count >= limit:
+        ).fetchall()
+        if any(int(row["total"]) >= limit for row in counts):
             return True
         conn.executemany(
             "INSERT INTO auth_rate_events(action,key_hash,created_at) VALUES(?,?,?)",

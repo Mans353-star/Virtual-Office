@@ -96,6 +96,7 @@ def init_rbac_db(path: str) -> None:
                 email TEXT NOT NULL COLLATE NOCASE UNIQUE,
                 display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 160),
                 password_hash TEXT NOT NULL,
+                token_version INTEGER NOT NULL DEFAULT 0 CHECK(token_version >= 0),
                 status TEXT NOT NULL DEFAULT 'pending'
                     CHECK(status IN ('pending','active','suspended','disabled')),
                 organization_id TEXT,
@@ -238,6 +239,9 @@ def init_rbac_db(path: str) -> None:
             END;
             """
         )
+        user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "token_version" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
         stamp = utc_now()
         for role_key, display_name, scope_type in ROLE_DEFINITIONS:
             conn.execute(

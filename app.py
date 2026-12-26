@@ -353,8 +353,11 @@ def require_owner_session():
         # test runtime so the legacy route regression suite can still exercise
         # its tenant-isolation and business-rule assertions.
         legacy_test_compat = (
-            os.environ.get("MINTORA_ENV", "").strip().lower() == "test"
-            and os.environ.get("MINTORA_TEST_ALLOW_LEGACY_API", "").strip() == "1"
+            os.environ.get("MINTORA_TEST_ALLOW_LEGACY_API", "").strip() == "1"
+            and (
+                os.environ.get("MINTORA_ENV", "").strip().lower() == "test"
+                or app.config.get("MINTORA_TEST_ALLOW_LEGACY_API") is True
+            )
         )
         if request.path != "/api/auth/logout" and not legacy_test_compat:
             return jsonify(

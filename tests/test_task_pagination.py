@@ -48,8 +48,8 @@ def test_task_list_rejects_non_positive_cursor_and_caps_page_size(tmp_path, monk
     _seed_tasks(db_path, 3)
 
     with mintora_app.app.test_request_context("/api/tasks?before_id=0"):
-        response = mintora_app.list_tasks()
-    assert response.status_code == 400
+        _response, status = mintora_app.list_tasks()
+    assert status == 400
 
     with mintora_app.app.test_request_context("/api/tasks?limit=10000"):
         data = mintora_app.list_tasks().get_json()

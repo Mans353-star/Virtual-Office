@@ -3766,11 +3766,19 @@ def office_factory_drafts_api():
     if request.method == "GET":
         with db() as conn:
             rows = conn.execute(
-                """SELECT id, office_id, office_title, status, created_by, created_at,
+                """SELECT id, office_id, office_title, blueprint_json, status, created_by, created_at,
                           approved_by, approved_at, approved_office_id
                    FROM office_factory_drafts ORDER BY id DESC LIMIT 50"""
             ).fetchall()
-        return jsonify(drafts=[dict(row) for row in rows])
+        drafts = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["blueprint"] = json.loads(item.pop("blueprint_json"))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                item["blueprint"] = None
+            drafts.append(item)
+        return jsonify(drafts=drafts)
 
     data = request.get_json(silent=True) or {}
     from office_factory import build_office_blueprint, blueprint_digest

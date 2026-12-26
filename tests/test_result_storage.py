@@ -6,6 +6,7 @@ import mintora_security
 import pytest
 
 
+from security_test_helpers import set_platform_admin_session
 @pytest.fixture
 def storage_client(tmp_path, monkeypatch):
     old = {
@@ -24,12 +25,7 @@ def storage_client(tmp_path, monkeypatch):
     mintora_app.app.config.update(TESTING=True, ADMIN_PASSWORD_HASH="")
     mintora_app.init_db()
     with mintora_app.app.test_client() as client:
-        with client.session_transaction(base_url="http://127.0.0.1") as current:
-            current["mintora_authenticated"] = True
-            current["tenant_id"] = "legacy"
-            current["tenant_role"] = "superadmin"
-            current["tenant_email"] = "sandbox-admin@mintora.invalid"
-            current["mintora_csrf"] = "test-csrf"
+        set_platform_admin_session(client, mintora_app, "test-csrf")
         with mintora_app.db() as conn:
             office = conn.execute("SELECT id,slug,specialty FROM offices ORDER BY id LIMIT 1").fetchone()
             task_id = mintora_app.create_task_row(conn, "اختبار حفظ نتيجة معتمدة", office["id"])

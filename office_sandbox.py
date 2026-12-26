@@ -63,7 +63,7 @@ def run_office_acceptance_suite(
             prompt = build_profile_prompt(profile, blueprint["office_title"])
             prompt_checks = {
                 "role_title_present": profile["title"] in prompt,
-                "skills_present": "المهارات المعتمدة" in prompt,
+                "skills_present": all(skill in prompt for skill in profile["skills"]),
                 "platform_policy_precedence": "سياسات المنصة والأمن وعزل الشركات" in prompt,
                 "untrusted_profile_delimited": (
                     "BEGIN_UNTRUSTED_OFFICE_PROFILE_JSON" in prompt

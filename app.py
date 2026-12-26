@@ -322,11 +322,74 @@ def require_owner_session():
     return None
 
 
+def office_factory_sandbox_tests_enabled():
+    """Allow deterministic role tests only in the disposable sandbox or opted-in dev/test."""
+    if SANDBOX_MODE:
+        return True
+    environment = str(os.environ.get("MINTORA_ENV", "")).strip().lower()
+    enabled = str(os.environ.get("MINTORA_OFFICE_FACTORY_SANDBOX_TESTS", "")).strip().lower()
+    return environment in {"development", "test"} and enabled in {"1", "true", "yes", "on"}
+
+
+def _office_factory_sandbox_signature(draft_id, tenant_id, blueprint_sha256, report_sha256, tested_at):
+    secret = str(app.config.get("SECRET_KEY") or "")
+    if not secret:
+        raise RuntimeError("Application signing key is unavailable")
+    message = "\0".join((
+        str(tenant_id), str(draft_id), str(blueprint_sha256),
+        str(report_sha256), str(tested_at),
+    ))
+    return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _office_factory_sandbox_report_is_valid(row, draft_id, tenant_id, blueprint_sha256):
+    try:
+        report_json = str(row["sandbox_report_json"] or "")
+        report_sha256 = hashlib.sha256(report_json.encode("utf-8")).hexdigest()
+        if not report_json or not hmac.compare_digest(
+            report_sha256, str(row["sandbox_report_sha256"] or "")
+        ):
+            return False
+        if not hmac.compare_digest(
+            str(row["sandbox_blueprint_sha256"] or ""), str(blueprint_sha256)
+        ):
+            return False
+        report = json.loads(report_json)
+        if not isinstance(report, dict):
+            return False
+        if report.get("suite") != "mintora-office-factory-acceptance-v1":
+            return False
+        if report.get("mode") != "deterministic_sandbox_mock":
+            return False
+        if report.get("blueprint_sha256") != blueprint_sha256:
+            return False
+        if report.get("passed") is not True or report.get("audit_event_recorded") is not True:
+            return False
+        if report.get("total_roles") != 7 or report.get("passed_roles") != 7 or report.get("failed_roles") != 0:
+            return False
+        if report.get("external_calls") != 0 or report.get("external_side_effects") != 0:
+            return False
+        if report.get("business_state_changes") != 0:
+            return False
+        tested_at = str(row["sandbox_tested_at"] or "")
+        if not tested_at:
+            return False
+        expected = _office_factory_sandbox_signature(
+            draft_id, tenant_id, blueprint_sha256, report_sha256, tested_at,
+        )
+        return hmac.compare_digest(
+            expected, str(row["sandbox_report_signature"] or "")
+        )
+    except (KeyError, TypeError, ValueError, RuntimeError, json.JSONDecodeError):
+        return False
+
+
 @app.route("/api/sandbox/status", methods=["GET"])
 def sandbox_status_api():
-    if not SANDBOX_MODE:
-        return jsonify(enabled=False), 404
-    return jsonify(sandbox_status())
+    return jsonify(
+        **sandbox_status(),
+        office_factory_test_enabled=office_factory_sandbox_tests_enabled(),
+    )
 
 
 @app.route("/api/auth/session", methods=["GET"])
@@ -1282,6 +1345,21 @@ def init_db(db_path=None):
                WHEN OLD.status='approved'
                BEGIN SELECT RAISE(ABORT, 'approved office factory drafts cannot be deleted'); END"""
         )
+
+        office_factory_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(office_factory_drafts)")
+        }
+        for column, definition in (
+            ("sandbox_report_json", "TEXT"),
+            ("sandbox_report_sha256", "TEXT"),
+            ("sandbox_blueprint_sha256", "TEXT"),
+            ("sandbox_tested_at", "TEXT"),
+            ("sandbox_report_signature", "TEXT"),
+        ):
+            if column not in office_factory_columns:
+                conn.execute(
+                    f"ALTER TABLE office_factory_drafts ADD COLUMN {column} {definition}"
+                )
 
         conn.execute(
             """CREATE TABLE IF NOT EXISTS tasks (
@@ -3811,7 +3889,8 @@ def office_factory_drafts_api():
         with db() as conn:
             rows = conn.execute(
                 """SELECT id, office_id, office_title, blueprint_json, status, created_by, created_at,
-                          approved_by, approved_at, approved_office_id
+                          approved_by, approved_at, approved_office_id, sandbox_report_json,
+                          sandbox_tested_at
                    FROM office_factory_drafts ORDER BY id DESC LIMIT 50"""
             ).fetchall()
         drafts = []
@@ -3821,6 +3900,10 @@ def office_factory_drafts_api():
                 item["blueprint"] = json.loads(item.pop("blueprint_json"))
             except (TypeError, ValueError, json.JSONDecodeError):
                 item["blueprint"] = None
+            try:
+                item["sandbox_report"] = json.loads(item.pop("sandbox_report_json") or "null")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                item["sandbox_report"] = None
             drafts.append(item)
         return jsonify(drafts=drafts)
 
@@ -3875,8 +3958,8 @@ def office_factory_drafts_api():
 
 @app.route("/api/office-factory/drafts/<int:draft_id>/sandbox-test", methods=["POST"])
 def office_factory_sandbox_test_api(draft_id):
-    if not SANDBOX_MODE:
-        return jsonify(error="اختبارات مصنع المكاتب متاحة داخل بيئة Sandbox المعزولة فقط."), 404
+    if not office_factory_sandbox_tests_enabled():
+        return jsonify(error="اختبارات مصنع المكاتب متاحة في Sandbox أو بعد تفعيلها صراحة في development/test فقط."), 404
     denied = require_office_admin()
     if denied:
         return denied
@@ -3890,6 +3973,8 @@ def office_factory_sandbox_test_api(draft_id):
         ).fetchone()
     if not row:
         return jsonify(error="مسودة المصنع غير موجودة في مساحة الشركة الحالية."), 404
+    if row["status"] != "draft":
+        return jsonify(error="لا يمكن اختبار مسودة سبق اعتمادها أو رفضها."), 409
     try:
         blueprint = json.loads(row["blueprint_json"])
         validate_blueprint(blueprint)
@@ -3899,26 +3984,36 @@ def office_factory_sandbox_test_api(draft_id):
     if not hmac.compare_digest(digest, row["blueprint_sha256"]):
         return jsonify(error="بصمة ملف المكتب غير مطابقة؛ أوقفنا الاختبار."), 409
 
-    def invoke_sandbox_role(role, system_prompt, schema):
-        value, model, failures = call_with_fallback(
-            "sandbox", "sandbox-mock-v1",
-            system_prompt + "\nرد بـ JSON فقط بالشكل: " + schema,
-            "نفّذ اختبار قبول داخلي محدود للدور " + role + " دون أدوات أو اتصالات خارجية.",
-            parse=parse_json, agent_role=role,
-        )
-        if model != "sandbox-mock-v1" or failures:
-            raise RuntimeError("Sandbox provider did not return its deterministic mock result")
-        return value
-
-    report = run_office_acceptance_suite(blueprint, digest, invoke_sandbox_role)
+    from office_sandbox import deterministic_role_output
+    report = run_office_acceptance_suite(
+        blueprint, digest,
+        lambda role, _system_prompt, _schema: deterministic_role_output(role),
+    )
+    report["audit_event_recorded"] = True
     actor = str(session.get("tenant_user_id") or session.get("tenant_email") or "office_admin")[:180]
+    tenant_id = str(session.get("tenant_id") or current_search_tenant_id() or "legacy")
+    tested_at = now_iso()
+    report_json = json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    report_sha256 = hashlib.sha256(report_json.encode("utf-8")).hexdigest()
+    signature = _office_factory_sandbox_signature(
+        draft_id, tenant_id, digest, report_sha256, tested_at,
+    )
     with db() as conn:
+        updated = conn.execute(
+            """UPDATE office_factory_drafts
+               SET sandbox_report_json=?, sandbox_report_sha256=?,
+                   sandbox_blueprint_sha256=?, sandbox_tested_at=?,
+                   sandbox_report_signature=?
+               WHERE id=? AND status='draft' AND blueprint_sha256=?""",
+            (report_json, report_sha256, digest, tested_at, signature, draft_id, digest),
+        )
+        if updated.rowcount != 1:
+            return jsonify(error="تغيرت المسودة أثناء الاختبار؛ أعد الاختبار قبل الاعتماد."), 409
         log_event(
             conn, None, "office_factory_sandbox_test",
             actor,
-            f"draft_id={draft_id}; passed={report['passed_roles']}; failed={report['failed_roles']}; sha256={digest}",
+            f"draft_id={draft_id}; passed={report['passed_roles']}; failed={report['failed_roles']}; sha256={digest}; report_sha256={report_sha256}",
         )
-    report["audit_event_recorded"] = True
     return jsonify(ok=report["passed"], draft_id=draft_id, draft_status=row["status"], report=report)
 
 
@@ -3950,6 +4045,9 @@ def approve_office_factory_draft_api(draft_id):
             return jsonify(error="محتوى المسودة غير صالح؛ تم إيقاف الاعتماد."), 409
         if not hmac.compare_digest(digest, row["blueprint_sha256"]):
             return jsonify(error="بصمة المسودة لا تطابق المحتوى؛ تم إيقاف الاعتماد."), 409
+        tenant_id = str(session.get("tenant_id") or current_search_tenant_id() or "legacy")
+        if not _office_factory_sandbox_report_is_valid(row, draft_id, tenant_id, digest):
+            return jsonify(error="يلزم اجتياز اختبار Sandbox للأدوار السبعة على نفس نسخة المسودة قبل الاعتماد."), 409
         if check_office_exists(conn, specialty=row["office_title"]) or check_office_exists(conn, specialty=row["office_id"]):
             return jsonify(error="يوجد مكتب بنفس الاسم أو المعرف؛ لم يتم إنشاء نسخة مكررة."), 409
         final_slug = row["office_id"]

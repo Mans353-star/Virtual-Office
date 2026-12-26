@@ -66,3 +66,16 @@ def test_platform_directory_exposes_reversible_office_subscription_controls():
     assert "/subscription" in js
     assert "الخط ثابت عند الصفر" in js
     assert "Math.max(1,...values)" in js
+
+
+
+def test_office_cards_never_render_internal_tool_names_or_install_commands():
+    js = (ROOT / "static/js/mintora.js").read_text(encoding="utf-8")
+    office_renderer = js.split("function renderOffices(){", 1)[1].split(
+        "function renderTasks(){", 1
+    )[0]
+    assert "toolInfo.available_count" in office_renderer
+    assert "toolInfo.count" in office_renderer
+    assert "x.title" not in office_renderer
+    assert "x.desc" not in office_renderer
+    assert "x.install" not in office_renderer

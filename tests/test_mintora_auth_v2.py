@@ -157,11 +157,17 @@ def test_reset_token_is_one_time_and_revokes_existing_sessions(auth_app, monkeyp
         json={"email": "worker@example.test", "place_name": "Mintora Cairo"},
     )
     token = auth._test_token
-    user_client = auth_app.test_client()
-    user_client.post(
+    admin_client = auth_app.test_client()
+    admin_client.post(
+        "/api/v2/auth/login",
+        json={"email": "root@example.test",
+              "password": "Platform-Admin-Password-2026!"},
+    )
+    admin_client.post(
         "/api/v2/admin/users/" + _user_id(auth_app) + "/approve",
         json={"role_key": "organization_admin", "organization_id": _org_id(auth_app)},
     )
+    user_client = auth_app.test_client()
     user_client.post(
         "/api/v2/auth/login",
         json={"email": "worker@example.test",

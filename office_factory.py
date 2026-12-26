@@ -80,7 +80,10 @@ def build_office_blueprint(*, office_id, office_title, purpose, task_types, boun
             "boundary": boundary + " حدود المكتب الإضافية: " + "؛ ".join(boundaries),
             "handoff_contract": "سلّم المدخلات المستخدمة والافتراضات والقيود والأدلة ونقاط عدم اليقين إلى الدور التالي. لا تنفذ مسؤوليات الدور التالي.",
             "output_contract": output,
-            "skills": list(ROLE_SKILLS[role]),
+            "skills": list(ROLE_SKILLS[role]) + [
+                f"{ {'manager': 'تخطيط', 'analyst': 'تحليل', 'executor': 'تنفيذ', 'monitor': 'مراجعة جودة', 'research': 'بحث', 'reporter': 'توثيق وتقارير', 'communicator': 'تواصل حول'}[role] } {task}"
+                for task in task_types[:3]
+            ],
         })
     blueprint = {
         "schema_version": "1.0",

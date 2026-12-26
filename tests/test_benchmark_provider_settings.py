@@ -1,4 +1,7 @@
 from pathlib import Path
+import importlib.util
+
+import pytest
 
 
 def test_benchmark_workflow_is_free_local_only_and_has_zero_paid_api_secrets():
@@ -49,3 +52,39 @@ def test_live_benchmark_test_contains_no_hosted_provider_or_api_key_path():
     assert "127.0.0.1:11434" in live_test
     assert "timeout=45" in live_test
     assert "num_predict" in live_test
+
+
+
+def _load_free_local_benchmark_module():
+    path = Path(__file__).with_name("test_live_model_benchmark.py")
+    spec = importlib.util.spec_from_file_location("free_local_benchmark_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_free_local_benchmark_skips_before_model_lookup_without_verified_digest(monkeypatch):
+    module = _load_free_local_benchmark_module()
+    calls = []
+    monkeypatch.setenv("MINTORA_FREE_LOCAL_BENCHMARK", "true")
+    monkeypatch.delenv("MINTORA_FREE_LOCAL_MODEL_DIGEST", raising=False)
+    monkeypatch.setattr(module, "_local_model_digest", lambda: calls.append("lookup"))
+
+    with pytest.raises(pytest.skip.Exception):
+        module.test_free_local_model_benchmark_against_sandbox_golden_cases()
+
+    assert calls == []
+
+
+def test_free_local_benchmark_skips_before_inference_when_digest_mismatches(monkeypatch):
+    module = _load_free_local_benchmark_module()
+    calls = []
+    monkeypatch.setenv("MINTORA_FREE_LOCAL_BENCHMARK", "true")
+    monkeypatch.setenv("MINTORA_FREE_LOCAL_MODEL_DIGEST", "sha256:" + "0" * 64)
+    monkeypatch.setattr(module, "_local_model_digest", lambda: "sha256:" + "1" * 64)
+    monkeypatch.setattr(module, "run_model_benchmark", lambda *_a, **_k: calls.append("inference"))
+
+    with pytest.raises(pytest.skip.Exception):
+        module.test_free_local_model_benchmark_against_sandbox_golden_cases()
+
+    assert calls == []

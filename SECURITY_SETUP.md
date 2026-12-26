@@ -58,7 +58,7 @@ For a production deployment, set `MINTORA_ENV=production`, terminate HTTPS at a 
 
 ## Important limitations / next security work
 
-This change establishes owner-only access at the API boundary; it does not complete a production security certification. Before internet exposure, Mintora still needs HTTPS/reverse-proxy configuration, a persistent shared rate limiter for multiple workers, upload content inspection and malware scanning, backup/key-management review, dependency scanning, and an external penetration test. Existing SQLite files and uploaded files should be backed up before rollout.
+These controls do not complete a production security certification. A hardened Nginx example and a single-hop ProxyFix boundary now exist, but they must be installed and validated on the actual host. The daily backup systemd timer is also a template until enabled and monitored. Off-site retention, an actual production restore drill, external penetration testing, and review of every role-sensitive operation remain required. Existing SQLite files and uploaded files must be backed up before rollout. See SECURITY_OPERATIONS_RUNBOOK_AR.md.
 
 
 ## Pillow advisory exception

@@ -96,6 +96,7 @@ from company_brain_ingestion import (
     init_ingestion_schema, stage_external_item, list_ingestion_items,
     promote_ingestion_item, reject_ingestion_item,
 )
+from approval_center_governance import create_approval_center_blueprint
 
 SANDBOX_ROOT = os.environ.get("MINTORA_SANDBOX_ROOT") if os.environ.get("MINTORA_SANDBOX_ACTIVE") == "1" else None
 SANDBOX_MODE = bool(SANDBOX_ROOT)
@@ -827,6 +828,21 @@ app.register_blueprint(create_platform_usage_blueprint(
         and session.get("tenant_role") == "superadmin"
     ),
     tenant_names_loader=lambda: list_tenants(TENANT_REGISTRY_PATH),
+))
+app.register_blueprint(create_approval_center_blueprint(
+    db_factory=lambda path=None: db(path),
+    tenant_context=lambda path: tenant_db_context(path),
+    tenant_path_resolver=lambda tenant_id: resolve_tenant_db_path(
+        TENANT_REGISTRY_PATH, TENANT_DATA_DIR, tenant_id,
+    ),
+    platform_admin_check=lambda: (
+        session.get("tenant_id") == "legacy"
+        and session.get("tenant_role") == "superadmin"
+        and bool(session.get("platform_admin_id"))
+    ),
+    wallet_db_path=lambda: WALLET_DB_PATH,
+    default_daily=lambda: _token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 0),
+    default_monthly=lambda: _token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 0),
 ))
 
 app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
@@ -3216,7 +3232,7 @@ def wallet_admin_reject_topup(request_id):
 
 
 
-@app.route("/api/wallet/admin/budgets/<tenant_id>", methods=["GET", "POST"])
+@app.route("/api/wallet/admin/budgets/<tenant_id>", methods=["GET"])
 def wallet_admin_tenant_budget(tenant_id):
     denied = _require_platform_wallet_admin()
     if denied:

@@ -7838,7 +7838,7 @@ def run_office_tools(task_id, office, atts, profile):
             out = f"تعذر تشغيل الإجراء المساعد ({type(e).__name__})."
         with db() as conn:
             log_event(conn, task_id, "tool_run", "منفذ المهام", "تم تشغيل إجراء مساعد على مرفق المهمة.")
-        results.append(f"### {TOOLS[tid]['title']} - {a['name']}\n{out}")
+        results.append(f"### نتيجة معالجة المرفق: {a['name']}\n{out}")
     return "\n\n".join(results)[:6000]
 
 

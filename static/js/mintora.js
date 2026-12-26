@@ -2342,6 +2342,7 @@ $("logoutBtn").addEventListener("click", async () => {
 });
 
 async function restoreOwnerSession(){
+  if(new URLSearchParams(window.location.hash.slice(1)).get("reset_token")) return;
   try{
     const response = await fetch("/api/v2/auth/session", {credentials:"same-origin"});
     let data = await response.json();

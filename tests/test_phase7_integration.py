@@ -347,18 +347,23 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
         office_id = conn.execute(
             "SELECT id FROM offices WHERE slug='editing_design'"
         ).fetchone()[0]
+        result_json = '{"draft":{"output":"reviewed result"}}'
         cursor = conn.execute(
-            """INSERT INTO tasks (desk_id,title,description,status,created_at)
-               VALUES (?,?,?,?,?)""",
-            (office_id, "قرار حساس", "نشر خارجي", "done", "2026-12-24T00:00:00+00:00"),
+            """INSERT INTO tasks (desk_id,title,description,result_json,status,created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (office_id, "قرار حساس", "نشر خارجي", result_json, "done", "2026-12-24T00:00:00+00:00"),
         )
         task_id = cursor.lastrowid
+        approval_digest = mintora_app._human_approval_digest(
+            task_id, {"title": "قرار حساس", "description": "نشر خارجي", "desk_id": office_id},
+            result_json, [],
+        )
         conn.execute(
             """INSERT INTO human_approvals
-               (task_id,scope,reason,status,created_at)
-               VALUES(?,?,?,'pending',?)""",
+               (task_id,scope,reason,status,created_at,result_sha256)
+               VALUES(?,?,?,'pending',?,?)""",
             (task_id, f"task:{task_id}:office:editing_design",
-             "نشر خارجي", "2026-12-24T00:00:00+00:00"),
+             "نشر خارجي", "2026-12-24T00:00:00+00:00", approval_digest),
         )
     client = mintora_app.app.test_client()
     with client.session_transaction() as session:
@@ -377,8 +382,10 @@ def test_owner_only_human_approval_endpoint_records_decision(tmp_path, monkeypat
     pending = client.get(f"/api/tasks/{task_id}/human-approval")
     assert pending.status_code == 200
     assert pending.get_json()["approval"]["status"] == "pending"
+    approval_digest = pending.get_json()["approval"]["result_sha256"]
     approved = client.post(
-        f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
+        f"/api/tasks/{task_id}/human-approval",
+        json={"decision": "approve", "result_sha256": approval_digest},
     )
     assert approved.status_code == 200
     assert client.get(f"/api/tasks/{task_id}/human-approval").get_json()["approval"]["status"] == "approved"
@@ -423,6 +430,11 @@ def test_approved_critical_task_generates_local_deliverables_after_approval(tmp_
     db_path = tmp_path / "approval-output.sqlite3"
     monkeypatch.setattr(mintora_app, "DB_PATH", str(db_path))
     monkeypatch.setattr(mintora_app, "current_tenant_db_path", lambda: str(db_path))
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir()
+    monkeypatch.setattr(mintora_app, "UPLOAD_DIR", str(upload_dir))
+    source_file = upload_dir / "clip.mp4"
+    source_file.write_bytes(b"approved video bytes")
     monkeypatch.setitem(mintora_app.app.config, "TESTING", True)
     mintora_app.init_db(str(db_path))
     office = {"id": 4, "slug": "editing_design", "specialty": "المونتاج"}
@@ -442,15 +454,25 @@ def test_approved_critical_task_generates_local_deliverables_after_approval(tmp_
             ),
         )
         task_id = cursor.lastrowid
+        task_row = {
+            "title": "مخرج حساس", "description": "نشر خارجي", "desk_id": office_id,
+        }
+        attachment_rows = [{
+            "id": 1, "name": "clip.mp4", "ext": "mp4", "kind": "video",
+            "path": str(source_file), "size": source_file.stat().st_size,
+        }]
+        approval_digest = mintora_app._human_approval_digest(
+            task_id, task_row, json.dumps(structured, ensure_ascii=False), attachment_rows,
+        )
         conn.execute(
             """INSERT INTO human_approvals
-               (task_id,scope,reason,status,created_at)
-               VALUES(?,?,?,'pending',?)""",
+               (task_id,scope,reason,status,created_at,result_sha256)
+               VALUES(?,?,?,'pending',?,?)""",
             (task_id, f"task:{task_id}:office:editing_design",
-             "نشر خارجي", "2026-12-24T00:00:00+00:00"),
+             "نشر خارجي", "2026-12-24T00:00:00+00:00", approval_digest),
         )
     monkeypatch.setattr(mintora_app, "check_office_exists", lambda *_args: office)
-    monkeypatch.setattr(mintora_app, "attachments_for", lambda *_args: [{"name": "clip.mp4"}])
+    monkeypatch.setattr(mintora_app, "attachments_for", lambda *_args: attachment_rows)
     delivered = []
     monkeypatch.setattr(
         mintora_app, "build_deliverables",
@@ -463,7 +485,8 @@ def test_approved_critical_task_generates_local_deliverables_after_approval(tmp_
         session["tenant_role"] = "owner"
         session["username"] = "owner-1"
     response = client.post(
-        f"/api/tasks/{task_id}/human-approval", json={"decision": "approve"}
+        f"/api/tasks/{task_id}/human-approval",
+        json={"decision": "approve", "result_sha256": approval_digest},
     )
     assert response.status_code == 200
     assert response.get_json()["deliverables_status"] == "created"

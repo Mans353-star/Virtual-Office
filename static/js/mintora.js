@@ -23,7 +23,7 @@
 "use strict";
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
-let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], officeFactoryDrafts = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
+let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], officeFactoryDrafts = [], sandboxEnabled = false, catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
 let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, freeModelCatalogData = null, platformRateCardData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
@@ -256,7 +256,7 @@ async function loadAll(){
     const platformAdminAccess = isPlatformAdmin();
     if(platformAdminAccess && $("usageMonth") && !$("usageMonth").value) $("usageMonth").value = new Date().toISOString().slice(0,7);
     const usageMonth = $("usageMonth")?.value || new Date().toISOString().slice(0,7);
-    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog, freeModelCatalog, rateCard] = await Promise.all([
+    const [o, t, rv, hr, lp, wallet, walletSummary, walletAdmin, walletTopups, walletReservations, walletSpendApprovals, m, lg, tl, fl, sk, usage, walletPolicy, openrouterCatalog, freeModelCatalog, rateCard, sandboxState] = await Promise.all([
       api("/api/offices"),
       api("/api/tasks"),
       adminAccess ? api("/api/manager/reviews?status=pending_manager_review") : Promise.resolve({reviews: []}),
@@ -278,6 +278,7 @@ async function loadAll(){
       api("/api/openrouter/models").catch(() => null),
       platformAdminAccess ? api("/api/admin/models/free-catalog").catch(() => null) : Promise.resolve(null),
       platformAdminAccess ? api("/api/admin/pricing/rate-card").catch(() => null) : Promise.resolve(null),
+      api("/api/sandbox/status").catch(() => ({enabled: false})),
     ]);
     offices = o.offices;
     tasks = t.tasks;
@@ -285,6 +286,7 @@ async function loadAll(){
     hrRequests = hr.requests;
     officeLogicProfiles = lp.profiles || [];
     officeFactoryDrafts = officeAdminAccess ? ((await api("/api/office-factory/drafts").catch(() => ({drafts: []}))).drafts || []) : [];
+    sandboxEnabled = sandboxState?.enabled === true;
     walletData = wallet;
     walletAdminData = walletAdmin;
     walletAdminTopups = walletTopups.requests || [];
@@ -986,6 +988,7 @@ function renderHr(){
       <details><summary>مراجعة ملفات الأدوار والمهارات (${profiles.length}/7)</summary>
         ${profiles.map(p => `<div class="dcard mb-8"><strong>${esc(p.title)}</strong><p>${esc(p.responsibility)}</p><div class="hint">المهارات: ${(p.skills || []).map(esc).join("، ")}</div><div class="hint">الحدود: ${esc(p.boundary)}</div></div>`).join("")}
       </details>
+      ${sandboxEnabled && profiles.length === 7 ? `<button class="secondary mt-10" data-factory-sandbox="${d.id}">اختبار الأدوار السبعة في Sandbox</button><div class="hint mt-8" data-factory-result="${d.id}"></div>` : ""}
       ${d.status === "draft" && profiles.length === 7 ? `<button class="primary mt-10" data-factory-approve="${d.id}">اعتماد المكتب وإنشاؤه</button>` : `<div class="hint">المكتب المعتمد: #${esc(d.approved_office_id || "")}</div>`}
     </article>`;
   }).join("") || '<div class="empty">لا توجد مسودات لمصنع المكاتب حتى الآن.</div>';
@@ -1345,6 +1348,21 @@ $("officeFactoryCreateBtn").addEventListener("click", async () => {
   }catch(err){ status.textContent = err.message; }
 });
 $("officeFactoryDraftList").addEventListener("click", async e => {
+  const sandboxBtn = e.target.closest("[data-factory-sandbox]");
+  if(sandboxBtn){
+    const draftId = sandboxBtn.dataset.factorySandbox;
+    const resultBox = $("officeFactoryDraftList").querySelector(`[data-factory-result="${draftId}"]`);
+    sandboxBtn.disabled = true;
+    if(resultBox) resultBox.textContent = "جاري اختبار الأدوار السبعة داخل البيئة المعزولة...";
+    try{
+      const response = await api(`/api/office-factory/drafts/${draftId}/sandbox-test`, {method:"POST", body:JSON.stringify({})});
+      const report = response.report || {};
+      if(resultBox) resultBox.innerHTML = `<strong>${report.passed ? "نجح اختبار المكتب بالكامل" : "الاختبار كشف إخفاقات"}</strong> — ${esc(report.passed_roles)}/7 أدوار ناجحة، ${esc(report.failed_roles)} إخفاقات. لا اتصالات خارجية ولا آثار تنفيذية.<ul>${(report.results || []).map(item => `<li>${esc(item.role)}: ${item.passed ? "نجح" : "فشل"} ${esc(item.error || "")}</li>`).join("")}</ul>`;
+    }catch(err){
+      if(resultBox) resultBox.textContent = err.message;
+    }finally{ sandboxBtn.disabled = false; }
+    return;
+  }
   const btn = e.target.closest("[data-factory-approve]");
   if(!btn) return;
   if(!confirm("اعتماد هذه المسودة وإنشاء المكتب وربط ملفات الأدوار السبعة؟")) return;

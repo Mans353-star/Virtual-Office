@@ -1,0 +1,258 @@
+"""End-to-end tests for organization-aware authentication and password recovery."""
+import hashlib
+import sqlite3
+
+import pytest
+from flask import Flask
+from werkzeug.security import check_password_hash
+
+import mintora_auth_v2 as auth
+from platform_admin_store import bootstrap_platform_admin, init_platform_admin_db
+
+
+@pytest.fixture
+def auth_app(tmp_path):
+    app = Flask(__name__)
+    app.config.update(
+        TESTING=True,
+        SECRET_KEY="test-only-secret-key-that-is-long-enough",
+        MINTORA_PUBLIC_BASE_URL="https://mintora.example.test",
+    )
+    admin_db = str(tmp_path / "platform-admin.sqlite3")
+    rbac_db = str(tmp_path / "rbac.sqlite3")
+    init_platform_admin_db(admin_db)
+    bootstrap_platform_admin(
+        admin_db, "root@example.test", "Platform-Admin-Password-2026!",
+    )
+    auth.register_auth_v2(app, rbac_db, admin_db)
+    app.config["TEST_RBAC_DB"] = rbac_db
+    app.config["TEST_ADMIN_DB"] = admin_db
+    return app
+
+
+def register(client, *, email="worker@example.test", place="Mintora Cairo"):
+    return client.post(
+        "/api/v2/auth/register",
+        json={
+            "email": email,
+            "display_name": "Test Worker",
+            "password": "Worker-Password-2026-Strong!",
+            "place_name": place,
+        },
+    )
+
+
+def _user_id(app, email="worker@example.test"):
+    with sqlite3.connect(app.config["TEST_RBAC_DB"]) as conn:
+        row = conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
+    return row[0]
+
+
+def _org_id(app, name="Mintora Cairo"):
+    normalized = " ".join(name.split()).casefold()
+    with sqlite3.connect(app.config["TEST_RBAC_DB"]) as conn:
+        row = conn.execute(
+            "SELECT organization_id FROM organization_name_keys WHERE normalized_name=?",
+            (normalized,),
+        ).fetchone()
+    return row[0]
+
+
+def test_registration_maps_place_to_stable_org_and_stays_pending(auth_app):
+    client = auth_app.test_client()
+    first = register(client)
+    second = register(client, email="second@example.test", place="  MINTORA   CAIRO ")
+    assert first.status_code == 202
+    assert first.get_json()["status"] == "pending"
+    assert second.status_code == 202
+    assert _org_id(auth_app) == _org_id(auth_app, "MINTORA   CAIRO")
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        status = conn.execute(
+            "SELECT status FROM users WHERE email='worker@example.test'"
+        ).fetchone()[0]
+        assert status == "pending"
+
+
+def test_pending_user_and_wrong_place_are_rejected(auth_app):
+    client = auth_app.test_client()
+    register(client)
+    pending = client.post(
+        "/api/v2/auth/login",
+        json={"email": "worker@example.test", "password": "Worker-Password-2026-Strong!",
+              "place_name": "Mintora Cairo"},
+    )
+    wrong_place = client.post(
+        "/api/v2/auth/login",
+        json={"email": "worker@example.test", "password": "Worker-Password-2026-Strong!",
+              "place_name": "Wrong Place"},
+    )
+    assert pending.status_code == 403
+    assert pending.get_json()["code"] == "account_pending"
+    assert wrong_place.status_code == 401
+    assert wrong_place.get_json()["code"] == "invalid_credentials"
+
+
+def test_platform_admin_is_the_super_admin_and_can_approve_user(auth_app):
+    client = auth_app.test_client()
+    register(client)
+    user_id = _user_id(auth_app)
+    org_id = _org_id(auth_app)
+    admin_login = client.post(
+        "/api/v2/auth/login",
+        json={"email": "root@example.test",
+              "password": "Platform-Admin-Password-2026!"},
+    )
+    assert admin_login.status_code == 200
+    assert admin_login.get_json()["role"] == "super_admin"
+    approved = client.post(
+        f"/api/v2/admin/users/{user_id}/approve",
+        json={"role_key": "organization_admin", "organization_id": org_id},
+    )
+    assert approved.status_code == 200
+    assert client.post(
+        "/api/v2/auth/login",
+        json={"email": "worker@example.test",
+              "password": "Worker-Password-2026-Strong!",
+              "place_name": "Mintora Cairo"},
+    ).status_code == 200
+
+
+def test_forgot_password_is_generic_and_stores_only_hash(auth_app, monkeypatch):
+    client = auth_app.test_client()
+    register(client)
+    delivered = {}
+    monkeypatch.setattr(auth, "_send_reset_email",
+                        lambda email, token: delivered.update(email=email, token=token) or True)
+    known = client.post(
+        "/api/v2/auth/forgot-password",
+        json={"email": "worker@example.test", "place_name": "Mintora Cairo"},
+    )
+    unknown = client.post(
+        "/api/v2/auth/forgot-password",
+        json={"email": "nobody@example.test", "place_name": "Mintora Cairo"},
+    )
+    assert known.status_code == unknown.status_code == 202
+    assert known.get_json() == unknown.get_json()
+    token_hash = hashlib.sha256(delivered["token"].encode()).hexdigest()
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        stored = conn.execute(
+            "SELECT token_hash FROM password_reset_tokens WHERE token_hash=?",
+            (token_hash,),
+        ).fetchone()
+        raw_matches = conn.execute(
+            "SELECT 1 FROM password_reset_tokens WHERE token_hash=?",
+            (delivered["token"],),
+        ).fetchone()
+    assert stored is not None
+    assert raw_matches is None
+
+
+def test_reset_token_is_one_time_and_revokes_existing_sessions(auth_app, monkeypatch):
+    client = auth_app.test_client()
+    register(client)
+    monkeypatch.setattr(auth, "_send_reset_email",
+                        lambda email, token: setattr(auth, "_test_token", token) or True)
+    client.post(
+        "/api/v2/auth/forgot-password",
+        json={"email": "worker@example.test", "place_name": "Mintora Cairo"},
+    )
+    token = auth._test_token
+    user_client = auth_app.test_client()
+    user_client.post(
+        "/api/v2/admin/users/" + _user_id(auth_app) + "/approve",
+        json={"role_key": "organization_admin", "organization_id": _org_id(auth_app)},
+    )
+    user_client.post(
+        "/api/v2/auth/login",
+        json={"email": "worker@example.test",
+              "password": "Worker-Password-2026-Strong!",
+              "place_name": "Mintora Cairo"},
+    )
+    reset_client = auth_app.test_client()
+    changed = reset_client.post(
+        "/api/v2/auth/reset-password",
+        json={"token": token, "new_password": "Replacement-Password-2026!"},
+    )
+    reused = reset_client.post(
+        "/api/v2/auth/reset-password",
+        json={"token": token, "new_password": "Another-Replacement-2026!"},
+    )
+    assert changed.status_code == 200
+    assert changed.get_json()["reauthentication_required"] is True
+    assert reused.status_code == 400
+    assert user_client.get("/api/v2/auth/session").get_json()["authenticated"] is False
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        password_hash = conn.execute(
+            "SELECT password_hash FROM users WHERE email='worker@example.test'"
+        ).fetchone()[0]
+        assert check_password_hash(password_hash, "Replacement-Password-2026!")
+
+
+def test_expired_reset_token_is_rejected(auth_app, monkeypatch):
+    client = auth_app.test_client()
+    register(client)
+    monkeypatch.setattr(auth, "_send_reset_email",
+                        lambda email, token: setattr(auth, "_test_token", token) or True)
+    client.post(
+        "/api/v2/auth/forgot-password",
+        json={"email": "worker@example.test", "place_name": "Mintora Cairo"},
+    )
+    token = auth._test_token
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        conn.execute(
+            "UPDATE password_reset_tokens SET expires_at='2000-01-01T00:00:00+00:00'"
+        )
+    response = client.post(
+        "/api/v2/auth/reset-password",
+        json={"token": token, "new_password": "Replacement-Password-2026!"},
+    )
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "invalid_or_expired_token"
+
+
+def test_forgot_password_rate_limit_is_generic(auth_app, monkeypatch):
+    client = auth_app.test_client()
+    register(client)
+    deliveries = []
+    monkeypatch.setattr(auth, "_send_reset_email",
+                        lambda email, token: deliveries.append(token) or True)
+    responses = [
+        client.post(
+            "/api/v2/auth/forgot-password",
+            json={"email": "worker@example.test", "place_name": "Mintora Cairo"},
+        )
+        for _ in range(7)
+    ]
+    assert all(response.status_code == 202 for response in responses)
+    assert len(deliveries) == 5
+
+
+def test_organization_admin_cannot_approve_users(auth_app):
+    client = auth_app.test_client()
+    register(client)
+    user_id = _user_id(auth_app)
+    org_id = _org_id(auth_app)
+    client.post(
+        "/api/v2/auth/login",
+        json={"email": "root@example.test",
+              "password": "Platform-Admin-Password-2026!"},
+    )
+    client.post(
+        f"/api/v2/admin/users/{user_id}/approve",
+        json={"role_key": "organization_admin", "organization_id": org_id},
+    )
+    client.post(
+        "/api/v2/auth/logout",
+    )
+    # A normal user session is not a platform-admin session.
+    client.post(
+        "/api/v2/auth/login",
+        json={"email": "worker@example.test",
+              "password": "Worker-Password-2026-Strong!",
+              "place_name": "Mintora Cairo"},
+    )
+    denied = client.post(
+        f"/api/v2/admin/users/{user_id}/approve",
+        json={"role_key": "organization_admin", "organization_id": org_id},
+    )
+    assert denied.status_code == 403

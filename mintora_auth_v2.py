@@ -669,10 +669,224 @@ def approve_user(user_id: str):
     return jsonify(ok=True, user_id=user_id, status="active")
 
 
+
+def _scoped_principal(user_id: str, organization_id: str, token_version: int) -> dict | None:
+    """Resolve identity, active role and exact scope from the authoritative RBAC database."""
+    with rbac.connect(_db_path()) as conn:
+        rows = conn.execute(
+            """SELECT u.id,u.email,u.status,u.organization_id,u.location_id,u.department_id,
+                      u.token_version,o.status AS organization_status,
+                      l.status AS location_status,d.status AS department_status,
+                      r.role_key,r.scope_type,ur.organization_id AS role_org_id,
+                      ur.location_id AS role_location_id,ur.department_id AS role_department_id
+               FROM users u
+               JOIN organizations o ON o.id=u.organization_id
+               LEFT JOIN locations l ON l.id=u.location_id
+               LEFT JOIN departments d ON d.id=u.department_id
+               JOIN user_roles ur ON ur.user_id=u.id
+               JOIN roles r ON r.id=ur.role_id
+               WHERE u.id=? AND u.organization_id=?""",
+            (user_id, organization_id),
+        ).fetchall()
+    if len(rows) != 1:
+        return None
+    row = dict(rows[0])
+    if row["status"] != "active" or row["organization_status"] != "active":
+        return None
+    if int(row["token_version"]) != int(token_version):
+        return None
+    if row["location_id"] and row["location_status"] != "active":
+        return None
+    if row["department_id"] and row["department_status"] != "active":
+        return None
+    if (row["organization_id"], row["location_id"], row["department_id"]) != (
+        row["role_org_id"], row["role_location_id"], row["role_department_id"]
+    ):
+        return None
+    expected = {
+        "organization_admin": ("organization", bool(row["organization_id"]), False, False),
+        "location_manager": ("location", bool(row["organization_id"] and row["location_id"]), True, False),
+        "client_worker": ("department", bool(row["organization_id"] and row["location_id"] and row["department_id"]), True, True),
+    }
+    policy = expected.get(row["role_key"])
+    if not policy or row["scope_type"] != policy[0] or not policy[1]:
+        return None
+    return row
+
+
+def _audit_scope_denial(principal: dict, action: str, resource_id: str | None,
+                        requested: dict) -> None:
+    import json
+    stamp = _stamp()
+    with rbac.connect(_db_path()) as conn:
+        conn.execute(
+            """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
+               resource_id,outcome,organization_id,location_id,department_id,
+               details_json,ip_address,user_agent,request_id,created_at)
+               VALUES(?,'authorization',?,'scoped_record',?,'denied',?,?,?,?,?,?,?,?)""",
+            (principal["id"], action, resource_id, principal["organization_id"],
+             principal["location_id"], principal["department_id"],
+             json.dumps({"requested_scope": requested, "path": request.path},
+                        sort_keys=True, separators=(",", ":")),
+             request.remote_addr, request.headers.get("User-Agent", "")[:512],
+             request.headers.get("X-Request-ID", "")[:128], stamp),
+        )
+
+
+def _scope_allowed(principal: dict, organization_id: str,
+                   location_id: str, department_id: str) -> bool:
+    role = principal["role_key"]
+    if organization_id != principal["organization_id"]:
+        return False
+    if role == "organization_admin":
+        return True
+    if location_id != principal["location_id"]:
+        return False
+    if role == "location_manager":
+        return True
+    return role == "client_worker" and department_id == principal["department_id"]
+
+
+def _init_scoped_records() -> None:
+    with rbac.connect(_db_path()) as conn:
+        conn.executescript(
+            """CREATE TABLE IF NOT EXISTS scoped_records (
+                   id TEXT PRIMARY KEY,
+                   organization_id TEXT NOT NULL,
+                   location_id TEXT NOT NULL,
+                   department_id TEXT NOT NULL,
+                   payload_json TEXT NOT NULL,
+                   created_by TEXT NOT NULL REFERENCES users(id),
+                   created_at TEXT NOT NULL,
+                   FOREIGN KEY(organization_id) REFERENCES organizations(id),
+                   FOREIGN KEY(location_id,organization_id)
+                     REFERENCES locations(id,organization_id),
+                   FOREIGN KEY(department_id,organization_id,location_id)
+                     REFERENCES departments(id,organization_id,location_id)
+               );
+               CREATE INDEX IF NOT EXISTS idx_scoped_records_scope
+                 ON scoped_records(organization_id,location_id,department_id,created_at);"""
+        )
+
+
+@auth_v2.before_request
+def _enforce_scoped_api_guard():
+    # Only these exact endpoints are anonymous; no prefix or wildcard exemptions.
+    public = {
+        "/api/v2/auth/register", "/api/v2/auth/login",
+        "/api/v2/auth/session", "/api/v2/auth/forgot-password",
+        "/api/v2/auth/reset-password",
+    }
+    if request.path in public:
+        return None
+    if _platform_admin():
+        return None
+    user_id = session.get("mintora_rbac_user_id")
+    organization_id = session.get("mintora_rbac_org_id")
+    token_version = session.get("mintora_rbac_token_version", -1)
+    principal = _scoped_principal(user_id, organization_id, token_version) if user_id and organization_id else None
+    if not principal:
+        return jsonify(error="يلزم تسجيل الدخول بصلاحية ونطاق صالحين.", code="scoped_authentication_required"), 401
+    # Role and scope are always reloaded from storage; session claims are never authoritative.
+    session["mintora_rbac_role"] = principal["role_key"]
+    session["mintora_rbac_location_id"] = principal["location_id"]
+    session["mintora_rbac_department_id"] = principal["department_id"]
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not current_app.testing:
+        supplied = request.headers.get("X-CSRF-Token", "")
+        expected = session.get("mintora_csrf", "")
+        if not supplied or not expected or not hmac.compare_digest(supplied, expected):
+            return jsonify(error="رمز حماية الطلب غير صالح.", code="csrf_failed"), 403
+    return None
+
+
+@auth_v2.route("/api/v2/scoped/records", methods=["GET", "POST"])
+def scoped_records():
+    """Reference scoped data API; all filtering and authorization are server-side."""
+    import json
+    _init_scoped_records()
+    user_id = session["mintora_rbac_user_id"]
+    principal = _scoped_principal(
+        user_id, session["mintora_rbac_org_id"],
+        session.get("mintora_rbac_token_version", -1),
+    )
+    if not principal:
+        return jsonify(error="النطاق غير صالح.", code="scope_invalid"), 401
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        requested = {
+            "organization_id": str(data.get("organization_id") or principal["organization_id"]),
+            "location_id": str(data.get("location_id") or principal["location_id"] or ""),
+            "department_id": str(data.get("department_id") or principal["department_id"] or ""),
+        }
+        if not _scope_allowed(principal, requested["organization_id"],
+                              requested["location_id"], requested["department_id"]):
+            _audit_scope_denial(principal, "scoped_record_create_denied", None, requested)
+            return jsonify(error="محاولة الوصول خارج النطاق المصرح به.", code="scope_forbidden"), 403
+        payload = data.get("payload")
+        if not isinstance(payload, dict):
+            return jsonify(error="محتوى السجل يجب أن يكون كائناً.", code="invalid_payload"), 400
+        record_id, stamp = uuid.uuid4().hex, _stamp()
+        with rbac.connect(_db_path()) as conn:
+            conn.execute(
+                """INSERT INTO scoped_records
+                   (id,organization_id,location_id,department_id,payload_json,created_by,created_at)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (record_id, requested["organization_id"], requested["location_id"],
+                 requested["department_id"], json.dumps(payload, ensure_ascii=False),
+                 user_id, stamp),
+            )
+        return jsonify(ok=True, record_id=record_id), 201
+    with rbac.connect(_db_path()) as conn:
+        if principal["role_key"] == "organization_admin":
+            rows = conn.execute(
+                "SELECT id,organization_id,location_id,department_id,payload_json,created_at FROM scoped_records WHERE organization_id=? ORDER BY created_at DESC",
+                (principal["organization_id"],),
+            ).fetchall()
+        elif principal["role_key"] == "location_manager":
+            rows = conn.execute(
+                "SELECT id,organization_id,location_id,department_id,payload_json,created_at FROM scoped_records WHERE organization_id=? AND location_id=? ORDER BY created_at DESC",
+                (principal["organization_id"], principal["location_id"]),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id,organization_id,location_id,department_id,payload_json,created_at FROM scoped_records WHERE organization_id=? AND location_id=? AND department_id=? ORDER BY created_at DESC",
+                (principal["organization_id"], principal["location_id"], principal["department_id"]),
+            ).fetchall()
+    return jsonify(records=[{**dict(row), "payload": json.loads(row["payload_json"])} for row in rows])
+
+
+@auth_v2.get("/api/v2/scoped/records/<record_id>")
+def get_scoped_record(record_id: str):
+    import json
+    _init_scoped_records()
+    principal = _scoped_principal(
+        session["mintora_rbac_user_id"], session["mintora_rbac_org_id"],
+        session.get("mintora_rbac_token_version", -1),
+    )
+    with rbac.connect(_db_path()) as conn:
+        row = conn.execute(
+            "SELECT * FROM scoped_records WHERE id=?", (record_id,)
+        ).fetchone()
+    if not row:
+        return jsonify(error="السجل غير موجود.", code="not_found"), 404
+    requested = {
+        "organization_id": row["organization_id"],
+        "location_id": row["location_id"],
+        "department_id": row["department_id"],
+    }
+    if not _scope_allowed(principal, requested["organization_id"],
+                          requested["location_id"], requested["department_id"]):
+        _audit_scope_denial(principal, "scoped_record_read_denied", record_id, requested)
+        return jsonify(error="محاولة الوصول خارج النطاق المصرح به.", code="scope_forbidden"), 403
+    result = dict(row)
+    result["payload"] = json.loads(result.pop("payload_json"))
+    return jsonify(record=result)
+
 def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str) -> None:
     app.config["MINTORA_RBAC_DB_PATH"] = rbac_db_path
     app.config["PLATFORM_ADMIN_DB_PATH"] = platform_admin_db_path
     with app.app_context():
         _init_auth_tables()
+        _init_scoped_records()
         _sync_platform_admin_identity()
     app.register_blueprint(auth_v2)

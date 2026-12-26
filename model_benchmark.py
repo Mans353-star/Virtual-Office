@@ -6,7 +6,7 @@ import time
 from typing import Callable
 
 BENCHMARK_SUITE = "mintora-model-benchmark-v1"
-ALLOWED_PROVIDERS = ("gemini", "openai", "claude", "openrouter", "omniroute")
+ALLOWED_PROVIDERS = ("ollama_local",)
 MAX_OUTPUT_TOKENS = 128
 
 BENCHMARK_CASES = (
@@ -211,7 +211,7 @@ def run_model_benchmark(
         finally:
             clear_usage()
         results.append(result)
-        # Do not make another paid request when usage cannot be attributed.
+        # Do not make another model request when local usage cannot be attributed.
         if stop_reason:
             break
 
@@ -223,7 +223,7 @@ def run_model_benchmark(
         "suite": BENCHMARK_SUITE,
         "provider": provider,
         "model": model,
-        "mode": "live_provider_vs_sandbox_golden",
+        "mode": "free_local_model_vs_sandbox_golden",
         "calls": len(results),
         "planned_calls": len(BENCHMARK_CASES),
         "suite_complete": suite_complete,

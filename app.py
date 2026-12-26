@@ -25,6 +25,8 @@ from secrets import token_hex, token_urlsafe
 import mintora_env
 from provider_usage_capture import clear_provider_usage, capture_provider_usage, consume_provider_usage
 from platform_usage_ledger import record_usage as record_platform_usage, month_summary as platform_month_summary
+from budget_ledger import (BudgetBlocked, reserve_budget, transition_budget_reservation, set_tenant_budget_policy, get_tenant_budget_policy)
+from wallet_reconciliation import reconcile_usage_events
 from platform_usage_routes import create_platform_usage_blueprint
 from platform_token_pricing import calculate_usage_pricing, load_rate_card, update_model_rate
 from wallet_preflight import estimate_task_preflight
@@ -2219,6 +2221,8 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
     for m in ready or chain:
         reservation_id, ai_submitted, provider_called = None, False, False
         wallet_reservation_id, wallet_reserved_units = None, None
+        budget_reservation_id = None
+        usage_event_id = uuid.uuid4().hex
         wallet_actual_units = None
         free_quota_request_id, free_quota_capacity = None, 0
         free_quota_day = datetime.now(timezone.utc).date().isoformat()
@@ -2319,11 +2323,18 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 )
                 if wallet_reserved_units > 0:
                     wallet_reservation_id = f"{usage_tenant}:{reservation_id}"
+                    budget_reservation_id = reserve_budget(
+                        WALLET_DB_PATH, usage_tenant, usage_event_id, wallet_reserved_units,
+                        task_id=task_id,
+                        default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 100000),
+                        default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 1000000),
+                    )
                     reserve_wallet_units(
                         WALLET_DB_PATH, usage_tenant, wallet_reservation_id,
                         wallet_reserved_units, task_id=task_id,
                         agent_role=agent_role, model=m,
                         policy_version_id=policy_version_id,
+                        usage_event_id=usage_event_id,
                     )
             kw = {"model": m}
             if files:
@@ -2353,6 +2364,10 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 spend_execution_token = claim["execution_token"]
                 if not mark_spend_submitted(spend_approval["approval_id"], spend_execution_token):
                     raise AIError("تعذر تثبيت موافقة الإنفاق قبل الاتصال بالمزود؛ أوقفنا التنفيذ.")
+            if budget_reservation_id and not transition_budget_reservation(
+                WALLET_DB_PATH, budget_reservation_id, "submitted",
+            ):
+                raise AIError("تعذر تثبيت حجز الميزانية قبل الاتصال بالمزود؛ أوقفنا التنفيذ.")
             provider_called = True
             clear_provider_usage()
             response_text = provider_fn(system, user, **kw)
@@ -2368,9 +2383,7 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 try:
                     usage_tenant = current_search_tenant_id()
                     request_id = native_usage.get("provider_request_id")
-                    stable_event_id = hashlib.sha256(
-                        f"{usage_tenant}:{task_id}:{provider}:{request_id}".encode("utf-8")
-                    ).hexdigest() if request_id else str(uuid.uuid4())
+                    stable_event_id = usage_event_id
                     pricing = calculate_usage_pricing(
                         provider=native_usage["provider"], model=native_usage["model"],
                         input_tokens=native_usage["input_units"],
@@ -2406,15 +2419,43 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
             if wallet_reservation_id:
                 transition_wallet_reservation(
                     WALLET_DB_PATH, wallet_reservation_id, "settled",
-                    actual_units=wallet_actual_units or wallet_reserved_units,
-                    usage_source="provider_reported" if wallet_actual_units else "estimated",
+                    actual_units=wallet_actual_units if isinstance(wallet_actual_units, int) else wallet_reserved_units,
+                    usage_source="provider_reported" if isinstance(wallet_actual_units, int) else "estimated",
                 )
+            if budget_reservation_id:
+                if isinstance(wallet_actual_units, int):
+                    transition_budget_reservation(
+                        WALLET_DB_PATH, budget_reservation_id, "settled", actual_units=wallet_actual_units,
+                    )
+                else:
+                    transition_budget_reservation(
+                        WALLET_DB_PATH, budget_reservation_id, "review", actual_units=wallet_reserved_units,
+                    )
             transition_ai_reservation(reservation_id, "charged", expected_state="submitted")
             value = parse(response_text) if parse else response_text
             if not str(value).strip():
                 raise ValueError("رد فاضي")
             return value, m, attempts
+        except BudgetBlocked as e:
+            if budget_reservation_id:
+                transition_budget_reservation(
+                    WALLET_DB_PATH, budget_reservation_id,
+                    "review" if provider_called else "released",
+                    actual_units=wallet_reserved_units if provider_called else None,
+                )
+            if wallet_reservation_id and not provider_called:
+                transition_wallet_reservation(WALLET_DB_PATH, wallet_reservation_id, "released")
+            if reservation_id is not None:
+                transition_ai_reservation(reservation_id, "charged" if provider_called else "released",
+                                           expected_state="submitted" if ai_submitted else "pending")
+            raise AIError(f"{e.code}: {str(e)}") from e
         except WalletInsufficientBalance as e:
+            if budget_reservation_id:
+                transition_budget_reservation(
+                    WALLET_DB_PATH, budget_reservation_id,
+                    "review" if provider_called else "released",
+                    actual_units=wallet_reserved_units if provider_called else None,
+                )
             if free_quota_request_id:
                 transition_daily_free_request(
                     usage_tenant, free_quota_request_id,
@@ -2430,6 +2471,13 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                 )
             raise AIError(str(e)) from e
         except AIError:
+            if budget_reservation_id:
+                if not provider_called:
+                    transition_budget_reservation(WALLET_DB_PATH, budget_reservation_id, "released")
+                elif isinstance(wallet_actual_units, int):
+                    transition_budget_reservation(WALLET_DB_PATH, budget_reservation_id, "settled", actual_units=wallet_actual_units)
+                else:
+                    transition_budget_reservation(WALLET_DB_PATH, budget_reservation_id, "review", actual_units=wallet_reserved_units)
             if free_quota_request_id:
                 transition_daily_free_request(
                     usage_tenant, free_quota_request_id,
@@ -2448,6 +2496,13 @@ def call_with_fallback(provider, model, system, user, parse=None, chain=None, fi
                                            expected_state="submitted" if ai_submitted else "pending")
             raise
         except Exception as e:
+            if budget_reservation_id:
+                if not provider_called:
+                    transition_budget_reservation(WALLET_DB_PATH, budget_reservation_id, "released")
+                elif isinstance(wallet_actual_units, int):
+                    transition_budget_reservation(WALLET_DB_PATH, budget_reservation_id, "settled", actual_units=wallet_actual_units)
+                else:
+                    transition_budget_reservation(WALLET_DB_PATH, budget_reservation_id, "review", actual_units=wallet_reserved_units)
             if free_quota_request_id:
                 transition_daily_free_request(
                     usage_tenant, free_quota_request_id,
@@ -3159,6 +3214,43 @@ def wallet_admin_reject_topup(request_id):
     return jsonify(ok=True, status="rejected"), 200
 
 
+
+@app.route("/api/wallet/admin/budgets/<tenant_id>", methods=["GET", "POST"])
+def wallet_admin_tenant_budget(tenant_id):
+    denied = _require_platform_wallet_admin()
+    if denied:
+        return denied
+    if request.method == "GET":
+        try:
+            policy = get_tenant_budget_policy(
+                WALLET_DB_PATH, tenant_id,
+                default_daily=_token_limit("MINTORA_WALLET_DAILY_BUDGET_UNITS", 100000),
+                default_monthly=_token_limit("MINTORA_WALLET_MONTHLY_BUDGET_UNITS", 1000000),
+            )
+            return jsonify(policy=policy, read_only=True)
+        except Exception:
+            app.logger.exception("Tenant budget policy read failed")
+            return jsonify(error="تعذر تحميل سياسة ميزانية الحساب."), 503
+    data = request.get_json(silent=True) or {}
+    unlimited = data.get("unlimited_enabled", False)
+    if not isinstance(unlimited, bool):
+        return jsonify(error="unlimited_enabled must be a boolean"), 400
+    try:
+        policy = set_tenant_budget_policy(
+            WALLET_DB_PATH, tenant_id,
+            daily_limit_units=data.get("daily_limit_units"),
+            monthly_limit_units=data.get("monthly_limit_units"),
+            actor_user_id=str(session.get("tenant_user_id") or "platform-admin"),
+            reason=data.get("reason"),
+            unlimited_enabled=unlimited,
+            approval_ref=data.get("approval_ref"),
+            unlimited_expires_at=data.get("unlimited_expires_at"),
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True, policy=policy), 200
+
+
 @app.route("/api/wallet/admin/reconciliation", methods=["GET"])
 def wallet_admin_reconciliation():
     denied = _require_platform_wallet_admin()
@@ -3187,6 +3279,9 @@ def wallet_admin_reconciliation():
             item["tenant_id"]: item
             for item in wallet_reconciliation_summary(WALLET_DB_PATH, month)
         }
+        event_reconciliation = reconcile_usage_events(
+            WALLET_DB_PATH, PLATFORM_USAGE_DB_PATH, month,
+        )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     except Exception:
@@ -3208,7 +3303,7 @@ def wallet_admin_reconciliation():
         wallet_calls = int(wallet.get("wallet_provider_reported_calls") or 0)
         estimated_calls = int(wallet.get("wallet_estimated_calls") or 0)
         call_difference = wallet_calls - int(provider.get("provider_reported_calls") or 0)
-        status = "INCOMPLETE" if unpriced else "REVIEW" if difference or call_difference or pending or estimated_calls else "MATCH"
+        status = "INCOMPLETE" if unpriced or event_reconciliation.get("status") == "INCOMPLETE" else "REVIEW" if difference or call_difference or pending or estimated_calls or event_reconciliation.get("status") != "MATCH" else "MATCH"
         results.append({
             **provider,
             "wallet_provider_reported_units": wallet_units,
@@ -3221,7 +3316,7 @@ def wallet_admin_reconciliation():
             "difference_units": difference,
             "status": status,
         })
-    return jsonify(month=month, read_only=True, rows=results)
+    return jsonify(month=month, read_only=True, rows=results, event_reconciliation=event_reconciliation)
 
 
 @app.route("/api/wallet/admin/summary", methods=["GET"])

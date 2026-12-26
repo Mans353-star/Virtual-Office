@@ -98,8 +98,8 @@ def set_tenant_budget_policy(
         raise ValueError("daily_limit_units must be a non-negative integer")
     if isinstance(monthly_limit_units, bool) or not isinstance(monthly_limit_units, int) or monthly_limit_units < 0:
         raise ValueError("monthly_limit_units must be a non-negative integer")
-    if not (daily_limit_units or monthly_limit_units or unlimited_enabled):
-        raise ValueError("at least one finite limit or explicit unlimited approval is required")
+    if not unlimited_enabled and (daily_limit_units <= 0 or monthly_limit_units <= 0):
+        raise ValueError("finite policies require positive daily and monthly limits; unlimited needs explicit approval")
     expiry = None
     if unlimited_enabled:
         if not str(approval_ref or "").strip() or not str(unlimited_expires_at or "").strip():
@@ -154,19 +154,19 @@ def get_tenant_budget_policy(path, tenant_id, *, default_daily, default_monthly)
     if not row:
         return {"tenant_id": str(tenant_id), "daily_limit_units": int(default_daily),
                 "monthly_limit_units": int(default_monthly), "unlimited_enabled": False,
-                "unlimited_valid": False, "version": 0}
+                "unlimited_valid": False, "policy_configured": False, "version": 0}
     expiry = row["unlimited_expires_at"]
     valid = bool(row["unlimited_enabled"] and expiry and
                  datetime.fromisoformat(expiry.replace("Z","+00:00")) > datetime.now(timezone.utc))
     return {"tenant_id": str(tenant_id), "daily_limit_units": int(row["daily_limit_units"]),
             "monthly_limit_units": int(row["monthly_limit_units"]),
-            "unlimited_enabled": bool(row["unlimited_enabled"]), "unlimited_valid": valid,
+            "unlimited_enabled": bool(row["unlimited_enabled"]), "unlimited_valid": valid, "policy_configured": True,
             "unlimited_expires_at": expiry, "unlimited_approved_by": row["unlimited_approved_by"],
             "version": int(row["version"])}
 
 
 def reserve_budget(path, tenant_id, usage_event_id, units, *, task_id=None,
-                   default_daily=100000, default_monthly=1000000):
+                   default_daily=0, default_monthly=0):
     if isinstance(units, bool) or not isinstance(units, int) or units <= 0:
         raise ValueError("budget reservation units must be a positive integer")
     tenant = str(tenant_id or "").strip()
@@ -200,6 +200,8 @@ def reserve_budget(path, tenant_id, usage_event_id, units, *, task_id=None,
             unlimited = expiry > now_dt and bool(policy["unlimited_approved_by"]) and bool(policy["unlimited_reason"])
         if policy and policy["unlimited_enabled"] and not unlimited:
             raise BudgetBlocked("BLOCKED_BUDGET_POLICY", "تفويض الميزانية غير المحدودة منتهي أو غير صالح.")
+        if not policy and (daily <= 0 or monthly <= 0):
+            raise BudgetBlocked("BLOCKED_BUDGET_POLICY", "لا توجد سياسة ميزانية يومية وشهرية معتمدة لهذا الحساب.")
         active = ("pending","submitted","settled","review")
         marks = ",".join("?" for _ in active)
         daily_used = int(conn.execute(

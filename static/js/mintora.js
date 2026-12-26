@@ -23,7 +23,7 @@
 "use strict";
 
 const ST = {new:"جديدة", working:"شغالة", done:"خلصت"};
-let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
+let offices = [], tasks = [], reviews = [], hrRequests = [], officeLogicProfiles = [], officeFactoryDrafts = [], catalog = [], logs = [], toolsBy = {}, skills = [], files = {attachments: [], outputs: []};
 let gmailAccounts = [], gmailCurrentMessage = null, currentRole = "", walletData = {enabled: false}, walletSummaryData = null, walletAdminData = null, walletAdminTopups = [], walletAdminReservations = [], walletAdminSpendApprovals = [], walletAdminReconciliationData = null, platformUsageData = null, platformDirectoryData = null, platformAdminAuditData = null, walletPolicyData = null, openrouterCatalogData = null, freeModelCatalogData = null, platformRateCardData = null, openrouterCatalogVisibleCount = 60;
 const ROLE_AR = {manager:"مدير المكتب", analyst:"محلل البيانات", executor:"منفذ المهام", monitor:"مراقب الجودة", research:"مساعد البحث", reporter:"كاتب التقارير", communicator:"منسق التواصل", supervisor:"المشرف النهائي"};
 const STAGE = {received:"وصلت", routed:"اتوجّهت", awaiting_hr:"مستنية HR", awaiting_review:"مستنية المدير", planning:"المدير بيخطط", analysis:"التحليل", research:"البحث", execution:"التنفيذ", revision:"تعديل", monitoring:"مراقبة الجودة", reporting:"كتابة التقرير", communication:"التواصل", manager_review:"اعتماد المدير", supervisor_review:"مراجعة Supervisor", supervisor_rejected:"رفض Supervisor", awaiting_human_approval:"موافقة بشرية مطلوبة", qa_failed:"فشل الجودة", manager_rejected:"رفض المدير", published:"اتنشرت", failed:"فشلت"};
@@ -284,6 +284,7 @@ async function loadAll(){
     reviews = rv.reviews;
     hrRequests = hr.requests;
     officeLogicProfiles = lp.profiles || [];
+    officeFactoryDrafts = officeAdminAccess ? ((await api("/api/office-factory/drafts").catch(() => ({drafts: []}))).drafts || []) : [];
     walletData = wallet;
     walletAdminData = walletAdmin;
     walletAdminTopups = walletTopups.requests || [];
@@ -975,6 +976,12 @@ function renderHr(){
   const logicOptions = '<option value="">منطق عام آمن (ملف افتراضي)</option>' + officeLogicProfiles.map(profile =>
     '<option value="' + esc(profile.profile_office_id) + '">' + esc(profile.office_title) + '</option>'
   ).join("");
+  $("officeFactoryPanel")?.classList.toggle("hidden", !isOfficeAdmin());
+  $("officeFactoryDraftList").innerHTML = officeFactoryDrafts.map(d => `<article class="dcard mb-12">
+      <h4>${esc(d.office_title)} <span class="pill">${esc(d.status)}</span></h4>
+      <div class="hint">المعرّف: ${esc(d.office_id)} · المسودة #${d.id} · ${esc(d.created_at)}</div>
+      ${d.status === "draft" ? `<button class="primary" data-factory-approve="${d.id}">مراجعة واعتماد المكتب وإنشاؤه</button>` : `<div class="hint">المكتب المعتمد: #${esc(d.approved_office_id || "")}</div>`}
+    </article>`).join("") || '<div class="empty">لا توجد مسودات لمصنع المكاتب حتى الآن.</div>';
   $("hrList").innerHTML = hrRequests.map(h => `<article class="dcard mb-12">
       <h3>${esc(h.requested_specialty)}</h3>
       <div class="tt text-small">${esc(h.task_title)}</div>
@@ -1305,6 +1312,41 @@ $("reviewsList").addEventListener("click", async e => {
       });
       notify("المهمة اتحولت للمكتب.");
     }
+  }catch(err){ notify(err.message); }
+  loadAll();
+});
+
+// ---------- مصنع المكاتب الذكي ----------
+$("officeFactoryCreateBtn").addEventListener("click", async () => {
+  const lines = id => $(id).value.split(/\r?\n|,/).map(x => x.trim()).filter(Boolean);
+  const status = $("officeFactoryStatus");
+  status.textContent = "جاري إنشاء المسودة والتحقق من الأدوار السبعة...";
+  try{
+    const result = await api("/api/office-factory/drafts", {
+      method:"POST",
+      body: JSON.stringify({
+        office_title: $("factoryOfficeTitle").value,
+        office_id: $("factoryOfficeId").value,
+        purpose: $("factoryPurpose").value,
+        task_types: lines("factoryTasks"),
+        boundaries: lines("factoryBoundaries"),
+      }),
+    });
+    status.textContent = "اتعملت مسودة #" + result.draft_id + " بسبعة أدوار. راجعها ثم اعتمدها من قائمة المسودات.";
+    officeFactoryDrafts.unshift({id:result.draft_id,office_id:result.office_id,office_title:result.office_title,status:"draft",created_at:"الآن"});
+    renderHr();
+  }catch(err){ status.textContent = err.message; }
+});
+$("officeFactoryDraftList").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-factory-approve]");
+  if(!btn) return;
+  if(!confirm("اعتماد هذه المسودة وإنشاء المكتب وربط ملفات الأدوار السبعة؟")) return;
+  btn.disabled = true;
+  try{
+    await api("/api/office-factory/drafts/" + btn.dataset.factoryApprove + "/approve", {
+      method:"POST", body: JSON.stringify({confirm:true}),
+    });
+    notify("تم اعتماد المكتب وإنشاؤه وربط ملفاته السبعة. المكتب جاهز لاستقبال المهام.");
   }catch(err){ notify(err.message); }
   loadAll();
 });

@@ -14,7 +14,7 @@ Configure the matching Actions secrets:
 
 Only selected providers are called. The test requires a valid JSON response and native provider usage metadata (provider, model, input/output units, request ID). Each call is limited to 64 output tokens. Missing selected-provider configuration fails the smoke test rather than silently skipping it.
 
-The workflow runs the live test only on a push to this security-hardening branch when the commit message contains `[live-provider-smoke]` and `MINTORA_LIVE_PROVIDER_TESTS=true`. Ordinary pushes and pull-request runs never make live provider calls.
+The workflow runs the live test only on a push to `mintora-security-audit-hardening` when the commit message contains `[live-provider-smoke]` and `MINTORA_LIVE_PROVIDER_TESTS=true`. The provider list must be explicitly set; there is no implicit Gemini default. Only secrets for providers named in that list are passed to the test step. Ordinary pushes on other branches and pull-request runs never make live provider calls.
 
 Never commit API keys or paste them into chat. Configure them only as GitHub Actions secrets. Set provider-side spending limits before enabling this test.
 
@@ -45,7 +45,7 @@ The expected JSON values are the deterministic sandbox golden baseline. The eval
 1. Add GitHub repository variable MINTORA_LIVE_BENCHMARK_CONFIRM with the exact value I_ACCEPT_PROVIDER_COSTS.
 2. Set MINTORA_LIVE_PROVIDERS to the exact comma-separated provider list and configure only the corresponding server-side Actions secrets and model variables described above. OmniRoute also requires OMNIROUTE_BASE_URL.
 3. Set an optional MINTORA_BENCHMARK_MIN_SCORE (default 80).
-4. Push a commit to the security-hardening branch whose commit message includes [live-model-benchmark].
+4. Push a commit to `mintora-security-audit-hardening` whose commit message includes `[live-model-benchmark]`. The workflow additionally checks that exact branch ref and will not run the paid benchmark from another branch or a pull request.
 
 If the marker is present but the confirmation variable, provider secret, or model variable is missing, the test fails before sending a provider request. Do not paste API keys into chat or commit them to the repository.
 

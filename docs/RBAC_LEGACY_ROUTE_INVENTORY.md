@@ -27,9 +27,9 @@
 | سطر المصدر | الطرق | المسار | الدالة | الحالة |
 |---:|---|---|---|---|
 | 420 | GET | `/api/sandbox/status` | `sandbox_status_api` | Legacy handler; tenant sessions default-denied pending RBAC migration |
-| 428 | GET | `/api/auth/session` | `auth_session` | Legacy handler; tenant sessions default-denied pending RBAC migration |
-| 480 | POST | `/api/auth/login` | `auth_login` | Legacy handler; tenant sessions default-denied pending RBAC migration |
-| 526 | POST | `/api/auth/register` | `auth_register` | Legacy handler; tenant sessions default-denied pending RBAC migration |
+| 428 | GET | `/api/auth/session` | `auth_session` | Session introspection retained; grants no operational API access |
+| 480 | POST | `/api/auth/login` | `auth_login` | Public authentication entry point; successful legacy login remains restricted to recovery/session functions |
+| 526 | POST | `/api/auth/register` | `auth_register` | Public registration entry point; does not grant operational API access |
 | 566 | POST | `/api/admin/tenants` | `admin_create_tenant` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 587 | GET | `/api/admin/audit-integrity/<tenant_id>` | `admin_audit_integrity` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 637 | GET | `/api/admin/tenants` | `admin_list_tenants` | Legacy handler; tenant sessions default-denied pending RBAC migration |
@@ -40,7 +40,7 @@
 | 731 | POST | `/api/account/users` | `account_add_user` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 753 | PATCH | `/api/account/users/<user_id>/status` | `account_update_user_status` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 774 | POST | `/api/account/password` | `account_change_password` | Legacy handler; tenant sessions default-denied pending RBAC migration |
-| 794 | POST | `/api/auth/logout` | `auth_logout` | Legacy handler; tenant sessions default-denied pending RBAC migration |
+| 794 | POST | `/api/auth/logout` | `auth_logout` | Logout retained as a recovery path |
 | 970 | POST | `/api/gmail/oauth/start` | `gmail_oauth_start` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 993 | GET | `/api/gmail/oauth/callback` | `gmail_oauth_callback` | Legacy handler; tenant sessions default-denied pending RBAC migration |
 | 1097 | GET | `/api/gmail/active` | `gmail_active_account` | Legacy handler; tenant sessions default-denied pending RBAC migration |

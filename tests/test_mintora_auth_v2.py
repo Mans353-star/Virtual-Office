@@ -104,6 +104,18 @@ def test_platform_admin_is_the_super_admin_and_can_approve_user(auth_app):
     )
     assert admin_login.status_code == 200
     assert admin_login.get_json()["role"] == "super_admin"
+    with sqlite3.connect(auth_app.config["TEST_ADMIN_DB"]) as conn:
+        platform_admin_id = conn.execute(
+            "SELECT id FROM platform_admins WHERE username='root@example.test'"
+        ).fetchone()[0]
+    with sqlite3.connect(auth_app.config["TEST_RBAC_DB"]) as conn:
+        mirrored = conn.execute(
+            "SELECT id FROM users WHERE email='root@example.test'"
+        ).fetchone()
+        assert mirrored[0] == platform_admin_id
+    pending_queue = client.get("/api/v2/admin/users")
+    assert pending_queue.status_code == 200
+    assert [item["id"] for item in pending_queue.get_json()["users"]] == [user_id]
     approved = client.post(
         f"/api/v2/admin/users/{user_id}/approve",
         json={"role_key": "organization_admin", "organization_id": org_id},

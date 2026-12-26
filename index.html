@@ -186,7 +186,23 @@
     </section>
     <section id="log" class="page"><div class="toolbar"><select id="logTask" class="select-control"></select></div><div class="panel" id="logList"></div></section>
     <section id="reviews" class="page"><div id="reviewsList"></div></section>
-    <section id="hr" class="page"><div id="hrList"></div></section>
+    <section id="hr" class="page">
+      <div id="officeFactoryPanel" class="panel">
+        <h3 class="heading-reset">AI Office Factory — مصنع المكاتب الذكي</h3>
+        <p class="hint">كوّن مسودة مكتب جديد من وصف التخصص والمهام والحدود. المصنع ينشئ 7 ملفات أدوار ومهارات نصية قابلة للمراجعة؛ لا ينشئ كوداً تنفيذياً ولا يفعّل تكاملات أو صلاحيات خارجية. المكتب لا يعمل قبل اعتماد HR.</p>
+        <div class="form-grid">
+          <div class="field"><label for="factoryOfficeTitle">اسم المكتب</label><input id="factoryOfficeTitle" maxlength="120" placeholder="مثال: تحليل المنافسين"></div>
+          <div class="field"><label for="factoryOfficeId">معرّف ثابت (اختياري)</label><input id="factoryOfficeId" maxlength="64" placeholder="competitor_analysis"></div>
+        </div>
+        <div class="field"><label for="factoryPurpose">الغرض الأساسي للمكتب</label><textarea id="factoryPurpose" rows="3" maxlength="1200" placeholder="ما المسؤولية الأساسية التي سيؤديها المكتب؟"></textarea></div>
+        <div class="field"><label for="factoryTasks">أنواع المهام (مهمة في كل سطر)</label><textarea id="factoryTasks" rows="3" maxlength="2400" placeholder="تحليل عروض المنافسين&#10;مقارنة الأسعار&#10;إعداد توصيات"></textarea></div>
+        <div class="field"><label for="factoryBoundaries">حدود المكتب (حد في كل سطر)</label><textarea id="factoryBoundaries" rows="3" maxlength="2400" placeholder="لا تنشر أو ترسل خارجياً دون موافقة&#10;لا تخترع أسعاراً أو بيانات"></textarea></div>
+        <div class="actions"><button class="primary" id="officeFactoryCreateBtn" type="button">إنشاء مسودة 7 أدوار</button></div>
+        <div id="officeFactoryStatus" class="hint" aria-live="polite"></div>
+        <div id="officeFactoryDraftList"><div class="empty">جاري تحميل مسودات المصنع...</div></div>
+      </div>
+      <div id="hrList"></div>
+    </section>
     <section id="wallet" class="page">
       <div id="walletPanel" class="wallet-panel hidden" aria-live="polite">
         <h3>محفظة Mintora والاستهلاك</h3>

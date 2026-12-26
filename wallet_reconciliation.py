@@ -27,9 +27,13 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
         if "usage_event_id" not in columns:
             return {"month": month, "status": "INCOMPLETE", "exceptions": [{"type":"wallet_schema_missing_usage_event_id"}], "events":[]}
         wallet_rows = [dict(r) for r in conn.execute(
-            """SELECT usage_event_id,tenant_id,task_id,reserved_units,actual_units,state,
-                      usage_source,created_at,updated_at
-               FROM wallet_reservations WHERE created_at>=? AND created_at<?""",
+            """SELECT r.reservation_id,r.usage_event_id,r.tenant_id,r.task_id,
+                      r.reserved_units,r.actual_units,r.state,r.usage_source,r.created_at,r.updated_at,
+                      COALESCE((SELECT SUM(e.amount_units) FROM wallet_entries e
+                                WHERE e.transaction_id='usage:' || r.reservation_id
+                                  AND e.account_id='tenant:' || r.tenant_id
+                                  AND e.direction='debit'),0) AS wallet_debit_units
+               FROM wallet_reservations r WHERE r.created_at>=? AND r.created_at<?""",
             (start_text,end_text),
         ).fetchall()]
     with _connect(usage_path) as conn:
@@ -90,11 +94,14 @@ def reconcile_usage_events(wallet_path, usage_path, month, *, stale_minutes=15):
             issues.append("wallet_reservation_not_settled")
         if u["mintora_total_units"] is not None and w["actual_units"] is not None and int(w["actual_units"]) != int(u["mintora_total_units"]):
             issues.append("unit_mismatch")
+        if w["state"] == "settled" and w["actual_units"] is not None and int(w["wallet_debit_units"] or 0) != int(w["actual_units"]):
+            issues.append("wallet_ledger_debit_mismatch")
         if issues:
             for issue in issues:
                 exceptions.append({"type":issue,"usage_event_id":event_id,"tenant_id":w["tenant_id"]})
         events.append({"usage_event_id":event_id,"tenant_id":w["tenant_id"],"task_id":w["task_id"],
                        "wallet_state":w["state"],"wallet_units":w["actual_units"],
+                       "wallet_debit_units":w["wallet_debit_units"],
                        "provider_units":u["mintora_total_units"],"status":"MATCH" if not issues else "REVIEW",
                        "issues":issues})
     request_ids = {}

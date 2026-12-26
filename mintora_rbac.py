@@ -180,6 +180,16 @@ def init_rbac_db(path: str) -> None:
                 ON users(organization_id, location_id, department_id, status);
             CREATE INDEX IF NOT EXISTS idx_user_roles_user
                 ON user_roles(user_id, role_id);
+            -- SQLite UNIQUE treats NULL values as distinct. Normalize nullable scope
+            -- columns so the same role cannot be assigned twice to the same scope.
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_user_roles_scope_unique
+                ON user_roles(
+                    user_id,
+                    role_id,
+                    COALESCE(organization_id, ''),
+                    COALESCE(location_id, ''),
+                    COALESCE(department_id, '')
+                );
             CREATE INDEX IF NOT EXISTS idx_audit_created
                 ON audit_logs(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_audit_actor

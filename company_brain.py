@@ -373,11 +373,13 @@ def claim_approved_action(conn, approval_id, *, tenant_id, expected_action_sha25
     if row is None:
         rollback()
         return None
-    if (row["status"] != "approved" or row["execution_status"] != "pending"
-            or not row["approved_action_sha256"]
+    if (row["status"] != "approved" or not row["approved_action_sha256"]
             or not hmac_compare(row["approved_action_sha256"], row["action_sha256"])):
         rollback()
         raise ValueError("طلب الاعتماد غير معتمد أو أن بصمة الموافقة لا تطابق الإجراء.")
+    if row["execution_status"] != "pending":
+        rollback()
+        raise ValueError("تم استهلاك الاعتماد بالفعل ولا يمكن إعادة تنفيذه.")
     if row["action_type"] not in set(supported_action_types or ()):
         rollback()
         raise ValueError("نوع الإجراء لا يملك منفذًا آمنًا معتمدًا.")

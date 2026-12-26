@@ -17,3 +17,35 @@ Only selected providers are called. The test requires a valid JSON response and 
 The workflow runs the live test only on a push to this security-hardening branch when the commit message contains `[live-provider-smoke]` and `MINTORA_LIVE_PROVIDER_TESTS=true`. Ordinary pushes and pull-request runs never make live provider calls.
 
 Never commit API keys or paste them into chat. Configure them only as GitHub Actions secrets. Set provider-side spending limits before enabling this test.
+
+## Bounded live model benchmark against sandbox goldens
+
+The separate benchmark is intentionally opt-in and does not run during ordinary CI or pull-request checks.
+
+### Fixed test set
+1. Structured extraction from a synthetic Mintora order record.
+2. Deterministic arithmetic with a known discount and shipping calculation.
+3. Meeting decision/action extraction from a synthetic Arabic meeting note.
+
+The expected JSON values are the deterministic sandbox golden baseline. The evaluator checks required fields directly; it does not ask another model to judge the result. This measures structured correctness on a small controlled set, not general intelligence or broad office quality.
+
+### Hard limits
+- Exactly three sequential calls per selected provider/model.
+- One call per case, no retries and no parallel calls.
+- Maximum 128 output tokens per call.
+- Synthetic data only; no customer prompts, attachments, tenant records, or production wallet path.
+- The report contains model/provider IDs, per-case field checks, latency, provider-native input/output units, request IDs, and aggregate quality score. It does not record credentials.
+- Default minimum aggregate score is 80/100; override with MINTORA_BENCHMARK_MIN_SCORE only for a documented experiment.
+- Native usage metadata is mandatory. Missing or malformed usage makes the benchmark fail even if the output looks correct.
+- Provider billing remains external. Set a strict provider-side spend limit before opting in; this benchmark does not deduct from or reconcile a Mintora wallet.
+
+### Explicit activation
+1. Add GitHub repository variable MINTORA_LIVE_BENCHMARK_CONFIRM with the exact value I_ACCEPT_PROVIDER_COSTS.
+2. Set MINTORA_LIVE_PROVIDERS to the exact comma-separated provider list and configure only the corresponding server-side Actions secrets and model variables described above. OmniRoute also requires OMNIROUTE_BASE_URL.
+3. Set an optional MINTORA_BENCHMARK_MIN_SCORE (default 80).
+4. Push a commit to the security-hardening branch whose commit message includes [live-model-benchmark].
+
+If the marker is present but the confirmation variable, provider secret, or model variable is missing, the test fails before sending a provider request. Do not paste API keys into chat or commit them to the repository.
+
+### Interpretation
+Compare each live provider's score and latency with the fixed 100/100 sandbox golden baseline, while treating the sandbox mock as a contract fixture rather than a competing AI model. Three cases are only a smoke benchmark; repeat with a larger reviewed dataset and multiple independent runs before selecting production models.

@@ -79,3 +79,10 @@ def test_submitted_budget_reservation_cannot_be_released_as_unspent(tmp_path):
     assert transition_budget_reservation(path, "event-1", "released") is False
     assert transition_budget_reservation(path, "event-1", "review", actual_units=25)
     assert list_budget_reservations(path)[0]["state"] == "review"
+
+def test_missing_tenant_policy_fails_closed_instead_of_becoming_unlimited(tmp_path):
+    path = tmp_path / "wallet.sqlite3"
+    with pytest.raises(BudgetBlocked) as exc:
+        reserve_budget(path, "tenant-unconfigured", "event-no-policy", 1)
+    assert exc.value.code == "BLOCKED_BUDGET_POLICY"
+

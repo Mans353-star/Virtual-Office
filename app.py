@@ -128,17 +128,20 @@ def _openrouter_catalog():
 
 app = Flask(__name__)
 install_security(app)
-_is_production = os.environ.get("MINTORA_ENV", "production").strip().lower() == "production"
+_environment = os.environ.get("MINTORA_ENV", "production").strip().lower()
+_is_secure_environment = _environment in {"production", "staging"}
 _session_secret = os.environ.get("MINTORA_SESSION_SECRET", "").strip()
-if _is_production and len(_session_secret) < 32:
-    raise RuntimeError("MINTORA_SESSION_SECRET must be set to a strong random value (at least 32 characters) in production.")
+if _is_secure_environment and len(_session_secret) < 32:
+    raise RuntimeError(
+        "MINTORA_SESSION_SECRET must be set to a strong random value (at least 32 characters) in production/staging."
+    )
 app.config.update(
     SECRET_KEY=_session_secret or token_hex(32),
     ADMIN_USERNAME=os.environ.get("MINTORA_ADMIN_USERNAME", "admin").strip(),
     ADMIN_PASSWORD_HASH=os.environ.get("MINTORA_ADMIN_PASSWORD_HASH", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=_is_production or os.environ.get("MINTORA_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"),
+    SESSION_COOKIE_SECURE=_is_secure_environment or os.environ.get("MINTORA_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"),
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
 TENANT_DATA_DIR = os.environ.get("MINTORA_TENANT_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenants")
@@ -784,9 +787,25 @@ INITIAL_OFFICES = [
     ("financial_accountant", "المحاسب المالي"),
 ]
 # المكاتب اللي بتضيفها من الواجهة (أو HR) بتتحفظ تلقائياً هنا وتترجع في كل تشغيل
-OFFICES_CONFIG = os.path.join(SANDBOX_ROOT, "offices_config.json") if SANDBOX_MODE else os.path.join(BASE_DIR, "offices_config.json")
-UPLOAD_DIR = os.path.join(SANDBOX_ROOT, "uploads") if SANDBOX_MODE else os.path.join(BASE_DIR, "uploads")
-OUTPUT_DIR = os.path.join(SANDBOX_ROOT, "outputs") if SANDBOX_MODE else os.path.join(BASE_DIR, "outputs")
+OFFICES_CONFIG = (
+    os.path.join(SANDBOX_ROOT, "offices_config.json")
+    if SANDBOX_MODE else (
+        os.environ.get("MINTORA_OFFICES_CONFIG_PATH")
+        or os.path.join(BASE_DIR, "offices_config.json")
+    )
+)
+UPLOAD_DIR = (
+    os.path.join(SANDBOX_ROOT, "uploads")
+    if SANDBOX_MODE else (
+        os.environ.get("MINTORA_UPLOAD_DIR") or os.path.join(BASE_DIR, "uploads")
+    )
+)
+OUTPUT_DIR = (
+    os.path.join(SANDBOX_ROOT, "outputs")
+    if SANDBOX_MODE else (
+        os.environ.get("MINTORA_OUTPUT_DIR") or os.path.join(BASE_DIR, "outputs")
+    )
+)
 PLATFORM_USAGE_DB_PATH = os.environ.get("MINTORA_PLATFORM_USAGE_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_usage.sqlite3")
 WALLET_DB_PATH = os.environ.get("MINTORA_WALLET_DB_PATH") or os.path.join(SANDBOX_ROOT or BASE_DIR, "platform_wallet.sqlite3")
 app.register_blueprint(create_platform_usage_blueprint(

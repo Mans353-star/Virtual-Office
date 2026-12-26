@@ -391,3 +391,108 @@ def test_platform_admin_can_cancel_and_reactivate_customer_office_without_deleti
     assert reactivated.status_code == 200, reactivated.get_json()
     with mintora_app.db(tenant["db_path"]) as conn:
         assert conn.execute("SELECT is_active FROM offices WHERE id=?", (office_id,)).fetchone()["is_active"] == 1
+
+
+def test_office_factory_draft_requires_approval_and_binds_custom_profiles(api_client):
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    payload = {
+        "office_id": "customer_success_factory",
+        "office_title": "مكتب نجاح العملاء",
+        "purpose": "متابعة تجربة العميل وتحليل الشكاوى وتحسين جودة الخدمة.",
+        "task_types": ["متابعة الطلبات", "تحليل الشكاوى", "تقارير رضا العملاء"],
+        "boundaries": ["لا تعد العميل بتعويض دون موافقة.", "لا ترسل رسائل خارجية دون اعتماد."],
+    }
+    created = api_client.post("/api/office-factory/drafts", json=payload, headers=headers)
+    assert created.status_code == 201, created.get_json()
+    draft = created.get_json()
+    assert draft["status"] == "draft"
+    assert len(draft["blueprint"]["profiles"]) == 7
+
+    listed = api_client.get("/api/office-factory/drafts", headers=headers)
+    assert listed.status_code == 200
+    assert listed.get_json()["drafts"][0]["id"] == draft["draft_id"]
+
+    approved = api_client.post(
+        f"/api/office-factory/drafts/{draft['draft_id']}/approve",
+        json={"confirm": True},
+        headers=headers,
+    )
+    assert approved.status_code == 201, approved.get_json()
+    office = approved.get_json()
+    assert office["profile_office_id"] == f"factory:{draft['draft_id']}"
+
+    binding = api_client.get(f"/api/offices/{office['office_id']}/logic", headers=headers)
+    assert binding.status_code == 200
+    assert binding.get_json()["binding"]["profile_office_id"] == office["profile_office_id"]
+
+    prompt = mintora_app.agent_system(
+        "executor",
+        {"id": office["office_id"], "slug": office["office_slug"], "specialty": office["office_title"]},
+        "نفذ متابعة طلب عميل",
+        '{"result":"text"}',
+    )
+    assert "مكتب نجاح العملاء" in prompt
+    assert "المهارات المعتمدة" in prompt
+    assert "لا تتجاوز بوابات الموافقة" in prompt
+
+    repeated = api_client.post(
+        f"/api/office-factory/drafts/{draft['draft_id']}/approve",
+        json={"confirm": True},
+        headers=headers,
+    )
+    assert repeated.status_code == 409
+
+
+def test_office_factory_rejects_tampered_blueprint_before_approval(api_client):
+    set_role(api_client, "owner")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    created = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_id": "tamper_test_office",
+            "office_title": "مكتب اختبار سلامة البصمة",
+            "purpose": "اختبار منع اعتماد ملف تم تغييره.",
+            "task_types": ["اختبار"],
+            "boundaries": ["لا تتجاوز الموافقات."],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    draft_id = created.get_json()["draft_id"]
+    with mintora_app.db() as conn:
+        conn.execute(
+            "UPDATE office_factory_drafts SET blueprint_json=? WHERE id=?",
+            ('{"schema_version":"1.0","profiles":[]}', draft_id),
+        )
+    rejected = api_client.post(
+        f"/api/office-factory/drafts/{draft_id}/approve",
+        json={"confirm": True},
+        headers=headers,
+    )
+    assert rejected.status_code == 409
+    with mintora_app.db() as conn:
+        row = conn.execute(
+            "SELECT status,approved_office_id FROM office_factory_drafts WHERE id=?",
+            (draft_id,),
+        ).fetchone()
+    assert row["status"] == "draft"
+    assert row["approved_office_id"] is None
+
+
+def test_member_cannot_create_or_list_office_factory_drafts(api_client):
+    set_role(api_client, "member")
+    headers = {"Host": "127.0.0.1", "X-CSRF-Token": "tenant-admin-csrf"}
+    denied_list = api_client.get("/api/office-factory/drafts", headers=headers)
+    assert denied_list.status_code == 403
+    denied_create = api_client.post(
+        "/api/office-factory/drafts",
+        json={
+            "office_title": "غير مصرح",
+            "purpose": "محاولة تجاوز الصلاحيات",
+            "task_types": ["مهمة"],
+            "boundaries": ["حد"],
+        },
+        headers=headers,
+    )
+    assert denied_create.status_code == 403

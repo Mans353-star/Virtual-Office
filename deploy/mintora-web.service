@@ -1,0 +1,28 @@
+[Unit]
+Description=Mintora Flask application behind local Nginx
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/mintora/mintora.env
+
+[Service]
+Type=simple
+User=mintora
+Group=mintora
+WorkingDirectory=/opt/mintora/app
+EnvironmentFile=/etc/mintora/mintora.env
+UMask=0077
+ExecStart=/opt/mintora/venv/bin/gunicorn --config /opt/mintora/app/deploy/gunicorn.conf.py wsgi:app
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/srv/mintora/data /srv/mintora/runtime

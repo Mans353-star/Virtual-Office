@@ -1,0 +1,20 @@
+# Gunicorn production configuration. Run only behind the trusted local Nginx proxy.
+bind = "127.0.0.1:8000"
+workers = 2
+worker_class = "gthread"
+threads = 4
+timeout = 300
+graceful_timeout = 30
+keepalive = 5
+max_requests = 1000
+max_requests_jitter = 100
+limit_request_line = 8190
+limit_request_fields = 100
+limit_request_field_size = 8190
+forwarded_allow_ips = "127.0.0.1"
+secure_scheme_headers = {"X-FORWARDED-PROTO": "https"}
+accesslog = "-"
+errorlog = "-"
+capture_output = True
+loglevel = "info"
+preload_app = False

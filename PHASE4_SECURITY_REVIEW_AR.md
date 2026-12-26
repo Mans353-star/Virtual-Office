@@ -45,7 +45,8 @@
 
 ### النطاق المسموح
 - المزود الوحيد المسموح به في محرك Benchmark هو `ollama_local`.
-- النموذج الوحيد المسموح حالياً هو `qwen2.5:1.5b-instruct)، ويعمل محلياً داخل حاوية Ollama على GitHub Actions runner.
+- النموذج الوحيد المسموح حالياً هو `qwen2.5:1.5b-instruct`، ويعمل محلياً داخل حاوية Ollama على GitHub Actions runner.
+- تحققنا من ترخيص Apache 2.0 من بطاقة النموذج الرسمية وقائمة Ollama؛ روابط المرجع محفوظة في `FREE_LOCAL_MODEL_BENCHMARK.md`. التشغيل محلي ولا يستخدم خدمة استدلال مدفوعة.
 - الاتصال الوحيد أثناء الاختبار هو `http://127.0.0.1:11434`. لا توجد اتصالات استدلال إلى Gemini أو OpenAI أو Anthropic أو OpenRouter أو OmniRoute.
 - لا يحتاج الاختبار إلى API key. تم حذف مسار الاختبار الحي للمزودين المستضافين، وإزالة اختبار Live Provider Smoke القديم.
 - لا يقرأ Workflow أي GitHub Actions Secret ولا يمرر مفاتيح API مدفوعة. كما تحظر اختبارات الحماية الثابتة وجود مراجع `secrets.*` أو أسماء مفاتيح المزودين المدفوعة داخل Workflow.

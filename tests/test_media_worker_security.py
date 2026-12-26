@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from media_worker import resolve_local_source

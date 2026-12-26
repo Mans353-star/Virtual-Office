@@ -16,6 +16,8 @@ def scan_uploaded_file(path, *, environ=None, runner=subprocess.run, which=shuti
     mode = str(env.get("MINTORA_UPLOAD_SCAN_MODE") or ("required" if production else "optional")).strip().lower()
     if mode not in {"off", "optional", "required"}:
         return {"clean": False, "status": "configuration_error", "error": "إعداد فحص الملفات غير صالح."}
+    if production and mode != "required":
+        return {"clean": False, "status": "configuration_error", "error": "بيئة الإنتاج تتطلب فحصاً إلزامياً للملفات؛ لا يمكن تعطيله أو جعله اختيارياً."}
     if mode == "off":
         return {"clean": True, "status": "disabled", "error": None}
 

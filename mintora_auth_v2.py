@@ -846,9 +846,7 @@ def scoped_user_detail(user_id: str):
         conn.execute(
             """INSERT INTO audit_logs(actor_user_id,event_type,action,resource_type,
                resource_id,outcome,organization_id,location_id,department_id,details_json,created_at)
-               VALUES(?,'authorization',?,'user','success',?,?,?,?,?,?)""".replace(
-                   "'user','success'", "'user',?,'success'"
-               ),
+               VALUES(?,'authorization',?,'user',?,'success',?,?,?,?,?)""",
             (principal["id"], "user_disabled" if request.method == "DELETE" else "user_status_updated",
              user_id, target["organization_id"], target["location_id"],
              target["department_id"], json.dumps({"status": new_status}), stamp),

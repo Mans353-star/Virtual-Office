@@ -99,6 +99,14 @@ def isolated_snapshot(tmp_path):
     init_rbac_db(str(rbac_db))
     with sqlite3.connect(rbac_db) as conn:
         conn.execute(
+            """CREATE TABLE office_scope (
+                office_id TEXT PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL,
+                specialty TEXT NOT NULL, status TEXT NOT NULL, organization_id TEXT NOT NULL,
+                location_id TEXT NOT NULL, department_id TEXT NOT NULL, created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
             "INSERT INTO organizations(id,name,slug,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
             ("org-1", "Inventory Org", "inventory-org", "active", "now", "now"),
         )

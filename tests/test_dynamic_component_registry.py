@@ -8,6 +8,8 @@ from flask import Flask
 
 import dynamic_component_registry as dcr_module
 from dcr_schema import DCR_SCHEMA_SQL
+import admin_session as admin_session_module
+from admin_session import register_admin_sessions
 from dynamic_component_registry import (
     _validate_manifest, record_acceptance_gate, register_dcr,
 )
@@ -172,3 +174,24 @@ def test_missing_dcr_database_fails_closed_without_creating_it(monkeypatch, tmp_
     assert response.status_code == 503
     assert response.get_json()["code"] == "dcr_schema_unavailable"
     assert not db_path.exists()
+
+
+
+def test_admin_session_cookie_is_independent_of_flask_rbac_session(monkeypatch):
+    app = Flask("admin-session-isolation-test")
+    app.config.update(SECRET_KEY="synthetic-admin-cookie-secret")
+    register_admin_sessions(app)
+    principal = _principal("synthetic-admin")
+    monkeypatch.setattr(
+        admin_session_module, "resolve_admin_principal",
+        lambda user_id, token_version: principal if user_id == principal["id"] and token_version == 0 else None,
+    )
+    token = admin_session_module._serializer().dumps({
+        "sub": principal["id"], "tv": 0, "csrf": "synthetic-csrf", "nonce": "synthetic-nonce",
+    })
+    client = app.test_client()
+    client.set_cookie("mintora_admin_session", token, path="/api/v2/admin")
+    response = client.get("/api/v2/admin/session")
+    assert response.status_code == 200
+    assert response.get_json()["authenticated"] is True
+    assert response.get_json()["role"] == "super_admin"

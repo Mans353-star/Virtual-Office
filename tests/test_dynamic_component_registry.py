@@ -60,13 +60,16 @@ def test_schema_contract_has_exactly_six_tables_and_append_only_audit():
         "dcr_components", "dcr_component_versions", "dcr_artifacts",
         "dcr_gate_runs", "dcr_lifecycle_events", "dcr_audit_events",
     }
+    conn.execute(
+        """INSERT INTO dcr_audit_events(
+           audit_id,event_timestamp,correlation_id,action,decision,reason_code,event_hash
+           ) VALUES('a','now','c','x','allow','test','h')"""
+    )
+    conn.commit()
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        conn.execute(
-            """INSERT INTO dcr_audit_events(
-               audit_id,event_timestamp,correlation_id,action,decision,reason_code,event_hash
-               ) VALUES('a','now','c','x','allow','test','h')"""
-        )
-        conn.commit()
+        conn.execute("UPDATE dcr_audit_events SET action='tampered' WHERE audit_id='a'")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute("DELETE FROM dcr_audit_events WHERE audit_id='a'")
     conn.close()
 
 

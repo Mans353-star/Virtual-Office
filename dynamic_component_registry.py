@@ -237,8 +237,12 @@ def _validate_manifest(manifest: dict) -> tuple[str | None, str | None]:
         return None, "invalid_component_metadata"
     if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,39}", number):
         return None, "invalid_version_number"
-    if not isinstance(manifest.get("dependencies", []), list):
-        return None, "invalid_dependencies"
+    scope = manifest.get("scope")
+    if (not isinstance(scope, dict) or set(scope) - {"requested_type"}
+            or scope.get("requested_type") not in {"platform", "organization", "location", "department"}):
+        return None, "invalid_requested_scope"
+    if manifest.get("dependencies", []) != []:
+        return None, "unresolved_dependencies_not_supported"
     if not isinstance(manifest.get("capabilities", []), list) or manifest.get("capabilities", []) != []:
         return None, "capabilities_not_allowlisted"
     if not isinstance(manifest.get("permissions", []), list) or manifest.get("permissions", []) != []:
@@ -331,6 +335,9 @@ def components():
             return jsonify(error="ملف Manifest غير صالح.", code=reason), 400
         descriptor = manifest["component"]
         scope = _owner_scope(principal)
+        if manifest["scope"]["requested_type"] != scope["owner_scope_type"]:
+            _append_audit(conn, "component_create", "deny", "requested_scope_mismatch", principal)
+            return jsonify(error="نوع النطاق المطلوب لا يطابق نطاق الجلسة.", code="requested_scope_mismatch"), 403
         component_id = uuid.uuid4().hex
         stamp = _now()
         try:
@@ -399,9 +406,11 @@ def upload_version(component_id: str):
             _append_audit(conn, "version_upload", "deny", reason, principal, component_id)
             return jsonify(error="ملف Manifest غير صالح.", code=reason), 400
         descriptor = manifest["component"]
-        if descriptor["key"] != component["component_key"] or descriptor["type"] != component["component_type"]:
-            _append_audit(conn, "version_upload", "deny", "component_identity_mismatch", principal, component_id)
-            return jsonify(error="بيانات Manifest لا تطابق هوية المكون.", code="component_identity_mismatch"), 409
+        if (descriptor["key"] != component["component_key"]
+                or descriptor["type"] != component["component_type"]
+                or manifest["scope"]["requested_type"] != component["owner_scope_type"]):
+            _append_audit(conn, "version_upload", "deny", "component_identity_or_scope_mismatch", principal, component_id)
+            return jsonify(error="بيانات Manifest لا تطابق هوية المكون.", code="component_identity_or_scope_mismatch"), 409
         version_id, artifact_id = uuid.uuid4().hex, uuid.uuid4().hex
         stamp, payload = _now(), _canonical(manifest)
         try:

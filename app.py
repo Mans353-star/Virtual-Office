@@ -8752,6 +8752,10 @@ def extract_thumbs(task_id, a, stem):
 
 def run_tests():
     """اختبار التوجيه والوكلاء الثمانية، بما فيها مراجعة Supervisor النهائية."""
+    # This explicit in-process smoke runner exercises pre-migration handlers.
+    # Keep its compatibility opt-in local to the test runner, never production.
+    os.environ["MINTORA_TEST_ALLOW_LEGACY_API"] = "1"
+    app.config["MINTORA_TEST_ALLOW_LEGACY_API"] = True
     global DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR, PLATFORM_ADMIN_DB_PATH
     original = (DB_PATH, AUTO_RUN, AUTO_ESCALATE_TO_HR, OFFICES_CONFIG, UPLOAD_DIR, OUTPUT_DIR, PLATFORM_ADMIN_DB_PATH)
     budget_env = {

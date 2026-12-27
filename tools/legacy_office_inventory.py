@@ -398,6 +398,16 @@ def inventory(
                     ).fetchall()
                     resource = report["resources"][resource_type]
                     resource["total"] += len(selected)
+                    history_versions = {}
+                    if table == "office_logic_binding_history" and "version" in columns and "office_id" in columns:
+                        for history_row in selected:
+                            history_versions.setdefault(str(history_row["office_id"]), set()).add(
+                                int(history_row["version"]) if history_row["version"] is not None else 0
+                            )
+                    history_gaps = {
+                        office_key for office_key, versions in history_versions.items()
+                        if versions and (min(versions) != 1 or versions != set(range(1, max(versions) + 1)))
+                    }
                     for row_index, row in enumerate(selected, start=1):
                         structural, reasons, parent_id = _classify_child(table, row, office_ids, schema)
                         if table == "office_factory_drafts" and {"blueprint_json", "blueprint_sha256"}.issubset(columns):

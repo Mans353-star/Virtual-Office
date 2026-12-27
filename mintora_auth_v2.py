@@ -535,6 +535,11 @@ def login():
         session.clear()
         session.permanent = True
         session["mintora_authenticated"] = True
+        session["mintora_rbac_authenticated"] = True
+        session["mintora_rbac_user_id"] = platform_admin["id"]
+        session["mintora_rbac_org_id"] = None
+        session["mintora_rbac_token_version"] = platform_admin["token_version"]
+        session["mintora_rbac_role"] = "super_admin"
         session["tenant_id"] = "legacy"
         session["tenant_role"] = "superadmin"
         session["tenant_email"] = platform_admin["username"]

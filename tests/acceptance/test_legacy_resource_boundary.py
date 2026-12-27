@@ -88,15 +88,21 @@ clients.append(("platform_admin", platform))
 
 requests = [
     ("offices", "GET", "/api/offices"),
+    ("offices", "POST", "/api/offices"),
+    # Legacy /api/offices returns embedded agent rows.
     ("agents", "GET", "/api/offices"),
     ("tasks", "GET", "/api/tasks"),
+    ("tasks", "POST", "/api/tasks"),
     ("agent_runs", "POST", "/api/tasks/777/run"),
     ("task_log", "GET", "/api/tasks/777/log"),
     ("attachments", "POST", "/api/upload"),
     ("task_files", "GET", "/api/files"),
     ("hr_requests", "GET", "/api/hr/requests"),
+    ("hr_requests", "POST", "/api/hr/requests/777/approve"),
     ("manager_reviews", "GET", "/api/manager/reviews"),
+    ("manager_reviews", "POST", "/api/manager/reviews/777/confirm"),
     ("voice_profile", "GET", "/api/voice"),
+    ("voice_profile", "POST", "/api/voice"),
 ]
 observed = []
 for principal, client in clients:
@@ -169,7 +175,7 @@ def test_all_ten_legacy_resource_families_stay_default_denied_with_audit(tmp_pat
         "organization_admin", "location_manager", "worker", "client", "platform_admin"
     ]
     assert len(summary["resource_families_tested"]) == 10
-    assert summary["denied_requests"] == 50
-    assert summary["append_only_audit_events"] == 50
+    assert summary["denied_requests"] == 75
+    assert summary["append_only_audit_events"] == 75
     assert summary["legacy_routes_opened"] == 0
     assert summary["production_data_accessed"] is False

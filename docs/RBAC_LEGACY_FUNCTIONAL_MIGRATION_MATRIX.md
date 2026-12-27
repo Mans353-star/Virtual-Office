@@ -109,3 +109,21 @@ Action policy:
 Tests cover role CRUD, direct-ID and list isolation, cross-org/branch/department attempts, forged owner fields, immutable ownership, soft deletion and append-only denial auditing. This slice does not migrate office logic bindings, history, agents, factory drafts, or any legacy handler. Those resources remain default-denied pending their own persisted ownership mapping and CRUD proof.
 
 No legacy route is approved or opened by this slice. Stage 3 remains open; Stage 4 remains blocked.
+
+
+## Third migration slice — RBAC-owned office logic, factory drafts and agent roles
+
+The RBAC-native child-resource layer is implemented in `office_scope_resources.py` and is registered alongside the v2 authentication blueprint. It creates a normalized `office_owned_resources` table for the resource types `logic_binding`, `factory_draft`, `agent_role`, and `reference_usage`, plus append-only `office_owned_resource_history`.
+
+Ownership is not accepted from request data. Every request resolves the parent `office_scope` row by office ID, authorizes against its persisted organization/location/department lineage, and stores the child row with a foreign key to that office. Child resource identifiers are only valid beneath the exact office and resource type. Resource owner identifiers, type, key and creator are immutable; history is append-only.
+
+Endpoints:
+- `GET/POST /api/v2/scoped/offices/<office_id>/resources/<resource_type>`
+- `GET/PATCH/DELETE /api/v2/scoped/offices/<office_id>/resources/<resource_type>/<resource_id>`
+- `GET /api/v2/scoped/offices/<office_id>/resources/<resource_type>/<resource_id>/history`
+
+Supported resource types are `logic_binding`, `factory_draft`, `agent_role`, and `reference_usage`. Agent role keys are restricted to the seven factory roles: manager, analyst, executor, monitor, research, reporter, communicator. Factory drafts follow draft -> submitted -> approved/rejected; only Super Admin and Organization Admin can approve/reject submitted drafts. Location Manager may create and submit drafts within the assigned branch. Client/Worker remains read-only for child resources in the assigned department.
+
+Every create/update/delete/submit/approve/read/history action is audited; denied scope and approval attempts are audited as denied. Resource changes append a versioned history snapshot. The child API does not read, mutate, import or expose tenant-local legacy tables, including `office_logic_bindings`, `office_logic_binding_history`, `office_factory_drafts`, `agents`, or `office_reference_usage`. Existing legacy rows are not auto-adopted; any future adoption requires a separately reviewed, explicit mapping that proves each legacy record's parent office and immutable scope.
+
+Tests cover child logic CRUD/history, factory draft submission and approval separation, agent-role creation, Client/Worker read-only denial, cross-branch and cross-department IDOR attempts, and immutable request ownership fields. This is an RBAC-native parallel resource layer, not a declaration that legacy office workflows have been migrated or opened. Legacy routes remain default-denied and Stage 3 remains open.

@@ -201,3 +201,27 @@ def test_admin_session_cookie_is_independent_of_flask_rbac_session(monkeypatch):
     assert response.status_code == 200
     assert response.get_json()["authenticated"] is True
     assert response.get_json()["role"] == "super_admin"
+
+
+
+def test_registry_refuses_to_open_the_authoritative_rbac_database(monkeypatch, tmp_path):
+    app, db_path = _app(monkeypatch, tmp_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE protected_sentinel(value TEXT NOT NULL)")
+    conn.execute("INSERT INTO protected_sentinel(value) VALUES('unchanged')")
+    conn.commit()
+    conn.close()
+    app.config["MINTORA_RBAC_DB_PATH"] = str(db_path)
+    monkeypatch.setattr(
+        dcr_module, "current_admin_principal",
+        lambda: (_principal(), None),
+    )
+
+    response = app.test_client().get("/api/v2/admin/dcr/overview")
+    assert response.status_code == 503
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT value FROM protected_sentinel").fetchone()[0] == "unchanged"
+    assert conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'dcr_%'"
+    ).fetchone()[0] == 0
+    conn.close()

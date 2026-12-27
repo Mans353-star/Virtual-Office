@@ -377,10 +377,11 @@ def test_all_four_office_child_resource_types_enforce_inherited_scope_and_audit(
         ).status_code == 403
 
         # Location Manager inherits within the branch, not across branches.
+        branch_key = "executor" if resource_type == "agent_role" else f"branch-{resource_type}"
         branch_foreign = org_admin.post(
             f"/api/v2/scoped/offices/{office_other_branch}/resources/{resource_type}",
             json={
-                "resource_key": f"branch-{resource_type}",
+                "resource_key": branch_key,
                 "payload": {"marker": "branch-private"},
             },
         )
@@ -391,10 +392,11 @@ def test_all_four_office_child_resource_types_enforce_inherited_scope_and_audit(
         ).status_code == 403
 
         # Organization Admin cannot cross organizations; Platform Admin can.
+        org_key = "reporter" if resource_type == "agent_role" else f"org-{resource_type}"
         org_foreign = platform.post(
             f"/api/v2/scoped/offices/{office_other_org}/resources/{resource_type}",
             json={
-                "resource_key": f"org-{resource_type}",
+                "resource_key": org_key,
                 "payload": {"marker": "org-private"},
             },
         )

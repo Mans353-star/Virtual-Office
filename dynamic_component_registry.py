@@ -607,20 +607,59 @@ def activate_version(version_id: str):
 def record_acceptance_gate(db_path: str, version_id: str, result: str,
                            evidence_sha256: str, report: dict,
                            actor_user_id: str) -> None:
-    """Trusted CI hook; callers must supply synthetic acceptance evidence only."""
-    if result != "PASS" or not re.fullmatch(r"[a-f0-9]{64}", str(evidence_sha256)):
-        raise ValueError("Only a completed PASS with a SHA-256 evidence digest is accepted")
+    """Trusted CI hook; only synthetic acceptance evidence may satisfy the gate."""
+    if (result != "PASS" or not re.fullmatch(r"[a-f0-9]{64}", str(evidence_sha256))
+            or not isinstance(report, dict) or report.get("synthetic") is not True
+            or report.get("production_data") is not False):
+        raise ValueError("Acceptance evidence must be a completed synthetic-only PASS with SHA-256")
     if not Path(db_path).is_file():
         raise RuntimeError("Dedicated DCR database is unavailable")
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("PRAGMA foreign_keys=ON")
+        stamp = _now()
         conn.execute(
             """INSERT INTO dcr_gate_runs(
                gate_run_id,version_id,gate_type,result,evidence_sha256,report_json,actor_user_id,created_at
                ) VALUES(?,?,'acceptance','PASS',?,?,?,?)""",
             (uuid.uuid4().hex, version_id, evidence_sha256, _canonical(report),
-             actor_user_id, _now()),
+             actor_user_id, stamp),
+        )
+        component = conn.execute(
+            "SELECT component_id FROM dcr_component_versions WHERE version_id=?",
+            (version_id,),
+        ).fetchone()
+        if not component:
+            raise ValueError("Unknown DCR version")
+        previous_row = conn.execute(
+            "SELECT event_hash FROM dcr_audit_events ORDER BY event_timestamp DESC,rowid DESC LIMIT 1"
+        ).fetchone()
+        previous = previous_row[0] if previous_row else None
+        event = {
+            "audit_id": uuid.uuid4().hex, "event_timestamp": stamp,
+            "correlation_id": "synthetic-ci-" + uuid.uuid4().hex,
+            "actor_user_id": actor_user_id, "effective_role": "ci",
+            "organization_id": None, "location_id": None, "department_id": None,
+            "component_id": component[0], "version_id": version_id,
+            "action": "acceptance_gate_recorded", "decision": "allow",
+            "reason_code": "synthetic_acceptance_pass", "evidence_sha256": evidence_sha256,
+            "previous_event_hash": previous,
+        }
+        event_hash = hashlib.sha256(
+            ((previous or "") + _canonical(event)).encode("utf-8")
+        ).hexdigest()
+        conn.execute(
+            """INSERT INTO dcr_audit_events(
+               audit_id,event_timestamp,correlation_id,actor_user_id,effective_role,
+               organization_id,location_id,department_id,component_id,version_id,
+               action,decision,reason_code,evidence_sha256,previous_event_hash,event_hash
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            tuple(event[key] for key in (
+                "audit_id", "event_timestamp", "correlation_id", "actor_user_id",
+                "effective_role", "organization_id", "location_id", "department_id",
+                "component_id", "version_id", "action", "decision", "reason_code",
+                "evidence_sha256", "previous_event_hash",
+            )) + (event_hash,),
         )
         conn.commit()
     finally:

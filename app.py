@@ -217,6 +217,9 @@ def require_office_admin():
 @app.after_request
 def audit_api_request(response):
     """Record authenticated API operations without persisting request bodies or secrets."""
+    from compliance_audit import append_request_event
+    from mintora_rbac import record_audit
+
     if not request.path.startswith("/api/"):
         return response
     if session.get("mintora_rbac_authenticated"):
@@ -225,7 +228,6 @@ def audit_api_request(response):
         payload = response.get_json(silent=True) or {}
         if response.status_code == 403 and payload.get("code") == "rbac_api_boundary":
             try:
-                from mintora_rbac import record_audit
                 record_audit(
                     RBAC_DB_PATH,
                     event_type="authorization",
@@ -259,7 +261,6 @@ def audit_api_request(response):
                 )
                 response.headers["X-Mintora-Admin-Audit-Status"] = "recorded"
                 if os.path.exists(DB_PATH):
-                    from compliance_audit import append_request_event
                     with db(DB_PATH) as audit_conn:
                         has_audit_events = audit_conn.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_events'"
@@ -283,7 +284,6 @@ def audit_api_request(response):
         return response
     if not session.get("mintora_authenticated"):
         return response
-    from compliance_audit import append_request_event
     if session.get("platform_admin_id"):
         try:
             admin_request_id = str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128]

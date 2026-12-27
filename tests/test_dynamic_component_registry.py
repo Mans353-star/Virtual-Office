@@ -107,6 +107,16 @@ def test_authoritative_schema_has_exactly_six_approved_tables_and_indexes(tmp_pa
             "is_legacy_exception", "approved_by", "decided_at"} == columns["component_adr_logs"]
     assert {"id", "component_id", "action", "actor_id", "actor_role",
             "channel", "metadata_json", "created_at"} == columns["component_audit_logs"]
+    not_null = {
+        table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})") if row[3]}
+        for table in EXPECTED_TABLES
+    }
+    assert not_null["registry_components"] == {"slug"}
+    assert not_null["component_versions"] == {"version", "config_payload", "checksum_sha256", "created_by"}
+    assert not_null["component_dependencies"] == set()
+    assert not_null["component_test_gates"] == set()
+    assert not_null["component_adr_logs"] == {"adr_code", "rationale"}
+    assert not_null["component_audit_logs"] == {"actor_id", "actor_role", "channel", "created_at"}
     conn.close()
 
 

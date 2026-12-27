@@ -25,8 +25,8 @@ DCR_SCHEMA_SQL = r"""
 CREATE TABLE component_adr_logs (
     id TEXT PRIMARY KEY,
     adr_code TEXT UNIQUE NOT NULL,
-    component_id TEXT NOT NULL REFERENCES registry_components(id),
-    decision_status TEXT NOT NULL CHECK(decision_status IN ('proposed','accepted','rejected','superseded')),
+    component_id TEXT REFERENCES registry_components(id),
+    decision_status TEXT CHECK(decision_status IN ('proposed','accepted','rejected','superseded')),
     rationale TEXT NOT NULL,
     is_legacy_exception INTEGER DEFAULT 0,
     approved_by TEXT,
@@ -36,24 +36,24 @@ CREATE TABLE component_adr_logs (
 CREATE TABLE registry_components (
     id TEXT PRIMARY KEY,
     slug TEXT UNIQUE NOT NULL,
-    component_type TEXT NOT NULL CHECK(component_type IN ('office','logic','tool','skill')),
-    status TEXT NOT NULL CHECK(status IN ('draft','testing','active','deprecated','blocked')),
-    registration_channel TEXT NOT NULL DEFAULT 'admin_platform',
-    legacy_path_blocked INTEGER NOT NULL DEFAULT 1 CHECK(legacy_path_blocked IN (0,1)),
+    component_type TEXT CHECK(component_type IN ('office','logic','tool','skill')),
+    status TEXT CHECK(status IN ('draft','testing','active','deprecated','blocked')),
+    registration_channel TEXT DEFAULT 'admin_platform',
+    legacy_path_blocked INTEGER DEFAULT 1 CHECK(legacy_path_blocked IN (0,1)),
     ui_display_name TEXT,
-    ui_masked INTEGER NOT NULL DEFAULT 1 CHECK(ui_masked IN (0,1)),
+    ui_masked INTEGER DEFAULT 1,
     adr_id TEXT REFERENCES component_adr_logs(id),
     active_version_id TEXT REFERENCES component_versions(id)
 );
 
 CREATE TABLE component_versions (
     id TEXT PRIMARY KEY,
-    component_id TEXT NOT NULL REFERENCES registry_components(id) ON DELETE CASCADE,
+    component_id TEXT REFERENCES registry_components(id) ON DELETE CASCADE,
     version TEXT NOT NULL,
-    schema_format TEXT NOT NULL CHECK(schema_format IN ('json','yaml','markdown')),
+    schema_format TEXT CHECK(schema_format IN ('json','yaml','markdown')),
     config_payload TEXT NOT NULL,
     checksum_sha256 TEXT NOT NULL,
-    is_rollback_target INTEGER NOT NULL DEFAULT 0,
+    is_rollback_target INTEGER DEFAULT 0,
     created_by TEXT NOT NULL,
     created_at TEXT,
     UNIQUE(component_id, version)
@@ -61,30 +61,30 @@ CREATE TABLE component_versions (
 
 CREATE TABLE component_dependencies (
     id TEXT PRIMARY KEY,
-    parent_id TEXT NOT NULL REFERENCES registry_components(id) ON DELETE CASCADE,
-    dependency_id TEXT NOT NULL REFERENCES registry_components(id) ON DELETE RESTRICT,
+    parent_id TEXT REFERENCES registry_components(id) ON DELETE CASCADE,
+    dependency_id TEXT REFERENCES registry_components(id) ON DELETE RESTRICT,
     min_version TEXT,
-    is_required INTEGER NOT NULL DEFAULT 1,
+    is_required INTEGER DEFAULT 1,
     UNIQUE(parent_id, dependency_id),
     CHECK(parent_id != dependency_id)
 );
 
 CREATE TABLE component_test_gates (
     id TEXT PRIMARY KEY,
-    version_id TEXT NOT NULL REFERENCES component_versions(id) ON DELETE CASCADE,
+    version_id TEXT REFERENCES component_versions(id) ON DELETE CASCADE,
     unit_coverage_pct REAL CHECK(unit_coverage_pct >= 0 AND unit_coverage_pct <= 100),
     static_checks_passed INTEGER CHECK(static_checks_passed IN (0,1)),
     security_scan_passed INTEGER CHECK(security_scan_passed IN (0,1)),
     staging_test_passed INTEGER CHECK(staging_test_passed IN (0,1)),
     roadmap_triple_check INTEGER CHECK(roadmap_triple_check IN (0,1)),
-    gate_status TEXT NOT NULL CHECK(gate_status IN ('pending','passed','failed')),
+    gate_status TEXT CHECK(gate_status IN ('pending','passed','failed')),
     evaluated_at TEXT
 );
 
 CREATE TABLE component_audit_logs (
     id TEXT PRIMARY KEY,
     component_id TEXT REFERENCES registry_components(id),
-    action TEXT NOT NULL CHECK(action IN ('create','update','activate','block','legacy_denied')),
+    action TEXT CHECK(action IN ('create','update','activate','block','legacy_denied')),
     actor_id TEXT NOT NULL,
     actor_role TEXT NOT NULL,
     channel TEXT NOT NULL,

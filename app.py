@@ -286,24 +286,44 @@ def audit_api_request(response):
     if session.get("platform_admin_id"):
         try:
             admin_request_id = str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128]
+            payload = response.get_json(silent=True) or {}
+            if response.status_code == 403 and payload.get("code") == "legacy_rbac_migration_required":
+                from mintora_rbac import record_audit
+                record_audit(
+                    RBAC_DB_PATH, event_type="authorization",
+                    action="legacy_api_boundary_denied", resource_type="legacy_route",
+                    resource_id=f"{request.method} {request.path}",
+                    actor_user_id=session.get("platform_admin_id"), organization_id=None,
+                    outcome="denied",
+                    details={"method": request.method, "path": request.path,
+                             "code": "legacy_rbac_migration_required"},
+                    ip_address=request.remote_addr,
+                    user_agent=request.headers.get("User-Agent", "")[:512],
+                    request_id=admin_request_id,
+                )
             record_platform_admin_audit(
                 PLATFORM_ADMIN_DB_PATH, admin_id=session.get("platform_admin_id"),
                 action="api_request", method=request.method, route=request.path,
                 status_code=response.status_code, request_id=admin_request_id,
             )
-            with db(DB_PATH) as admin_audit_conn:
-                admin_event_hash = append_request_event(
-                    admin_audit_conn, tenant_id="legacy",
-                    actor_user_id=session.get("platform_admin_id"),
-                    actor_email=session.get("tenant_email"), actor_role="superadmin",
-                    method=request.method, path=request.path, status_code=response.status_code,
-                    request_id=admin_request_id, body=b"",
-                    client_ip=request.remote_addr or "",
-                )
-            record_audit_checkpoint(
-                PLATFORM_ADMIN_DB_PATH, tenant_id="legacy",
-                event_hash=admin_event_hash, signing_key=app.config["SECRET_KEY"],
-            )
+            if os.path.exists(DB_PATH):
+                with db(DB_PATH) as admin_audit_conn:
+                    has_audit_events = admin_audit_conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_events'"
+                    ).fetchone()
+                    if has_audit_events:
+                        admin_event_hash = append_request_event(
+                            admin_audit_conn, tenant_id="legacy",
+                            actor_user_id=session.get("platform_admin_id"),
+                            actor_email=session.get("tenant_email"), actor_role="superadmin",
+                            method=request.method, path=request.path, status_code=response.status_code,
+                            request_id=admin_request_id, body=b"",
+                            client_ip=request.remote_addr or "",
+                        )
+                        record_audit_checkpoint(
+                            PLATFORM_ADMIN_DB_PATH, tenant_id="legacy",
+                            event_hash=admin_event_hash, signing_key=app.config["SECRET_KEY"],
+                        )
             response.headers["X-Mintora-Admin-Audit-Status"] = "recorded"
         except Exception:
             app.logger.exception("تعذر تسجيل حدث إدارة المنصة للمسار %s", request.path)

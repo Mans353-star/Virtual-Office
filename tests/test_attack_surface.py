@@ -215,3 +215,61 @@ def test_legacy_route_inventory_covers_every_registered_legacy_api_route():
     }
     missing = sorted(registered - documented)
     assert not missing, f"Undocumented legacy API routes: {missing}"
+
+
+
+def test_rbac_sessions_cannot_open_gmail_or_institutional_lessons(api_client, tmp_path, monkeypatch):
+    import mintora_rbac as rbac
+
+    rbac_path = str(tmp_path / "rbac-boundary.sqlite3")
+    monkeypatch.setitem(mintora_app.app.config, "MINTORA_RBAC_DB_PATH", rbac_path)
+    rbac.init_rbac_db(rbac_path)
+    organization_id = rbac.create_organization(
+        rbac_path, "Boundary Organization", "boundary-organization",
+    )
+    location_id = rbac.create_location(
+        rbac_path, organization_id, "Boundary Branch", "boundary-branch",
+    )
+    department_id = rbac.create_department(
+        rbac_path, organization_id, location_id, "Boundary Department",
+        "boundary-department",
+    )
+    password = "Boundary-Session-Password-2026!"
+    user_id = rbac.create_pending_user(
+        rbac_path, "boundary-user@example.test", "Boundary User", password,
+        organization_id=organization_id, location_id=location_id,
+        department_id=department_id,
+    )
+    rbac.assign_role(
+        rbac_path, user_id, "client_worker", organization_id=organization_id,
+        location_id=location_id, department_id=department_id,
+    )
+    with rbac.connect(rbac_path) as conn:
+        conn.execute("UPDATE users SET status='active' WHERE id=?", (user_id,))
+
+    login = api_client.post("/api/v2/auth/login", json={
+        "email": "boundary-user@example.test", "password": password,
+        "place_name": "Boundary Organization",
+    }, headers=_HOST_HEADERS)
+    assert login.status_code == 200, login.get_json()
+
+    probes = (
+        ("GET", "/api/gmail/accounts", None),
+        ("POST", "/api/gmail/oauth/start", {}),
+        ("GET", "/api/gmail/messages", None),
+        ("GET", "/api/learning/lessons", None),
+        ("POST", "/api/learning/lessons", {
+            "lesson": "LEAK_SENTINEL_INSTITUTIONAL_CONTENT",
+            "confidence": 1.0,
+        }),
+    )
+    for method, path, payload in probes:
+        response = api_client.open(
+            path, method=method, json=payload, headers=_HOST_HEADERS,
+        )
+        assert response.status_code == 403, (
+            f"RBAC session unexpectedly reached {method} {path}: "
+            f"{response.status_code} {response.get_json(silent=True)}"
+        )
+        assert response.get_json()["code"] == "rbac_api_boundary"
+        assert "LEAK_SENTINEL_INSTITUTIONAL_CONTENT" not in response.get_data(as_text=True)

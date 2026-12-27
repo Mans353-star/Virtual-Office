@@ -1448,24 +1448,24 @@ def scoped_office_directory():
         with rbac.connect(_db_path()) as conn:
             if role == "super_admin":
                 rows = conn.execute(
-                    "SELECT * FROM office_scope ORDER BY created_at DESC LIMIT 1000"
+                    "SELECT * FROM office_scope WHERE status <> 'disabled' ORDER BY created_at DESC LIMIT 1000"
                 ).fetchall()
             elif role == "organization_admin":
                 rows = conn.execute(
-                    """SELECT * FROM office_scope WHERE organization_id=?
+                    """SELECT * FROM office_scope WHERE organization_id=? AND status <> 'disabled'
                        ORDER BY created_at DESC LIMIT 1000""",
                     (principal["organization_id"],),
                 ).fetchall()
             elif role == "location_manager":
                 rows = conn.execute(
                     """SELECT * FROM office_scope WHERE organization_id=? AND location_id=?
-                       ORDER BY created_at DESC LIMIT 1000""",
+                       AND status <> 'disabled' ORDER BY created_at DESC LIMIT 1000""",
                     (principal["organization_id"], principal["location_id"]),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     """SELECT * FROM office_scope WHERE organization_id=?
-                       AND location_id=? AND department_id=?
+                       AND location_id=? AND department_id=? AND status <> 'disabled'
                        ORDER BY created_at DESC LIMIT 1000""",
                     (principal["organization_id"], principal["location_id"],
                      principal["department_id"]),

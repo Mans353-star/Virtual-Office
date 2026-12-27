@@ -63,7 +63,7 @@ def _registry_path() -> str | None:
 def _transaction(conn):
     """Commit atomically and always close the dedicated registry connection."""
     try:
-        with _transaction(conn):
+        with conn:
             yield conn
     finally:
         conn.close()

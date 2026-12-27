@@ -178,7 +178,7 @@ def test_missing_dcr_database_fails_closed_without_creating_it(monkeypatch, tmp_
 
 def test_admin_session_cookie_is_independent_of_flask_rbac_session(monkeypatch):
     app = Flask("admin-session-isolation-test")
-    app.config.update(SECRET_KEY="synthetic-admin-cookie-secret")
+    app.config.update(SECRET_KEY="synthetic-flask-secret", MINTORA_ADMIN_SESSION_SECRET="synthetic-admin-cookie-secret-32-bytes-minimum")
     register_admin_sessions(app)
     principal = _principal("synthetic-admin")
     monkeypatch.setattr(

@@ -109,10 +109,10 @@ def acceptance_env(tmp_path):
 
 def login(env, email):
     client = env["app"].test_client()
-    response = client.post(
-        "/api/v2/auth/login",
-        json={"email": email, "password": PASSWORD, "place_name": "Acceptance Organization A"},
-    )
+    credentials = {"email": email, "password": PASSWORD}
+    if email != ADMIN_EMAIL:
+        credentials["place_name"] = "Acceptance Organization A"
+    response = client.post("/api/v2/auth/login", json=credentials)
     assert response.status_code == 200, response.get_json()
     return client
 
@@ -166,6 +166,16 @@ def test_role_matrix_and_resource_scope_are_enforced_through_api(acceptance_env)
     client = login(env, CLIENT_EMAIL)
 
     assert platform.get("/api/v2/admin/users").status_code == 200
+    assert platform.get("/api/v2/auth/session").get_json()["role"] == "super_admin"
+    with sqlite3.connect(env["admin_db"]) as admin_conn:
+        platform_id = admin_conn.execute(
+            "SELECT id FROM platform_admins WHERE username=?", (ADMIN_EMAIL,)
+        ).fetchone()[0]
+    with sqlite3.connect(env["db"]) as rbac_conn:
+        mirrored_id = rbac_conn.execute(
+            "SELECT id FROM users WHERE email=?", (ADMIN_EMAIL,)
+        ).fetchone()[0]
+    assert mirrored_id == platform_id
     for principal in (org_admin, manager, worker, client):
         assert principal.get("/api/v2/admin/users").status_code == 403
 

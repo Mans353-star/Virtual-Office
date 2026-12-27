@@ -18,7 +18,9 @@ from werkzeug.security import generate_password_hash
 EMAIL_RE = re.compile(r"^[^\s@]{1,128}@[^\s@]{1,190}\.[^\s@]{2,63}$")
 PASSWORD_MIN_LENGTH = 16
 ROLE_DEFINITIONS = (
-    ("super_admin", "Super Admin", "platform"),
+    ("super_admin", "Platform Admin / Super Admin", "platform"),
+    ("security_reviewer", "Security Reviewer", "platform"),
+    ("auditor", "Auditor", "platform"),
     ("organization_admin", "Organization Admin", "organization"),
     ("location_manager", "Location Manager", "location"),
     ("client_worker", "Client / Worker", "department"),

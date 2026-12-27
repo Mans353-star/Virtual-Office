@@ -14,6 +14,7 @@ if ROOT not in sys.path:
 
 import app as mintora_app  # noqa: E402
 import mintora_security  # noqa: E402
+from dcr_schema import initialize_dcr_test_database  # noqa: E402
 
 
 _PUBLIC_API_PATHS = {
@@ -62,7 +63,7 @@ def _rule_url(rule):
 
 
 @pytest.fixture
-def api_client(tmp_path):
+def api_client(tmp_path, monkeypatch):
     original_rate_limit_db = mintora_security.RATE_LIMIT_DB
     mintora_security.RATE_LIMIT_DB = str(tmp_path / "rate-limits.sqlite3")
     original_paths = {
@@ -72,7 +73,7 @@ def api_client(tmp_path):
         "OUTPUT_DIR": mintora_app.OUTPUT_DIR,
         "PLATFORM_ADMIN_DB_PATH": mintora_app.PLATFORM_ADMIN_DB_PATH,
     }
-    config_keys = ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING")
+    config_keys = ("SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "TESTING", "MINTORA_DCR_DB_PATH", "MINTORA_ADMIN_SESSION_SECRET")
     original_config = {key: mintora_app.app.config.get(key) for key in config_keys}
     config_presence = {key: key in mintora_app.app.config for key in config_keys}
 
@@ -81,7 +82,12 @@ def api_client(tmp_path):
     mintora_app.UPLOAD_DIR = str(tmp_path / "uploads")
     mintora_app.OUTPUT_DIR = str(tmp_path / "outputs")
     mintora_app.PLATFORM_ADMIN_DB_PATH = str(tmp_path / "platform-admin.sqlite3")
+    monkeypatch.setenv("MINTORA_ENV", "test")
+    dcr_test_path = str(tmp_path / "dcr-registry.sqlite3")
+    initialize_dcr_test_database(dcr_test_path, protected_paths=[mintora_app.DB_PATH, mintora_app.PLATFORM_ADMIN_DB_PATH])
     mintora_app.app.config.update(
+        MINTORA_DCR_DB_PATH=dcr_test_path,
+        MINTORA_ADMIN_SESSION_SECRET="attack-surface-admin-session-secret-at-least-32-bytes",
         SECRET_KEY="attack-surface-test-session-secret",
         ADMIN_USERNAME="admin",
         ADMIN_PASSWORD_HASH=generate_password_hash("attack-surface-test-password"),

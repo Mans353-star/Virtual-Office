@@ -31,6 +31,9 @@ services:
       MINTORA_WALLET_DB_PATH: /tmp/mintora-wallet-test.sqlite3
       MINTORA_TENANT_DATA_DIR: /tmp/mintora-tenants
       MINTORA_TENANT_REGISTRY_PATH: /tmp/mintora-tenants/registry.sqlite3
+      MINTORA_DCR_DB_PATH: /tmp/mintora-dcr-test.sqlite3
+      MINTORA_ADMIN_SESSION_SECRET: "synthetic-admin-session-secret-only-for-tests"
+      MINTORA_DCR_GATE_SIGNING_SECRET: "synthetic-dcr-gate-signing-secret-only-for-tests"
       MINTORA_PUBLIC_BASE_URL: "http://localhost.invalid"
       MINTORA_SMTP_HOST: "smtp.invalid"
       MINTORA_SMTP_PORT: "2525"
@@ -55,8 +58,8 @@ services:
       - >-
         set -eu;
         python -m compileall -q -f -x '(^|/)(\.git|\.venv|node_modules)/' .;
-        ruff check --config ruff.toml mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py tests;
-        bandit -q -lll mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py;
+        ruff check --config ruff.toml admin_session.py dcr_schema.py dynamic_component_registry.py tools/init_dcr_staging.py mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py tests;
+        bandit -q -lll admin_session.py dcr_schema.py dynamic_component_registry.py tools/init_dcr_staging.py mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py;
         python -m pytest -q
         --cov=cloud_access --cov=media_proxy --cov=search_index
         --cov=office_reference_registry --cov=media_worker

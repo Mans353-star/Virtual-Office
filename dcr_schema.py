@@ -1,120 +1,220 @@
-"""Declarative DCR schema contract. Importing this module never executes DDL.
+"""Authoritative six-table SQLite schema for the Dynamic Component Registry.
 
-The SQL is intentionally not applied at startup. Provisioning a dedicated DCR database
-requires a separately approved change and an explicitly isolated database target.
+Importing this module never executes DDL. Runtime code only opens a pre-provisioned,
+dedicated DCR database. The two provisioning helpers are restricted to a new isolated
+Staging database or a disposable test database; neither performs migrations.
 """
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+
 DCR_SCHEMA_VERSION = "1.0"
+EXPECTED_TABLES = frozenset({
+    "registry_components",
+    "component_versions",
+    "component_dependencies",
+    "component_test_gates",
+    "component_adr_logs",
+    "component_audit_logs",
+})
 
 DCR_SCHEMA_SQL = r"""
-CREATE TABLE dcr_components (
-    component_id TEXT PRIMARY KEY,
-    component_key TEXT NOT NULL,
-    component_type TEXT NOT NULL CHECK(component_type IN
-        ('office_definition','logic_definition','tool_definition','skill_definition','configuration_bundle')),
-    display_name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    owner_scope_type TEXT NOT NULL CHECK(owner_scope_type IN ('platform','organization','location','department')),
-    organization_id TEXT,
-    location_id TEXT,
-    department_id TEXT,
+CREATE TABLE component_adr_logs (
+    id TEXT PRIMARY KEY,
+    adr_code TEXT UNIQUE NOT NULL,
+    component_id TEXT NOT NULL REFERENCES registry_components(id),
+    decision_status TEXT NOT NULL CHECK(decision_status IN ('proposed','accepted','rejected','superseded')),
+    rationale TEXT NOT NULL,
+    is_legacy_exception INTEGER DEFAULT 0,
+    approved_by TEXT,
+    decided_at TEXT
+);
+
+CREATE TABLE registry_components (
+    id TEXT PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL,
+    component_type TEXT NOT NULL CHECK(component_type IN ('office','logic','tool','skill')),
+    status TEXT NOT NULL CHECK(status IN ('draft','testing','active','deprecated','blocked')),
+    registration_channel TEXT NOT NULL DEFAULT 'admin_platform',
+    legacy_path_blocked INTEGER NOT NULL DEFAULT 1 CHECK(legacy_path_blocked IN (0,1)),
+    ui_display_name TEXT,
+    ui_masked INTEGER NOT NULL DEFAULT 1 CHECK(ui_masked IN (0,1)),
+    adr_id TEXT REFERENCES component_adr_logs(id),
+    active_version_id TEXT REFERENCES component_versions(id)
+);
+
+CREATE TABLE component_versions (
+    id TEXT PRIMARY KEY,
+    component_id TEXT NOT NULL REFERENCES registry_components(id) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    schema_format TEXT NOT NULL CHECK(schema_format IN ('json','yaml','markdown')),
+    config_payload TEXT NOT NULL,
+    checksum_sha256 TEXT NOT NULL,
+    is_rollback_target INTEGER NOT NULL DEFAULT 0,
     created_by TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','active','disabled','revoked')),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    CHECK(
-      (owner_scope_type='platform' AND organization_id IS NULL AND location_id IS NULL AND department_id IS NULL)
-      OR (owner_scope_type='organization' AND organization_id IS NOT NULL AND location_id IS NULL AND department_id IS NULL)
-      OR (owner_scope_type='location' AND organization_id IS NOT NULL AND location_id IS NOT NULL AND department_id IS NULL)
-      OR (owner_scope_type='department' AND organization_id IS NOT NULL AND location_id IS NOT NULL AND department_id IS NOT NULL)
-    )
+    created_at TEXT,
+    UNIQUE(component_id, version)
 );
 
-CREATE TABLE dcr_component_versions (
-    version_id TEXT PRIMARY KEY,
-    component_id TEXT NOT NULL REFERENCES dcr_components(component_id) ON DELETE RESTRICT,
-    version_number TEXT NOT NULL,
-    manifest_version TEXT NOT NULL,
-    manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64),
-    manifest_json TEXT NOT NULL,
-    lifecycle_state TEXT NOT NULL DEFAULT 'quarantined' CHECK(lifecycle_state IN
-        ('quarantined','pending_validation','validating','testing','pending_approval','approved','active','rejected','disabled','revoked','quarantined_failed')),
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    UNIQUE(component_id, version_number)
+CREATE TABLE component_dependencies (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT NOT NULL REFERENCES registry_components(id) ON DELETE CASCADE,
+    dependency_id TEXT NOT NULL REFERENCES registry_components(id) ON DELETE RESTRICT,
+    min_version TEXT,
+    is_required INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(parent_id, dependency_id),
+    CHECK(parent_id != dependency_id)
 );
 
-CREATE TABLE dcr_artifacts (
-    artifact_id TEXT PRIMARY KEY,
-    version_id TEXT NOT NULL UNIQUE REFERENCES dcr_component_versions(version_id) ON DELETE RESTRICT,
-    artifact_sha256 TEXT NOT NULL CHECK(length(artifact_sha256)=64),
-    media_type TEXT NOT NULL CHECK(media_type='application/json'),
-    size_bytes INTEGER NOT NULL CHECK(size_bytes BETWEEN 1 AND 262144),
-    artifact_json TEXT NOT NULL,
-    storage_state TEXT NOT NULL DEFAULT 'quarantined' CHECK(storage_state IN ('quarantined','verified','rejected')),
+CREATE TABLE component_test_gates (
+    id TEXT PRIMARY KEY,
+    version_id TEXT NOT NULL REFERENCES component_versions(id) ON DELETE CASCADE,
+    unit_coverage_pct REAL CHECK(unit_coverage_pct >= 0 AND unit_coverage_pct <= 100),
+    static_checks_passed INTEGER CHECK(static_checks_passed IN (0,1)),
+    security_scan_passed INTEGER CHECK(security_scan_passed IN (0,1)),
+    staging_test_passed INTEGER CHECK(staging_test_passed IN (0,1)),
+    roadmap_triple_check INTEGER CHECK(roadmap_triple_check IN (0,1)),
+    gate_status TEXT NOT NULL CHECK(gate_status IN ('pending','passed','failed')),
+    evaluated_at TEXT
+);
+
+CREATE TABLE component_audit_logs (
+    id TEXT PRIMARY KEY,
+    component_id TEXT REFERENCES registry_components(id),
+    action TEXT NOT NULL CHECK(action IN ('create','update','activate','block','legacy_denied')),
+    actor_id TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    metadata_json TEXT,
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE dcr_gate_runs (
-    gate_run_id TEXT PRIMARY KEY,
-    version_id TEXT NOT NULL REFERENCES dcr_component_versions(version_id) ON DELETE RESTRICT,
-    gate_type TEXT NOT NULL CHECK(gate_type IN ('schema','static_security','scope','acceptance','approval','activation')),
-    result TEXT NOT NULL CHECK(result IN ('PASS','FAIL','BLOCKED')),
-    evidence_sha256 TEXT,
-    report_json TEXT NOT NULL DEFAULT '{}',
-    actor_user_id TEXT,
-    created_at TEXT NOT NULL
-);
+CREATE INDEX idx_comp_type_status ON registry_components(component_type, status);
+CREATE INDEX idx_comp_slug ON registry_components(slug);
+CREATE INDEX idx_ver_comp_created ON component_versions(component_id, created_at);
+CREATE INDEX idx_dep_parent ON component_dependencies(parent_id);
+CREATE INDEX idx_dep_target ON component_dependencies(dependency_id);
+CREATE INDEX idx_gate_version_status ON component_test_gates(version_id, gate_status);
+CREATE INDEX idx_audit_comp_time ON component_audit_logs(component_id, created_at);
+CREATE INDEX idx_audit_action ON component_audit_logs(action);
 
-CREATE TABLE dcr_lifecycle_events (
-    event_id TEXT PRIMARY KEY,
-    version_id TEXT NOT NULL REFERENCES dcr_component_versions(version_id) ON DELETE RESTRICT,
-    previous_state TEXT,
-    new_state TEXT NOT NULL,
-    actor_user_id TEXT NOT NULL,
-    reason_code TEXT NOT NULL,
-    evidence_sha256 TEXT,
-    created_at TEXT NOT NULL
-);
+CREATE TRIGGER registry_active_version_insert
+BEFORE INSERT ON registry_components
+WHEN NEW.active_version_id IS NOT NULL
+ AND NOT EXISTS (
+    SELECT 1 FROM component_versions
+    WHERE id=NEW.active_version_id AND component_id=NEW.id
+ )
+BEGIN
+    SELECT RAISE(ABORT, 'active version must belong to its component');
+END;
 
-CREATE TABLE dcr_audit_events (
-    audit_id TEXT PRIMARY KEY,
-    event_timestamp TEXT NOT NULL,
-    correlation_id TEXT NOT NULL,
-    actor_user_id TEXT,
-    effective_role TEXT,
-    organization_id TEXT,
-    location_id TEXT,
-    department_id TEXT,
-    component_id TEXT,
-    version_id TEXT,
-    action TEXT NOT NULL,
-    decision TEXT NOT NULL CHECK(decision IN ('allow','deny','failure')),
-    reason_code TEXT NOT NULL,
-    evidence_sha256 TEXT,
-    previous_event_hash TEXT,
-    event_hash TEXT NOT NULL UNIQUE
-);
+CREATE TRIGGER registry_active_version_update
+BEFORE UPDATE OF active_version_id ON registry_components
+WHEN NEW.active_version_id IS NOT NULL
+ AND NOT EXISTS (
+    SELECT 1 FROM component_versions
+    WHERE id=NEW.active_version_id AND component_id=NEW.id
+ )
+BEGIN
+    SELECT RAISE(ABORT, 'active version must belong to its component');
+END;
 
-CREATE INDEX idx_dcr_components_scope ON dcr_components(
-    owner_scope_type, organization_id, location_id, department_id, status
-);
-CREATE UNIQUE INDEX uq_dcr_component_platform_key ON dcr_components(component_key)
-    WHERE owner_scope_type='platform';
-CREATE UNIQUE INDEX uq_dcr_component_org_key ON dcr_components(organization_id,component_key)
-    WHERE owner_scope_type='organization';
-CREATE UNIQUE INDEX uq_dcr_component_location_key ON dcr_components(organization_id,location_id,component_key)
-    WHERE owner_scope_type='location';
-CREATE UNIQUE INDEX uq_dcr_component_department_key ON dcr_components(organization_id,location_id,department_id,component_key)
-    WHERE owner_scope_type='department';
-CREATE INDEX idx_dcr_versions_component ON dcr_component_versions(component_id, created_at);
-CREATE INDEX idx_dcr_artifacts_digest ON dcr_artifacts(artifact_sha256);
-CREATE INDEX idx_dcr_gate_runs_version ON dcr_gate_runs(version_id, gate_type, created_at);
-CREATE INDEX idx_dcr_lifecycle_version ON dcr_lifecycle_events(version_id, created_at);
-CREATE INDEX idx_dcr_audit_actor_time ON dcr_audit_events(actor_user_id, event_timestamp);
-CREATE INDEX idx_dcr_audit_component_time ON dcr_audit_events(component_id, event_timestamp);
+CREATE TRIGGER component_audit_no_update
+BEFORE UPDATE ON component_audit_logs
+BEGIN
+    SELECT RAISE(ABORT, 'component audit logs are append-only');
+END;
 
-CREATE TRIGGER dcr_audit_no_update BEFORE UPDATE ON dcr_audit_events
-BEGIN SELECT RAISE(ABORT, 'DCR audit is append-only'); END;
-CREATE TRIGGER dcr_audit_no_delete BEFORE DELETE ON dcr_audit_events
-BEGIN SELECT RAISE(ABORT, 'DCR audit is append-only'); END;
+CREATE TRIGGER component_audit_no_delete
+BEFORE DELETE ON component_audit_logs
+BEGIN
+    SELECT RAISE(ABORT, 'component audit logs are append-only');
+END;
 """
+
+
+def validate_dcr_schema(conn: sqlite3.Connection) -> dict:
+    tables = frozenset(
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    )
+    if tables != EXPECTED_TABLES:
+        raise RuntimeError("dcr_schema_table_set_mismatch")
+    if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        raise RuntimeError("dcr_schema_integrity_check_failed")
+    if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise RuntimeError("dcr_schema_foreign_key_check_failed")
+    indexes = {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
+        )
+    }
+    required_indexes = {
+        "idx_comp_type_status", "idx_comp_slug", "idx_ver_comp_created",
+        "idx_dep_parent", "idx_dep_target", "idx_gate_version_status",
+        "idx_audit_comp_time", "idx_audit_action",
+    }
+    if not required_indexes.issubset(indexes):
+        raise RuntimeError("dcr_schema_index_set_incomplete")
+    return {
+        "schema_version": DCR_SCHEMA_VERSION,
+        "tables": sorted(tables),
+        "indexes": sorted(required_indexes),
+        "integrity_check": "ok",
+        "foreign_key_violations": 0,
+    }
+
+
+def _safe_new_database_path(path: str, root: str, protected_paths=()) -> Path:
+    target = Path(path).expanduser().resolve()
+    allowed_root = Path(root).expanduser().resolve()
+    if target == allowed_root or allowed_root not in target.parents:
+        raise ValueError("dcr_database_path_outside_isolated_root")
+    if target.exists() or target.is_symlink():
+        raise FileExistsError("dcr_database_already_exists_refusing_overwrite")
+    for protected in protected_paths:
+        if protected and target == Path(protected).expanduser().resolve():
+            raise ValueError("dcr_database_matches_protected_database")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _create_new_database(target: Path) -> dict:
+    conn = sqlite3.connect(str(target))
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.executescript(DCR_SCHEMA_SQL)
+        conn.commit()
+        return validate_dcr_schema(conn)
+    except Exception:
+        conn.rollback()
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def initialize_dcr_test_database(path: str, protected_paths=()) -> dict:
+    """Create a brand-new DCR database only under the OS temp root in test mode."""
+    if os.environ.get("MINTORA_ENV", "").strip().lower() != "test":
+        raise PermissionError("dcr_test_database_requires_test_environment")
+    target = _safe_new_database_path(path, tempfile.gettempdir(), protected_paths)
+    return _create_new_database(target)
+
+
+def initialize_dcr_staging_database(path: str, staging_root: str, protected_paths=()) -> dict:
+    """Provision a new isolated Staging DCR database; never migrate an existing file."""
+    if os.environ.get("MINTORA_ENV", "").strip().lower() != "staging":
+        raise PermissionError("dcr_staging_database_requires_staging_environment")
+    if os.environ.get("MINTORA_DCR_STAGING_INIT", "").strip() != "1":
+        raise PermissionError("explicit_dcr_staging_initialization_flag_required")
+    target = _safe_new_database_path(path, staging_root, protected_paths)
+    return _create_new_database(target)

@@ -115,6 +115,7 @@ for principal, client in clients:
         assert payload.get("code") == "rbac_api_boundary", (principal, resource, payload)
         observed.append((principal, resource, request_id))
 with sqlite3.connect(mintora_app.PLATFORM_ADMIN_DB_PATH) as admin_conn:
+    admin_conn.row_factory = sqlite3.Row
     admin_row = admin_conn.execute(
         "SELECT id,token_version FROM platform_admins WHERE username=?", (root_email,)
     ).fetchone()

@@ -504,27 +504,77 @@ def inventory(
     return report
 
 
+def schema_inventory(database_path: str | Path, isolated_root: str | Path) -> dict:
+    """Inspect one current isolated SQLite database without legacy matching."""
+    root = Path(isolated_root).resolve(strict=True)
+    database = _inside(root, Path(database_path))
+    before = _file_digest(database)
+    with closing(_readonly_connect(database)) as conn:
+        schema = _schema(conn)
+        violations = [dict(row) for row in conn.execute("PRAGMA foreign_key_check")]
+    after = _file_digest(database)
+    if after != before:
+        raise InventoryError("DATABASE_CHANGED_DURING_READ_ONLY_SCHEMA_INVENTORY")
+    schema_payload = json.dumps(schema, sort_keys=True, separators=(",", ":"), default=str)
+    report = {
+        "report_type": "mintora_current_schema_read_only_inventory",
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "mode": "schema_only_read_only",
+        "database_role": "caller_supplied_current_isolated_database",
+        "schema_fingerprint": hashlib.sha256(schema_payload.encode("utf-8")).hexdigest(),
+        "database_snapshot_sha256": before,
+        "tables_discovered": len(schema),
+        "total_rows_observed": sum(item["row_count"] for item in schema.values()),
+        "tables": schema,
+        "foreign_key_violations": {
+            "count": len(violations),
+            "details": violations,
+        },
+        "legacy_matching_performed": False,
+        "ownership_claims_made": 0,
+        "migration_performed": False,
+        "writes_performed": 0,
+        "legacy_routes_opened": 0,
+    }
+    canonical = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    report["report_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Read-only Mintora legacy office inventory / dry-run")
-    parser.add_argument("--isolated-root", required=True, help="Existing root containing isolated test copies only")
-    parser.add_argument("--registry", required=True, help="Isolated tenant registry SQLite file")
-    parser.add_argument("--tenant-data-dir", required=True, help="Isolated tenant data directory")
-    parser.add_argument("--rbac-db", required=True, help="Isolated RBAC SQLite file")
-    parser.add_argument("--mapping-evidence", help="Optional reviewed JSON evidence array; no implicit matches")
+    parser = argparse.ArgumentParser(description="Read-only Mintora schema inventory / legacy office dry-run")
+    parser.add_argument("--isolated-root", required=True, help="Existing root containing isolated snapshots only")
     parser.add_argument("--output", required=True, help="Report JSON path, inside isolated root")
+    parser.add_argument("--schema-only-db", help="Inspect one current isolated SQLite database; no legacy matching")
+    parser.add_argument("--registry", help="Isolated legacy tenant registry SQLite file")
+    parser.add_argument("--tenant-data-dir", help="Isolated legacy tenant data directory")
+    parser.add_argument("--rbac-db", help="Isolated historical RBAC SQLite file")
+    parser.add_argument("--mapping-evidence", help="Optional reviewed JSON evidence array; no implicit matches")
     args = parser.parse_args(argv)
     try:
         root = Path(args.isolated_root).resolve(strict=True)
         output = _inside(root, Path(args.output), must_exist=False)
-        report = inventory(
-            args.registry, args.tenant_data_dir, args.rbac_db, root, args.mapping_evidence
-        )
+        if args.schema_only_db:
+            if any((args.registry, args.tenant_data_dir, args.rbac_db, args.mapping_evidence)):
+                raise InventoryError("Schema-only mode cannot be combined with legacy inputs or mapping evidence")
+            report = schema_inventory(args.schema_only_db, root)
+        else:
+            if not all((args.registry, args.tenant_data_dir, args.rbac_db)):
+                raise InventoryError("Legacy dry-run requires registry, tenant-data-dir, and historical RBAC inputs")
+            report = inventory(
+                args.registry, args.tenant_data_dir, args.rbac_db, root, args.mapping_evidence
+            )
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        summary = report.get("summary", {
+            "tables_discovered": report.get("tables_discovered", 0),
+            "total_rows_observed": report.get("total_rows_observed", 0),
+            "foreign_key_violations": report.get("foreign_key_violations", {}).get("count", 0),
+        })
         print(json.dumps({
             "report": str(output.relative_to(root)),
             "report_sha256": report["report_sha256"],
-            "summary": report["summary"],
+            "summary": summary,
             "writes_performed": 0,
             "legacy_routes_opened": 0,
         }, ensure_ascii=False))

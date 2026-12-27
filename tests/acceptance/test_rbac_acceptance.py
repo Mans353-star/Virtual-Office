@@ -3,6 +3,7 @@
 This suite creates fresh SQLite databases under pytest's temporary directory.
 It never imports the production app runtime or opens legacy tenant databases.
 """
+import json
 import sqlite3
 
 import pytest
@@ -436,13 +437,12 @@ def test_all_four_office_child_resource_types_enforce_inherited_scope_and_audit(
             ).status_code == 200
 
     with rbac.connect(env["db"]) as conn:
+        denied_details = [
+            json.loads(row["details_json"])
+            for row in conn.execute("SELECT details_json FROM audit_logs WHERE outcome='denied'")
+        ]
         for resource_type in ("logic_binding", "factory_draft", "agent_role", "reference_usage"):
-            denied = conn.execute(
-                """SELECT COUNT(*) FROM audit_logs
-                   WHERE outcome='denied' AND details_json LIKE ?""",
-                (f'%"resource_type":"{resource_type}"%',),
-            ).fetchone()[0]
-            assert denied >= 1, resource_type
+            assert any(item.get("resource_type") == resource_type for item in denied_details), resource_type
         history_row = conn.execute(
             """SELECT history_id FROM office_owned_resource_history
                WHERE resource_type='logic_binding' ORDER BY created_at DESC LIMIT 1"""

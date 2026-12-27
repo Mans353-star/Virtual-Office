@@ -217,7 +217,40 @@ def require_office_admin():
 @app.after_request
 def audit_api_request(response):
     """Record authenticated API operations without persisting request bodies or secrets."""
-    if not request.path.startswith("/api/") or not session.get("mintora_authenticated"):
+    if not request.path.startswith("/api/"):
+        return response
+    if session.get("mintora_rbac_authenticated"):
+        # RBAC principals are deliberately denied at the legacy API boundary.
+        # Persist this security decision in the RBAC append-only audit store.
+        payload = response.get_json(silent=True) or {}
+        if response.status_code == 403 and payload.get("code") == "rbac_api_boundary":
+            try:
+                from mintora_rbac import record_audit
+                record_audit(
+                    RBAC_DB_PATH,
+                    event_type="authorization",
+                    action="legacy_api_boundary_denied",
+                    resource_type="legacy_route",
+                    resource_id=f"{request.method} {request.path}",
+                    actor_user_id=session.get("mintora_rbac_user_id"),
+                    organization_id=session.get("mintora_rbac_org_id"),
+                    outcome="denied",
+                    details={
+                        "method": request.method,
+                        "path": request.path,
+                        "code": "rbac_api_boundary",
+                    },
+                    ip_address=request.remote_addr,
+                    user_agent=request.headers.get("User-Agent", "")[:512],
+                    request_id=request.headers.get("X-Request-ID", ""),
+                )
+            except Exception:
+                app.logger.exception(
+                    "تعذر تسجيل رفض مسار قديم في سجل RBAC: %s %s",
+                    request.method, request.path,
+                )
+        return response
+    if not session.get("mintora_authenticated"):
         return response
     from compliance_audit import append_request_event
     if session.get("platform_admin_id"):

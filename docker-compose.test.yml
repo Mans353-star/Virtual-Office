@@ -60,7 +60,7 @@ services:
         python -m compileall -q -f -x '(^|/)(\.git|\.venv|node_modules)/' .;
         ruff check --config ruff.toml admin_session.py dcr_schema.py dynamic_component_registry.py tools/init_dcr_staging.py mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py tests;
         bandit -q -lll admin_session.py dcr_schema.py dynamic_component_registry.py tools/init_dcr_staging.py mintora_auth_v2.py mintora_rbac.py app.py mintora_security.py mintora_tenants.py;
-        python -m pytest -q
+        python -m pytest -q -rs
         --cov=cloud_access --cov=media_proxy --cov=search_index
         --cov=office_reference_registry --cov=media_worker
         --cov=google_drive_adapter --cov=seed_demo_tenants

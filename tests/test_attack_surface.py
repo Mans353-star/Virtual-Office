@@ -227,7 +227,8 @@ def test_rbac_sessions_cannot_open_gmail_or_institutional_lessons(api_client, tm
     rbac.init_rbac_db(rbac_path)
     # The module-level app was registered against another test DB before this fixture
     # swapped its path. Recreate auth-owned tables only in this fresh synthetic DB.
-    mintora_auth_v2._init_auth_tables()
+    with mintora_app.app.app_context():
+        mintora_auth_v2._init_auth_tables()
     organization_id = rbac.create_organization(
         rbac_path, "Boundary Organization", "boundary-organization",
     )

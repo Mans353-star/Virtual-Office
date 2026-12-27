@@ -332,6 +332,192 @@ def test_office_child_resources_inherit_parent_scope_and_reject_idor(acceptance_
     assert audit_count(env, "office_resource_immutable_fields_denied") >= 1
 
 
+
+def test_all_four_office_child_resource_types_enforce_inherited_scope_and_audit(acceptance_env):
+    env = acceptance_env
+    platform = login(env, ADMIN_EMAIL)
+    org_admin = login(env, ORG_ADMIN_EMAIL)
+    manager = login(env, MANAGER_EMAIL)
+    worker = login(env, WORKER_EMAIL)
+    client = login(env, CLIENT_EMAIL)
+
+    office_a1 = create_office(
+        org_admin, env, env["org_a"], env["branch_a1"], env["dept_a1"], "matrix-a1"
+    )
+    office_other_department = create_office(
+        org_admin, env, env["org_a"], env["branch_a1"], env["dept_a2"], "matrix-a2"
+    )
+    office_other_branch = create_office(
+        org_admin, env, env["org_a"], env["branch_a2"], env["dept_a3"], "matrix-a3"
+    )
+    office_other_org = create_office(
+        platform, env, env["org_b"], env["branch_b1"], env["dept_b1"], "matrix-b1"
+    )
+
+    # Every supported child type derives its owner exclusively from office_scope.
+    for resource_type in ("logic_binding", "factory_draft", "agent_role", "reference_usage"):
+        key = "analyst" if resource_type == "agent_role" else f"acceptance-{resource_type}"
+        created = manager.post(
+            f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}",
+            json={"resource_key": key, "payload": {"marker": resource_type}},
+        )
+        assert created.status_code == 201, (resource_type, created.get_json())
+        resource_id = created.get_json()["resource"]["resource_id"]
+        assert created.get_json()["resource"]["office_id"] == office_a1
+
+        # Same department is readable; another department is not.
+        assert worker.get(
+            f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}"
+        ).status_code == 200
+        assert client.get(
+            f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}"
+        ).status_code == 403
+        assert worker.get(
+            f"/api/v2/scoped/offices/{office_other_department}/resources/{resource_type}"
+        ).status_code == 403
+
+        # Location Manager inherits within the branch, not across branches.
+        branch_foreign = org_admin.post(
+            f"/api/v2/scoped/offices/{office_other_branch}/resources/{resource_type}",
+            json={
+                "resource_key": f"branch-{resource_type}",
+                "payload": {"marker": "branch-private"},
+            },
+        )
+        assert branch_foreign.status_code == 201
+        branch_resource_id = branch_foreign.get_json()["resource"]["resource_id"]
+        assert manager.get(
+            f"/api/v2/scoped/offices/{office_other_branch}/resources/{resource_type}/{branch_resource_id}"
+        ).status_code == 403
+
+        # Organization Admin cannot cross organizations; Platform Admin can.
+        org_foreign = platform.post(
+            f"/api/v2/scoped/offices/{office_other_org}/resources/{resource_type}",
+            json={
+                "resource_key": f"org-{resource_type}",
+                "payload": {"marker": "org-private"},
+            },
+        )
+        assert org_foreign.status_code == 201
+        org_resource_id = org_foreign.get_json()["resource"]["resource_id"]
+        assert org_admin.get(
+            f"/api/v2/scoped/offices/{office_other_org}/resources/{resource_type}/{org_resource_id}"
+        ).status_code == 403
+        assert platform.get(
+            f"/api/v2/scoped/offices/{office_other_org}/resources/{resource_type}/{org_resource_id}"
+        ).status_code == 200
+
+        # Client/Worker is read-only for child resources, even in its own office.
+        assert worker.patch(
+            f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}",
+            json={"payload": {"marker": "worker-tamper"}},
+        ).status_code == 403
+        assert worker.delete(
+            f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}"
+        ).status_code == 403
+
+        if resource_type != "factory_draft":
+            updated = manager.patch(
+                f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}",
+                json={"payload": {"marker": "manager-updated"}},
+            )
+            assert updated.status_code == 200, (resource_type, updated.get_json())
+            history = manager.get(
+                f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}/history"
+            )
+            assert history.status_code == 200
+            assert [entry["action"] for entry in history.get_json()["history"]] == [
+                "created", "updated"
+            ]
+            assert manager.delete(
+                f"/api/v2/scoped/offices/{office_a1}/resources/{resource_type}/{resource_id}"
+            ).status_code == 200
+
+    with rbac.connect(env["db"]) as conn:
+        for resource_type in ("logic_binding", "factory_draft", "agent_role", "reference_usage"):
+            denied = conn.execute(
+                """SELECT COUNT(*) FROM audit_logs
+                   WHERE outcome='denied' AND details_json LIKE ?""",
+                (f'%"resource_type":"{resource_type}"%',),
+            ).fetchone()[0]
+            assert denied >= 1, resource_type
+        history_row = conn.execute(
+            """SELECT history_id FROM office_owned_resource_history
+               WHERE resource_type='logic_binding' ORDER BY created_at DESC LIMIT 1"""
+        ).fetchone()
+        assert history_row is not None
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(
+                "UPDATE office_owned_resource_history SET action='tampered' WHERE history_id=?",
+                (history_row["history_id"],),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(
+                "DELETE FROM office_owned_resource_history WHERE history_id=?",
+                (history_row["history_id"],),
+            )
+
+
+def test_factory_draft_approval_is_role_separated_and_final_state_is_immutable(acceptance_env):
+    env = acceptance_env
+    org_admin = login(env, ORG_ADMIN_EMAIL)
+    manager = login(env, MANAGER_EMAIL)
+    office_id = create_office(
+        org_admin, env, env["org_a"], env["branch_a1"], env["dept_a1"], "approval-office"
+    )
+    created = manager.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/factory_draft",
+        json={"resource_key": "approval-flow", "payload": {"version": 1}},
+    )
+    assert created.status_code == 201
+    resource_id = created.get_json()["resource"]["resource_id"]
+    base = f"/api/v2/scoped/offices/{office_id}/resources/factory_draft/{resource_id}"
+
+    submitted = manager.patch(base, json={"status": "submitted"})
+    assert submitted.status_code == 200
+    assert manager.patch(base, json={"status": "approved"}).status_code == 403
+    approved = org_admin.patch(base, json={"status": "approved"})
+    assert approved.status_code == 200
+    assert approved.get_json()["resource"]["status"] == "approved"
+    assert manager.patch(base, json={"payload": {"version": 2}}).status_code == 409
+    assert manager.delete(base).status_code == 409
+
+    history = org_admin.get(base + "/history")
+    assert history.status_code == 200
+    assert [item["action"] for item in history.get_json()["history"]] == [
+        "created", "submitted", "approved"
+    ]
+    assert audit_count(env, "office_draft_approval_denied") >= 1
+    assert audit_count(env, "office_draft_approved", outcome="success") >= 1
+
+
+def test_disabled_office_blocks_every_child_resource_operation(acceptance_env):
+    env = acceptance_env
+    org_admin = login(env, ORG_ADMIN_EMAIL)
+    manager = login(env, MANAGER_EMAIL)
+    office_id = create_office(
+        org_admin, env, env["org_a"], env["branch_a1"], env["dept_a1"], "disabled-parent"
+    )
+    created = manager.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding",
+        json={"resource_key": "before-disable", "payload": {"active": True}},
+    )
+    assert created.status_code == 201
+    resource_id = created.get_json()["resource"]["resource_id"]
+    assert org_admin.delete(f"/api/v2/scoped/offices/{office_id}").status_code == 200
+    assert manager.get(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding"
+    ).status_code == 409
+    assert manager.get(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding/{resource_id}"
+    ).status_code == 409
+    assert manager.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding",
+        json={"resource_key": "after-disable", "payload": {"active": False}},
+    ).status_code == 409
+    assert audit_count(env, "office_resource_access_denied") >= 3
+
+
 def test_orphan_child_resource_is_blocked_by_database_fk_and_api(acceptance_env):
     env = acceptance_env
     org_admin = login(env, ORG_ADMIN_EMAIL)

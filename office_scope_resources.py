@@ -6,7 +6,6 @@ All child ownership is derived from the persisted office_scope parent row.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import uuid
 

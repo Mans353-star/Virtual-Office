@@ -312,6 +312,9 @@ def test_office_child_resources_inherit_parent_scope_and_reject_idor(acceptance_
     assert manager.get(
         f"/api/v2/scoped/offices/{office_other_branch}/resources/logic_binding"
     ).status_code == 403
+    assert manager.get(
+        f"/api/v2/scoped/offices/{office_other_branch}/resources/logic_binding/{resource_id}"
+    ).status_code == 404
     assert worker.patch(
         f"/api/v2/scoped/offices/{office_a1}/resources/logic_binding/{resource_id}",
         json={"payload": {"forged": True}},

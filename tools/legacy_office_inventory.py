@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -385,7 +384,7 @@ def inventory(
                     ).fetchall()
                     resource = report["resources"][resource_type]
                     resource["total"] += len(selected)
-                    for row in selected:
+                    for row_index, row in enumerate(selected, start=1):
                         structural, reasons, parent_id = _classify_child(table, row, office_ids, schema)
                         parent_map = mappings.get((tenant_id, parent_id)) if parent_id is not None else None
                         parent_report = next(
@@ -413,7 +412,7 @@ def inventory(
                         if any("MISSING" in reason or "EMPTY" in reason or "UNRESOLVED" in reason for reason in reasons):
                             resource["incomplete"] += 1
                         record_id = str(row["id"]) if "id" in columns else hashlib.sha256(
-                            json.dumps([tenant_id, table, parent_id, row["rowid"]], default=str).encode()
+                            json.dumps([tenant_id, table, parent_id, row_index], default=str).encode()
                         ).hexdigest()[:16]
                         report["records"].append({
                             "tenant_id": tenant_id, "table": table, "resource_type": resource_type,

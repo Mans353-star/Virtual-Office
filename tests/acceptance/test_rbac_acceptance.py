@@ -191,6 +191,11 @@ def test_role_matrix_and_resource_scope_are_enforced_through_api(acceptance_env)
         org_admin, env, env["org_a"], env["branch_a1"], env["dept_a1"], "org-record"
     )
     assert org_admin.get(f"/api/v2/scoped/records/{org_record}").status_code == 200
+    assert org_admin.patch(
+        f"/api/v2/scoped/records/{org_record}",
+        json={"payload": {"title": "org-admin-updated"}},
+    ).status_code == 200
+    assert org_admin.delete(f"/api/v2/scoped/records/{org_record}").status_code == 200
     assert org_admin.post(
         "/api/v2/scoped/records",
         json={
@@ -210,6 +215,14 @@ def test_role_matrix_and_resource_scope_are_enforced_through_api(acceptance_env)
     )
     assert manager.get(f"/api/v2/scoped/records/{branch_record}").status_code == 200
     assert manager.get(f"/api/v2/scoped/records/{other_branch_record}").status_code == 403
+    manager_owned = create_record(
+        manager, env, env["org_a"], env["branch_a1"], env["dept_a2"], "manager-owned"
+    )
+    assert manager.patch(
+        f"/api/v2/scoped/records/{manager_owned}",
+        json={"payload": {"title": "manager-updated"}},
+    ).status_code == 200
+    assert manager.delete(f"/api/v2/scoped/records/{manager_owned}").status_code == 200
 
     # Worker and Client share the department-scoped client_worker role, but
     # their persisted department memberships are distinct.
@@ -219,6 +232,19 @@ def test_role_matrix_and_resource_scope_are_enforced_through_api(acceptance_env)
     assert worker.get(f"/api/v2/scoped/records/{worker_record}").status_code == 200
     assert client.get(f"/api/v2/scoped/records/{worker_record}").status_code == 403
     assert client.get(f"/api/v2/scoped/records/{branch_record}").status_code == 200
+    assert worker.patch(
+        f"/api/v2/scoped/records/{worker_record}",
+        json={"payload": {"title": "worker-updated"}},
+    ).status_code == 200
+    assert worker.delete(f"/api/v2/scoped/records/{worker_record}").status_code == 200
+    client_owned = create_record(
+        client, env, env["org_a"], env["branch_a1"], env["dept_a2"], "client-owned"
+    )
+    assert client.patch(
+        f"/api/v2/scoped/records/{client_owned}",
+        json={"payload": {"title": "client-updated"}},
+    ).status_code == 200
+    assert client.delete(f"/api/v2/scoped/records/{client_owned}").status_code == 200
 
     # A worker cannot mutate another actor's record even inside the same department.
     manager_same_dept_record = create_record(

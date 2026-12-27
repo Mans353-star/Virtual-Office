@@ -259,6 +259,7 @@ def audit_api_request(response):
                 )
                 response.headers["X-Mintora-Admin-Audit-Status"] = "recorded"
                 if os.path.exists(DB_PATH):
+                    from compliance_audit import append_request_event
                     with db(DB_PATH) as audit_conn:
                         has_audit_events = audit_conn.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_events'"

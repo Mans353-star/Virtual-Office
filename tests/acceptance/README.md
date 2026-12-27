@@ -41,7 +41,7 @@ python -m pytest -q tests/acceptance --junitxml=rbac-acceptance-junit.xml
 | `manager_reviews` | `GET /api/manager/reviews` | 403 `rbac_api_boundary` |
 | `voice_profile` | `GET /api/voice` | 403 `rbac_api_boundary` |
 
-The boundary test runs these probes as Organization Admin, Location Manager, Worker, Client, and Platform/Super Admin (50 requests total). Every denial must create an append-only RBAC audit event. This proves default-deny behavior; it does **not** migrate or authorize any legacy resource route.
+The boundary test runs read/write probes as applicable for these families, as Organization Admin, Location Manager, Worker, Client, and Platform/Super Admin (75 requests total). Every denial must create an append-only RBAC audit event. This proves default-deny behavior; it does **not** migrate or authorize any legacy resource route.
 
 ## RBAC-native ownership and inheritance coverage
 

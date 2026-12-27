@@ -21,7 +21,6 @@ CREATE TABLE dcr_components (
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','active','disabled','revoked')),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    UNIQUE(owner_scope_type, organization_id, location_id, department_id, component_key),
     CHECK(
       (owner_scope_type='platform' AND organization_id IS NULL AND location_id IS NULL AND department_id IS NULL)
       OR (owner_scope_type='organization' AND organization_id IS NOT NULL AND location_id IS NULL AND department_id IS NULL)
@@ -99,6 +98,14 @@ CREATE TABLE dcr_audit_events (
 CREATE INDEX idx_dcr_components_scope ON dcr_components(
     owner_scope_type, organization_id, location_id, department_id, status
 );
+CREATE UNIQUE INDEX uq_dcr_component_platform_key ON dcr_components(component_key)
+    WHERE owner_scope_type='platform';
+CREATE UNIQUE INDEX uq_dcr_component_org_key ON dcr_components(organization_id,component_key)
+    WHERE owner_scope_type='organization';
+CREATE UNIQUE INDEX uq_dcr_component_location_key ON dcr_components(organization_id,location_id,component_key)
+    WHERE owner_scope_type='location';
+CREATE UNIQUE INDEX uq_dcr_component_department_key ON dcr_components(organization_id,location_id,department_id,component_key)
+    WHERE owner_scope_type='department';
 CREATE INDEX idx_dcr_versions_component ON dcr_component_versions(component_id, created_at);
 CREATE INDEX idx_dcr_artifacts_digest ON dcr_artifacts(artifact_sha256);
 CREATE INDEX idx_dcr_gate_runs_version ON dcr_gate_runs(version_id, gate_type, created_at);

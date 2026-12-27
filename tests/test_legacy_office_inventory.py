@@ -87,7 +87,7 @@ def isolated_snapshot(tmp_path):
                 VALUES(1,1,'profile-a',1,'legacy-approver','2026-12-27T00:00:00+00:00');
             INSERT INTO office_factory_drafts
                 VALUES(1,'1','Legacy office','{"secret":"must-not-leak"}',
-                       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                       'e2e2210878283a774a9b87ad0d8a4bbf0efefa10c0f9afb4bb382c8af2a5cb0c',
                        'draft','legacy-creator','2026-12-27T00:00:00+00:00',
                        NULL,NULL,1);
             INSERT INTO agents

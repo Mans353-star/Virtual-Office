@@ -1649,3 +1649,5 @@ def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str,
     app.register_blueprint(auth_v2)
     from office_scope_resources import register_office_resources
     register_office_resources(app)
+    from dynamic_component_registry import register_dcr
+    register_dcr(app)

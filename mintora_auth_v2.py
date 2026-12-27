@@ -254,15 +254,31 @@ def authenticate_scoped_user(email: str, password: str, place_name: str) -> dict
     return result
 
 
-def validate_scoped_session(user_id: str, organization_id: str, token_version: int) -> bool:
+def validate_scoped_session(user_id: str, organization_id: str | None, token_version: int) -> bool:
     with rbac.connect(_db_path()) as conn:
-        row = conn.execute(
-            """SELECT 1 FROM users u JOIN organizations o ON o.id=u.organization_id
-               WHERE u.id=? AND u.organization_id=? AND u.token_version=?
-                 AND u.status='active' AND o.status='active'
-                 AND EXISTS(SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id)""",
-            (user_id, organization_id, int(token_version)),
-        ).fetchone()
+        if organization_id:
+            row = conn.execute(
+                """SELECT 1 FROM users u JOIN organizations o ON o.id=u.organization_id
+                   WHERE u.id=? AND u.organization_id=? AND u.token_version=?
+                     AND u.status='active' AND o.status='active'
+                     AND EXISTS(SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id)""",
+                (user_id, organization_id, int(token_version)),
+            ).fetchone()
+        else:
+            # The single Platform/Super Admin identity is intentionally platform-scoped
+            # and has no organization row. Validate its exact null-scope role assignment.
+            row = conn.execute(
+                """SELECT 1 FROM users u
+                   WHERE u.id=? AND u.organization_id IS NULL AND u.location_id IS NULL
+                     AND u.department_id IS NULL AND u.token_version=? AND u.status='active'
+                     AND EXISTS(
+                       SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+                       WHERE ur.user_id=u.id AND r.role_key='super_admin'
+                         AND ur.organization_id IS NULL AND ur.location_id IS NULL
+                         AND ur.department_id IS NULL
+                     )""",
+                (user_id, int(token_version)),
+            ).fetchone()
     return row is not None
 
 

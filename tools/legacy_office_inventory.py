@@ -391,6 +391,18 @@ def inventory(
                     resource["total"] += len(selected)
                     for row_index, row in enumerate(selected, start=1):
                         structural, reasons, parent_id = _classify_child(table, row, office_ids, schema)
+                        if table == "office_factory_drafts" and {"blueprint_json", "blueprint_sha256"}.issubset(columns):
+                            payload_digest = hashlib.sha256(str(row["blueprint_json"] or "").encode("utf-8")).hexdigest()
+                            if payload_digest != str(row["blueprint_sha256"] or "").lower():
+                                reasons.append("DRAFT_BLUEPRINT_HASH_MISMATCH")
+                        if table == "office_logic_binding_history" and parent_id in history_gaps:
+                            reasons.append("LOGIC_HISTORY_VERSION_GAP_OR_NONSTARTING_VERSION")
+                        if table == "office_logic_binding_history" and "version" in columns and (row["version"] is None or int(row["version"]) < 1):
+                            reasons.append("LOGIC_HISTORY_VERSION_INVALID")
+                        if table == "office_logic_bindings" and "version" in columns and (row["version"] is None or int(row["version"]) < 1):
+                            reasons.append("LOGIC_BINDING_VERSION_INVALID")
+                        if table == "agents" and "role" in columns and row["role"] not in {"manager", "analyst", "executor", "monitor", "research", "reporter", "communicator"}:
+                            reasons.append("UNSUPPORTED_AGENT_ROLE_KEY")
                         parent_map = mappings.get((tenant_id, parent_id)) if parent_id is not None else None
                         parent_report = next(
                             (office for office in report["offices"]

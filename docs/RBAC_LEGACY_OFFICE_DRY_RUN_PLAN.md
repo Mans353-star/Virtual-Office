@@ -154,3 +154,28 @@ No migration write is permitted until a human explicitly approves the exact dry-
 ## 8. Current evidence limitation
 
 The repository source establishes the schema and safe path-resolution mechanism, but the connected GitHub source does not provide access to deployed tenant SQLite files. Therefore this preparation document reports **schema-level inventory only**. It does not claim actual tenant counts, source row counts, successful ownership matches, or a completed live dry-run. Those figures can only be produced by executing a read-only inventory against the authorized isolated tenant-data environment.
+
+## 9. Revised execution path — current-schema-only inventory (2026-12-27)
+
+The operator has confirmed that the historical tenant registry (`registry.sqlite3`), historical RBAC database, and legacy tenant `office.db` snapshots are unavailable and cannot currently be supplied. Therefore the historical D0–D3 source discovery, legacy row counting, office ownership matching, and source-to-target reconciliation are **suspended**. Do not manufacture substitutes or use ZIP archives, fixture data, or production databases as replacements.
+
+The next permitted activity is a strictly read-only structural inventory of one caller-supplied **current, isolated SQLite database** using the CLI's `--schema-only-db` mode. This mode:
+- requires only `--isolated-root`, `--schema-only-db`, and `--output`;
+- inspects `sqlite_master`, actual table columns, column metadata, foreign keys, indexes, and aggregate row counts;
+- reports a schema fingerprint, database snapshot digest, and foreign-key violations;
+- does not read row contents, infer ownership, reconcile historical identities, or claim legacy office matches;
+- opens SQLite with `mode=ro`, `immutable=1`, and `PRAGMA query_only=ON`, and verifies the database digest is unchanged;
+- rejects paths outside the isolated root and non-empty WAL files;
+- records `legacy_matching_performed=false`, `ownership_claims_made=0`, `migration_performed=false`, `writes_performed=0`, and `legacy_routes_opened=0`.
+
+Invocation (paths are placeholders):
+```text
+python tools/legacy_office_inventory.py \
+  --isolated-root /path/to/current-isolated-copy \
+  --schema-only-db /path/to/current-isolated-copy/current.sqlite3 \
+  --output /path/to/current-isolated-copy/reports/current-schema-inventory.json
+```
+
+If no current isolated SQLite database is available, the CLI must not be run against historical fixtures or live/production data. In that case the only supported result is a source-code/schema-definition review, clearly labelled as static analysis and not as a runtime database inventory. The legacy dry-run mode remains unavailable until all historical inputs are restored through an authorized isolated source.
+
+**Gate status:** legacy matching and migration remain unapproved and unperformed; all legacy routes remain default-denied; Stage 3 remains open; Stage 4 remains blocked. Await further direction after the current-schema report (or a clear statement that no current isolated database is available).

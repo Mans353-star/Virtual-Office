@@ -277,3 +277,24 @@ def test_readonly_sqlite_connection_rejects_mutations(isolated_snapshot):
     with _readonly_connect(isolated_snapshot["source"]) as conn:
         with pytest.raises(sqlite3.OperationalError):
             conn.execute("INSERT INTO offices(id,slug,specialty,created_at) VALUES(2,'blocked','blocked','now')")
+
+
+
+def test_schema_only_inventory_is_read_only_and_reports_actual_structure(isolated_snapshot):
+    from tools.legacy_office_inventory import schema_inventory
+
+    snapshot = isolated_snapshot
+    before = _file_digest(snapshot["rbac"])
+    report = schema_inventory(snapshot["rbac"], snapshot["root"])
+    after = _file_digest(snapshot["rbac"])
+
+    assert before == after == report["database_snapshot_sha256"]
+    assert report["mode"] == "schema_only_read_only"
+    assert report["tables_discovered"] >= 7
+    assert "office_scope" in report["tables"]
+    assert report["tables"]["office_scope"]["columns"]
+    assert report["legacy_matching_performed"] is False
+    assert report["ownership_claims_made"] == 0
+    assert report["migration_performed"] is False
+    assert report["writes_performed"] == 0
+    assert report["legacy_routes_opened"] == 0

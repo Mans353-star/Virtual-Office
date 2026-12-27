@@ -248,7 +248,7 @@ def inventory(
         "tenants": {"discovered": 0, "active": 0, "safely_resolved": 0, "blocked": 0},
         "tables": {},
         "resources": {
-            name: {"total": 0, "structurally_linked": 0, "ownership_proven": 0,
+            name: {"total": 0, "active": 0, "inactive": 0, "structurally_linked": 0, "ownership_proven": 0,
                    "orphaned": 0, "conflicted": 0, "incomplete": 0, "blocked": 0}
             for name in ("office", "logic_binding", "logic_binding_history",
                          "factory_draft", "agent_role", "reference_usage")
@@ -308,7 +308,9 @@ def inventory(
                     "SELECT * FROM offices ORDER BY id"
                 ).fetchall()
                 office_ids = {str(row["id"]) for row in office_rows}
+                schema_json = json.dumps(schema, sort_keys=True, separators=(",", ":"), default=str)
                 report["source_snapshot_digests"][tenant_id] = source_digest_before
+                report.setdefault("schema_fingerprints", {})[tenant_id] = hashlib.sha256(schema_json.encode("utf-8")).hexdigest()
 
                 for table in LEGACY_TABLES:
                     if table in schema:
@@ -334,6 +336,8 @@ def inventory(
                 for row in office_rows:
                     office_id = str(row["id"])
                     reasons = []
+                    if "is_active" in office_columns:
+                        office_resource["active" if bool(row["is_active"]) else "inactive"] += 1
                     if "slug" not in office_columns or not str(row["slug"] or "").strip():
                         reasons.append("OFFICE_SLUG_MISSING")
                     else:

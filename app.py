@@ -249,6 +249,36 @@ def audit_api_request(response):
                     "تعذر تسجيل رفض مسار قديم في سجل RBAC: %s %s",
                     request.method, request.path,
                 )
+        if session.get("platform_admin_id"):
+            try:
+                admin_request_id = str(request.headers.get("X-Request-ID") or token_urlsafe(16))[:128]
+                record_platform_admin_audit(
+                    PLATFORM_ADMIN_DB_PATH, admin_id=session.get("platform_admin_id"),
+                    action="api_request", method=request.method, route=request.path,
+                    status_code=response.status_code, request_id=admin_request_id,
+                )
+                response.headers["X-Mintora-Admin-Audit-Status"] = "recorded"
+                if os.path.exists(DB_PATH):
+                    with db(DB_PATH) as audit_conn:
+                        has_audit_events = audit_conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_events'"
+                        ).fetchone()
+                        if has_audit_events:
+                            admin_event_hash = append_request_event(
+                                audit_conn, tenant_id="legacy",
+                                actor_user_id=session.get("platform_admin_id"),
+                                actor_email=session.get("tenant_email"), actor_role="superadmin",
+                                method=request.method, path=request.path,
+                                status_code=response.status_code, request_id=admin_request_id,
+                                body=b"", client_ip=request.remote_addr or "",
+                            )
+                            record_audit_checkpoint(
+                                PLATFORM_ADMIN_DB_PATH, tenant_id="legacy",
+                                event_hash=admin_event_hash, signing_key=app.config["SECRET_KEY"],
+                            )
+            except Exception:
+                app.logger.exception("تعذر تسجيل تدقيق طلب إدارة المنصة: %s", request.path)
+                response.headers["X-Mintora-Admin-Audit-Status"] = "failed"
         return response
     if not session.get("mintora_authenticated"):
         return response
@@ -334,7 +364,15 @@ def require_owner_session():
             session.clear()
             return jsonify(error="الحساب غير نشط أو انتهت الجلسة.", code="account_inactive"), 401
         if not request.path.startswith("/api/v2/"):
-            return jsonify(error="يجب استخدام واجهات النظام المصرح بها لهذا الحساب.", code="rbac_api_boundary"), 403
+            platform_admin_paths = {
+                "/api/auth/session", "/api/auth/logout",
+                "/api/admin/directory", "/api/admin/administrators",
+                "/api/admin/audit", "/api/admin/overview",
+                "/api/admin/usage/summary", "/api/admin/usage/trends",
+                "/api/admin/usage/monthly-export", "/api/admin/compliance/monthly-export",
+            }
+            if not (session.get("platform_admin_id") and request.path in platform_admin_paths):
+                return jsonify(error="يجب استخدام واجهات النظام المصرح بها لهذا الحساب.", code="rbac_api_boundary"), 403
         # Scoped RBAC requests are authorized by the auth_v2 blueprint guard,
         # which reloads the role and complete scope from the RBAC database.
         return None

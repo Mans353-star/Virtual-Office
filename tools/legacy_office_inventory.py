@@ -261,6 +261,7 @@ def inventory(
         "target_snapshot_sha256": None,
         "mapping_evidence_loaded": len(mappings),
         "foreign_key_violations": {},
+        "missing_tables_by_tenant": {},
     }
 
     with closing(_readonly_connect(registry)) as registry_conn:
@@ -330,12 +331,14 @@ def inventory(
                             "tenant_id": tenant_id,
                             "columns": schema[table]["columns"],
                             "foreign_keys": schema[table]["foreign_keys"],
+                            "indexes": schema[table]["indexes"],
                             "row_count": schema[table]["row_count"],
                         })
                     else:
                         report["tables"].setdefault(table, {
                             "tenant_count": 0, "rows": 0, "schemas": [],
                         })
+                        report["missing_tables_by_tenant"].setdefault(tenant_id, []).append(table)
 
                 office_resource = report["resources"]["office"]
                 office_resource["total"] += len(office_rows)

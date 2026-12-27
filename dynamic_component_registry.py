@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,12 +59,30 @@ def _registry_path() -> str | None:
     return str(value) if value else None
 
 
+@contextmanager
+def _transaction(conn):
+    """Commit atomically and always close the dedicated registry connection."""
+    try:
+        with _transaction(conn):
+            yield conn
+    finally:
+        conn.close()
+
+
 def _connect():
     """Open only an existing dedicated DCR file; never create or initialize it."""
     path = _registry_path()
     if not path or path == ":memory:" or not Path(path).is_file():
         raise RuntimeError("dcr_database_unavailable")
-    conn = sqlite3.connect(path, timeout=5)
+    resolved = str(Path(path).resolve())
+    protected = (
+        current_app.config.get("MINTORA_RBAC_DB_PATH"),
+        current_app.config.get("PLATFORM_ADMIN_DB_PATH"),
+        current_app.config.get("MINTORA_TENANT_REGISTRY_PATH"),
+    )
+    if any(item and resolved == str(Path(item).resolve()) for item in protected):
+        raise RuntimeError("dcr_database_must_be_dedicated")
+    conn = sqlite3.connect(resolved, timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
@@ -128,7 +147,7 @@ def _append_audit(conn, action: str, decision: str, reason: str,
 
 def _audit_denial(action: str, reason: str):
     try:
-        with _connect() as conn:
+        with _transaction(_connect()) as conn:
             _append_audit(conn, action, "deny", reason)
     except (sqlite3.Error, RuntimeError):
         current_app.logger.exception("DCR denial audit unavailable; request failed closed")
@@ -486,7 +505,7 @@ def approve_version(version_id: str):
             return jsonify(error="لا يجوز لرافع الإصدار اعتماد الإصدار نفسه.", code="separation_of_duties"), 403
         gates = conn.execute(
             """SELECT gate_type,result FROM dcr_gate_runs WHERE version_id=?
-               AND gate_type IN ('schema','static_security','acceptance')""",
+               AND gate_type IN ('schema','static_security','acceptance') ORDER BY created_at,rowid""",
             (version_id,),
         ).fetchall()
         latest = {}

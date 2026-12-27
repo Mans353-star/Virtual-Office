@@ -615,3 +615,120 @@ def test_scoped_office_list_isolated_by_org_location_and_department(scoped_app):
     assert foreign_org not in {
         row["office_id"] for row in org_admin.get("/api/v2/scoped/offices").get_json()["offices"]
     }
+
+
+def test_scoped_office_child_resources_roles_history_and_approval(scoped_app):
+    app = scoped_app["app"]
+    org_admin = _login(app, "org@example.test")
+    manager = _login(app, "manager@example.test")
+    worker = _login(app, "worker@example.test")
+    office_id = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_a"],
+        scoped_app["dept_a"], "child-resource-office",
+    )
+
+    logic = manager.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding",
+        json={"resource_key": "routing", "payload": {"mode": "department", "enabled": True}},
+    )
+    assert logic.status_code == 201, logic.get_json()
+    logic_id = logic.get_json()["resource"]["resource_id"]
+    changed = manager.patch(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding/{logic_id}",
+        json={"payload": {"mode": "department", "enabled": False}},
+    )
+    assert changed.status_code == 200, changed.get_json()
+    history = manager.get(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding/{logic_id}/history"
+    )
+    assert history.status_code == 200
+    assert [item["version"] for item in history.get_json()["history"]] == [1, 2]
+
+    draft = manager.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/factory_draft",
+        json={"resource_key": "initial-blueprint", "payload": {"schema_version": "1.0"}},
+    )
+    assert draft.status_code == 201, draft.get_json()
+    draft_id = draft.get_json()["resource"]["resource_id"]
+    submitted = manager.patch(
+        f"/api/v2/scoped/offices/{office_id}/resources/factory_draft/{draft_id}",
+        json={"status": "submitted"},
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    denied_approval = manager.patch(
+        f"/api/v2/scoped/offices/{office_id}/resources/factory_draft/{draft_id}",
+        json={"status": "approved"},
+    )
+    assert denied_approval.status_code == 403
+    approved = org_admin.patch(
+        f"/api/v2/scoped/offices/{office_id}/resources/factory_draft/{draft_id}",
+        json={"status": "approved"},
+    )
+    assert approved.status_code == 200, approved.get_json()
+
+    agent = manager.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/agent_role",
+        json={"resource_key": "manager", "payload": {"title": "Office Manager"}},
+    )
+    assert agent.status_code == 201, agent.get_json()
+    assert agent.get_json()["resource"]["resource_type"] == "agent_role"
+
+    worker_list = worker.get(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding"
+    )
+    assert worker_list.status_code == 200
+    assert len(worker_list.get_json()["resources"]) == 1
+    worker_mutation = worker.patch(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding/{logic_id}",
+        json={"payload": {"forged": True}},
+    )
+    assert worker_mutation.status_code == 403
+
+    forged = manager.patch(
+        f"/api/v2/scoped/offices/{office_id}/resources/agent_role/{agent.get_json()['resource']['resource_id']}",
+        json={"office_id": "another-office", "payload": {"forged": True}},
+    )
+    assert forged.status_code == 403
+
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        versions = conn.execute(
+            "SELECT COUNT(*) FROM office_owned_resource_history WHERE resource_id=?",
+            (logic_id,),
+        ).fetchone()[0]
+        approvals = conn.execute(
+            "SELECT COUNT(*) FROM audit_logs WHERE action='office_draft_approved' AND outcome='success'"
+        ).fetchone()[0]
+    assert versions == 2
+    assert approvals == 1
+
+
+def test_scoped_office_child_resources_deny_cross_office_idor(scoped_app):
+    org_admin = _login(scoped_app["app"], "org@example.test")
+    manager = _login(scoped_app["app"], "manager@example.test")
+    worker = _login(scoped_app["app"], "worker@example.test")
+    office_a = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_a"],
+        scoped_app["dept_a"], "child-office-a",
+    )
+    office_b = _create_office(
+        org_admin, scoped_app["org"], scoped_app["loc_b"],
+        scoped_app["dept_c"], "child-office-b",
+    )
+    created = org_admin.post(
+        f"/api/v2/scoped/offices/{office_b}/resources/logic_binding",
+        json={"resource_key": "private", "payload": {"secret": "not-exposed"}},
+    )
+    assert created.status_code == 201
+    resource_id = created.get_json()["resource"]["resource_id"]
+    assert manager.get(
+        f"/api/v2/scoped/offices/{office_b}/resources/logic_binding/{resource_id}"
+    ).status_code == 403
+    assert worker.get(
+        f"/api/v2/scoped/offices/{office_a}/resources/logic_binding"
+    ).status_code == 200
+    assert worker.get(
+        f"/api/v2/scoped/offices/{office_b}/resources/logic_binding"
+    ).status_code == 403
+    assert manager.get(
+        f"/api/v2/scoped/offices/{office_a}/resources/logic_binding/{resource_id}"
+    ).status_code == 404

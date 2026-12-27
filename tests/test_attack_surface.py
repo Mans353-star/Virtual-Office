@@ -13,6 +13,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app as mintora_app  # noqa: E402
+import mintora_auth_v2  # noqa: E402
 import mintora_security  # noqa: E402
 from dcr_schema import initialize_dcr_test_database  # noqa: E402
 

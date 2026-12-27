@@ -4,25 +4,10 @@ The application is imported in a child process with an explicitly confirmed,
 disposable sandbox root. No source-tree, production, or user database is opened.
 """
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-
-RESOURCE_REQUESTS = [
-    ("offices", "GET", "/api/offices"),
-    # Legacy /api/offices returns the office directory with embedded agent rows.
-    ("agents", "GET", "/api/offices"),
-    ("tasks", "GET", "/api/tasks"),
-    ("agent_runs", "POST", "/api/tasks/777/run"),
-    ("task_log", "GET", "/api/tasks/777/log"),
-    ("attachments", "POST", "/api/upload"),
-    ("task_files", "GET", "/api/files"),
-    ("hr_requests", "GET", "/api/hr/requests"),
-    ("manager_reviews", "GET", "/api/manager/reviews"),
-    ("voice_profile", "GET", "/api/voice"),
-]
 
 _CHILD = r'''
 import json

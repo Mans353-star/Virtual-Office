@@ -281,7 +281,7 @@ def overview():
     conn, error = _open_or_503()
     if error:
         return error
-    with conn:
+    with _transaction(conn):
         principal = g.dcr_principal
         if principal["role_key"] == "super_admin":
             rows = conn.execute(
@@ -308,7 +308,7 @@ def components():
     if error:
         return error
     principal = g.dcr_principal
-    with conn:
+    with _transaction(conn):
         if request.method == "GET":
             if principal["role_key"] == "super_admin":
                 rows = conn.execute(
@@ -361,7 +361,7 @@ def component_detail(component_id: str):
     if error:
         return error
     principal = g.dcr_principal
-    with conn:
+    with _transaction(conn):
         component = _component_row(conn, component_id)
         if not component:
             _append_audit(conn, "component_read", "deny", "not_found", principal, component_id)
@@ -384,7 +384,7 @@ def upload_version(component_id: str):
     if error:
         return error
     principal = g.dcr_principal
-    with conn:
+    with _transaction(conn):
         component = _component_row(conn, component_id)
         if not component:
             _append_audit(conn, "version_upload", "deny", "not_found", principal, component_id)
@@ -435,7 +435,7 @@ def validate_version(version_id: str):
     if error:
         return error
     principal = g.dcr_principal
-    with conn:
+    with _transaction(conn):
         version = _version_row(conn, version_id)
         if not version:
             _append_audit(conn, "version_validate", "deny", "not_found", principal, version_id=version_id)
@@ -490,7 +490,7 @@ def approve_version(version_id: str):
     if error:
         return error
     principal = g.dcr_principal
-    with conn:
+    with _transaction(conn):
         version = _version_row(conn, version_id)
         if not version:
             _append_audit(conn, "version_approval", "deny", "not_found", principal, version_id=version_id)
@@ -543,7 +543,7 @@ def activate_version(version_id: str):
     if error:
         return error
     principal = g.dcr_principal
-    with conn:
+    with _transaction(conn):
         version = _version_row(conn, version_id)
         if not version:
             _append_audit(conn, "version_activation", "deny", "not_found", principal, version_id=version_id)

@@ -700,6 +700,17 @@ def test_scoped_office_child_resources_roles_history_and_approval(scoped_app):
         ).fetchone()[0]
     assert versions == 2
     assert approvals == 1
+    reference = org_admin.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/reference_usage",
+        json={"resource_key": "task-template", "payload": {"reference": "approved-template"}},
+    )
+    assert reference.status_code == 201, reference.get_json()
+    with sqlite3.connect(scoped_app["db"]) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "UPDATE office_owned_resource_history SET action='updated' WHERE resource_id=?",
+                (logic_id,),
+            )
 
 
 def test_scoped_office_child_resources_deny_cross_office_idor(scoped_app):
@@ -732,3 +743,33 @@ def test_scoped_office_child_resources_deny_cross_office_idor(scoped_app):
     assert manager.get(
         f"/api/v2/scoped/offices/{office_a}/resources/logic_binding/{resource_id}"
     ).status_code == 404
+
+
+def test_super_admin_can_manage_child_resources_across_organizations(scoped_app):
+    app = scoped_app["app"]
+    platform = _platform_login(app)
+    other_org = rbac.create_organization(
+        scoped_app["db"], "Child Resource Foreign Org", "child-resource-foreign-org"
+    )
+    other_location = rbac.create_location(
+        scoped_app["db"], other_org, "Foreign Branch", "child-resource-foreign-branch"
+    )
+    other_department = rbac.create_department(
+        scoped_app["db"], other_org, other_location, "Foreign Team", "child-resource-foreign-team"
+    )
+    office_id = _create_office(
+        platform, other_org, other_location, other_department, "superadmin-child-office"
+    )
+    created = platform.post(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding",
+        json={"resource_key": "platform-control", "payload": {"enabled": True}},
+    )
+    assert created.status_code == 201, created.get_json()
+    resource_id = created.get_json()["resource"]["resource_id"]
+    assert platform.get(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding/{resource_id}"
+    ).status_code == 200
+    org_admin = _login(app, "org@example.test")
+    assert org_admin.get(
+        f"/api/v2/scoped/offices/{office_id}/resources/logic_binding/{resource_id}"
+    ).status_code == 403

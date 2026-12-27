@@ -1626,3 +1626,5 @@ def register_auth_v2(app, rbac_db_path: str, platform_admin_db_path: str,
         _init_scoped_offices()
         _sync_platform_admin_identity()
     app.register_blueprint(auth_v2)
+    from office_scope_resources import register_office_resources
+    register_office_resources(app)

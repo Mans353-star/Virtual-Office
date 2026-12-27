@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Mintora encrypted backups daily
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+Unit=mintora-backup.service
+
+[Install]
+WantedBy=timers.target

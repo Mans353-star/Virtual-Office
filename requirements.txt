@@ -1,0 +1,25 @@
+# الأساسي (مطلوب)
+flask
+
+# Production WSGI server behind the trusted Nginx reverse proxy
+gunicorn>=23,<24
+
+# مزودو الذكاء الاصطناعي (اتستوردوا داخل الدوال)
+openai
+anthropic
+google-genai
+
+# معالجة الملفات والبيانات (اختياري: الميزة بتتعطل لو مش متنصبة)
+pandas
+openpyxl
+sympy
+pillow
+python-docx
+
+# أدوات خارجية (مش pip): pandoc وffmpeg لو عايز تحويل الملفات والفيديو
+
+# Load local .env settings before application startup
+python-dotenv
+
+# Encrypted tenant backup and restore
+cryptography

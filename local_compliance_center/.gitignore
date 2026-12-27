@@ -1,0 +1,9 @@
+# Personal data and imported customer/provider reports
+config.json
+incoming/
+data/
+reports/
+*.zip
+*.csv
+*.jsonl
+*.sqlite3

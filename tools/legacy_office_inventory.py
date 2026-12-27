@@ -10,6 +10,7 @@ import hashlib
 import json
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -262,7 +263,7 @@ def inventory(
         "foreign_key_violations": {},
     }
 
-    with _readonly_connect(registry) as registry_conn:
+    with closing(_readonly_connect(registry)) as registry_conn:
         registry_tables = {row[0] for row in registry_conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
@@ -275,7 +276,7 @@ def inventory(
             "SELECT id,status FROM tenants ORDER BY id"
         ).fetchall()
 
-    with _readonly_connect(rbac_db) as target_conn:
+    with closing(_readonly_connect(rbac_db)) as target_conn:
         target_digest, target_offices = _target_snapshot(target_conn)
         report["target_snapshot_sha256"] = target_digest
         for item in mappings.values():
@@ -298,7 +299,7 @@ def inventory(
                 raise InventoryError("Tenant path did not pass safe resolver validation")
             source_db = _inside(root, expected)
             source_digest_before = _file_digest(source_db)
-            with _readonly_connect(source_db) as source_conn:
+            with closing(_readonly_connect(source_db)) as source_conn:
                 schema = _schema(source_conn)
                 fk_violations = [dict(row) for row in source_conn.execute("PRAGMA foreign_key_check")]
                 report["foreign_key_violations"][tenant_id] = {

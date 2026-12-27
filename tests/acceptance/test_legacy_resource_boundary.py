@@ -30,7 +30,8 @@ from platform_admin_store import bootstrap_platform_admin
 password = "Legacy-Boundary-Acceptance-2026!"
 root_email = "platform-boundary@acceptance.test"
 bootstrap_platform_admin(mintora_app.PLATFORM_ADMIN_DB_PATH, root_email, password)
-auth._sync_platform_admin_identity()
+with mintora_app.app.app_context():
+    auth._sync_platform_admin_identity()
 
 with mintora_app.app.app_context():
     org_id = auth._resolve_or_create_org("Legacy Boundary Acceptance Org")

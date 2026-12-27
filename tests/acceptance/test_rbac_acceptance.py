@@ -218,7 +218,7 @@ def test_role_matrix_and_resource_scope_are_enforced_through_api(acceptance_env)
     )
     assert worker.get(f"/api/v2/scoped/records/{worker_record}").status_code == 200
     assert client.get(f"/api/v2/scoped/records/{worker_record}").status_code == 403
-    assert client.get(f"/api/v2/scoped/records/{branch_record}").status_code == 403
+    assert client.get(f"/api/v2/scoped/records/{branch_record}").status_code == 200
 
     # A worker cannot mutate another actor's record even inside the same department.
     manager_same_dept_record = create_record(

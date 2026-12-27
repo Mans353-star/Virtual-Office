@@ -185,13 +185,19 @@ def test_admin_session_cookie_is_independent_of_flask_rbac_session(monkeypatch):
         admin_session_module, "resolve_admin_principal",
         lambda user_id, token_version: principal if user_id == principal["id"] and token_version == 0 else None,
     )
-    with app.app_context():
-        token = admin_session_module._serializer().dumps({
-            "sub": principal["id"], "tv": 0, "csrf": "synthetic-csrf", "nonce": "synthetic-nonce",
-        })
-    client = app.test_client()
-    client.set_cookie("mintora_admin_session", token, path="/api/v2/admin")
-    response = client.get("/api/v2/admin/session")
+    issuer = app.test_client()
+    with issuer.session_transaction() as rb_session:
+        rb_session["mintora_rbac_authenticated"] = True
+        rb_session["mintora_rbac_user_id"] = principal["id"]
+        rb_session["mintora_rbac_token_version"] = 0
+    issued = issuer.post("/api/v2/admin/session")
+    assert issued.status_code == 200, issued.get_json()
+    token = issuer.get_cookie("mintora_admin_session").value
+
+    # A fresh browser client has no Flask/RBAC session cookie at all.
+    isolated_client = app.test_client()
+    isolated_client.set_cookie("mintora_admin_session", token, path="/api/v2/admin")
+    response = isolated_client.get("/api/v2/admin/session")
     assert response.status_code == 200
     assert response.get_json()["authenticated"] is True
     assert response.get_json()["role"] == "super_admin"

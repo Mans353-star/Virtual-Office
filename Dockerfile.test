@@ -10,6 +10,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /workspace
 
+# Media integration tests generate and inspect synthetic fixtures; install the
+# system binaries at image-build time so those tests do not silently skip.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install runtime and test tools at image-build time; no package installation
 # or source mutation is needed when the read-only test container starts.
 COPY requirements.txt requirements-dev.txt ./

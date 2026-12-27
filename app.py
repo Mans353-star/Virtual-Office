@@ -376,6 +376,13 @@ def require_owner_session():
         "/api/v2/auth/reset-password",
     }:
         return None
+    # DCR routes authenticate with their own signed admin cookie and revalidate
+    # the canonical RBAC principal inside the DCR blueprint. Do not require the
+    # browser's ordinary RBAC/tenant session cookie on these requests.
+    if request.path.startswith("/api/v2/admin/dcr/") or (
+        request.path == "/api/v2/admin/session" and request.method in {"GET", "DELETE"}
+    ):
+        return None
     if session.get("mintora_rbac_authenticated"):
         from mintora_auth_v2 import validate_scoped_session
         if not validate_scoped_session(

@@ -229,9 +229,10 @@ def test_rbac_sessions_cannot_open_gmail_or_institutional_lessons(api_client, tm
     # swapped its path. Recreate auth-owned tables only in this fresh synthetic DB.
     with mintora_app.app.app_context():
         mintora_auth_v2._init_auth_tables()
-    organization_id = rbac.create_organization(
-        rbac_path, "Boundary Organization", "boundary-organization",
-    )
+    # Use the auth-owned organization resolver so the normalized place-name
+    # key used by the login endpoint exists in this isolated RBAC database.
+    with mintora_app.app.app_context():
+        organization_id = mintora_auth_v2._resolve_or_create_org("Boundary Organization")
     location_id = rbac.create_location(
         rbac_path, organization_id, "Boundary Branch", "boundary-branch",
     )

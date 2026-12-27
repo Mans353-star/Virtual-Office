@@ -162,6 +162,7 @@ def _target_snapshot(conn: sqlite3.Connection) -> tuple[str, dict[str, dict]]:
                   CASE WHEN dep.organization_id=o.organization_id
                          AND dep.location_id=o.location_id
                          AND loc.organization_id=o.organization_id
+                         AND org.id IS NOT NULL AND loc.id IS NOT NULL AND dep.id IS NOT NULL
                        THEN 1 ELSE 0 END AS hierarchy_valid
            FROM office_scope o
            LEFT JOIN organizations org ON org.id=o.organization_id
@@ -407,7 +408,7 @@ def inventory(
                                 reasons.append("PARENT_OFFICE_OWNERSHIP_EVIDENCE_MISSING")
                             elif parent_report and parent_report["blockers"]:
                                 reasons.extend("PARENT_" + reason for reason in parent_report["blockers"])
-                        if any("CONFLICT" in reason or "DUPLICATE" in reason for reason in reasons):
+                        if any("CONFLICT" in reason or "DUPLICATE" in reason or "MISMATCH" in reason or "INVALID" in reason or "GAP" in reason or "UNSUPPORTED" in reason for reason in reasons):
                             resource["conflicted"] += 1
                         if any("MISSING" in reason or "EMPTY" in reason or "UNRESOLVED" in reason for reason in reasons):
                             resource["incomplete"] += 1

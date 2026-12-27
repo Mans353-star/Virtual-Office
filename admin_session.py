@@ -4,7 +4,6 @@ from __future__ import annotations
 import hmac
 import secrets
 import sqlite3
-from datetime import timedelta
 
 from flask import Blueprint, current_app, jsonify, request, session
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer

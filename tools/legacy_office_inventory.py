@@ -51,7 +51,10 @@ def _inside(root: Path, candidate: Path, *, must_exist: bool = True) -> Path:
 def _readonly_connect(path: Path) -> sqlite3.Connection:
     if not path.is_file():
         raise InventoryError("A required SQLite database is missing")
-    uri = f"file:{quote(str(path.resolve()), safe='/')}?mode=ro"
+    wal_path = Path(str(path) + "-wal")
+    if wal_path.exists() and wal_path.stat().st_size:
+        raise InventoryError("SQLite WAL is non-empty; provide a checkpointed isolated snapshot")
+    uri = f"file:{quote(str(path.resolve()), safe='/')}?mode=ro&immutable=1"
     conn = sqlite3.connect(uri, uri=True, timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only=ON")
@@ -233,6 +236,7 @@ def inventory(
     before_registry = _file_digest(registry)
     before_rbac = _file_digest(rbac_db)
     mappings = _load_mappings(mapping_file)
+    mapping_digest_before = _file_digest(mapping_file) if mapping_file else None
 
     report = {
         "report_type": "mintora_legacy_office_read_only_dry_run",
@@ -433,7 +437,7 @@ def inventory(
         raise InventoryError("Tenant registry changed during read-only inventory")
     if _file_digest(rbac_db) != before_rbac:
         raise InventoryError("RBAC database changed during read-only inventory")
-    if mapping_file and _file_digest(mapping_file) != _file_digest(mapping_file):
+    if mapping_file and _file_digest(mapping_file) != mapping_digest_before:
         raise InventoryError("Mapping evidence changed during inventory")
 
     for table in LEGACY_TABLES:

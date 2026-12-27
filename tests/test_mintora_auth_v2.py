@@ -429,6 +429,8 @@ def test_scoped_offices_are_bound_to_their_organization_branch_and_department(au
     beta_east_ops = rbac.create_department(
         db_path, beta, beta_east, "East Operations", "east-operations",
     )
+    # Rebuild normalized organization-name keys after direct synthetic fixture inserts.
+    auth._init_auth_tables()
 
     password = "Scoped-Office-Password-2026!"
     def make_user(email, role, organization_id, location_id=None, department_id=None):

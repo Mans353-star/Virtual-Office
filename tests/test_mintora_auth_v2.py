@@ -408,3 +408,129 @@ def test_platform_admin_can_migrate_legacy_identity_to_explicit_rbac_scope(auth_
             "SELECT token_version FROM tenant_users WHERE id=?", (legacy["user_id"],)
         ).fetchone()[0]
     assert token_version == 1
+
+
+
+def test_scoped_offices_are_bound_to_their_organization_branch_and_department(auth_app):
+    import mintora_rbac as rbac
+
+    db_path = auth_app.config["TEST_RBAC_DB"]
+    alpha = rbac.create_organization(db_path, "Organization Alpha", "organization-alpha")
+    beta = rbac.create_organization(db_path, "Organization Beta", "organization-beta")
+    alpha_north = rbac.create_location(db_path, alpha, "Alpha North", "alpha-north")
+    alpha_south = rbac.create_location(db_path, alpha, "Alpha South", "alpha-south")
+    beta_east = rbac.create_location(db_path, beta, "Beta East", "beta-east")
+    alpha_north_ops = rbac.create_department(
+        db_path, alpha, alpha_north, "North Operations", "north-operations",
+    )
+    alpha_south_ops = rbac.create_department(
+        db_path, alpha, alpha_south, "South Operations", "south-operations",
+    )
+    beta_east_ops = rbac.create_department(
+        db_path, beta, beta_east, "East Operations", "east-operations",
+    )
+
+    password = "Scoped-Office-Password-2026!"
+    def make_user(email, role, organization_id, location_id=None, department_id=None):
+        user_id = rbac.create_pending_user(
+            db_path, email, email, password,
+            organization_id=organization_id, location_id=location_id,
+            department_id=department_id,
+        )
+        rbac.assign_role(
+            db_path, user_id, role, organization_id=organization_id,
+            location_id=location_id, department_id=department_id,
+        )
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE users SET status='active' WHERE id=?", (user_id,))
+        return email
+
+    users = {
+        "alpha_admin": make_user("alpha-admin@example.test", "organization_admin", alpha),
+        "north_manager": make_user(
+            "north-manager@example.test", "location_manager", alpha, alpha_north,
+        ),
+        "north_worker": make_user(
+            "north-worker@example.test", "client_worker", alpha, alpha_north, alpha_north_ops,
+        ),
+        "beta_admin": make_user("beta-admin@example.test", "organization_admin", beta),
+    }
+
+    clients = {}
+    for key, email in users.items():
+        client = auth_app.test_client()
+        place = "Organization Beta" if key == "beta_admin" else "Organization Alpha"
+        response = client.post("/api/v2/auth/login", json={
+            "email": email, "password": password, "place_name": place,
+        })
+        assert response.status_code == 200, response.get_json()
+        clients[key] = client
+
+    def create_office(client, title, slug, organization_id, location_id, department_id, **extra):
+        return client.post("/api/v2/scoped/offices", json={
+            "title": title, "slug": slug, "specialty": "Operations",
+            "organization_id": organization_id, "location_id": location_id,
+            "department_id": department_id, **extra,
+        })
+
+    north = create_office(
+        clients["north_manager"], "North Office", "north-office",
+        alpha, alpha_north, alpha_north_ops,
+    )
+    assert north.status_code == 201, north.get_json()
+    north_id = north.get_json()["office_id"]
+    assert north.get_json()["location_id"] == alpha_north
+    assert north.get_json()["department_id"] == alpha_north_ops
+
+    wrong_branch = create_office(
+        clients["north_manager"], "South Office", "south-office",
+        alpha, alpha_south, alpha_south_ops,
+    )
+    assert wrong_branch.status_code == 403
+    cross_organization = create_office(
+        clients["north_manager"], "Foreign Office", "foreign-office",
+        beta, beta_east, beta_east_ops,
+    )
+    assert cross_organization.status_code == 403
+
+    south = create_office(
+        clients["alpha_admin"], "South Office", "south-office",
+        alpha, alpha_south, alpha_south_ops,
+    )
+    east = create_office(
+        clients["beta_admin"], "East Office", "east-office",
+        beta, beta_east, beta_east_ops,
+    )
+    assert south.status_code == east.status_code == 201
+    south_id, east_id = south.get_json()["office_id"], east.get_json()["office_id"]
+
+    def office_ids(client):
+        response = client.get("/api/v2/scoped/offices")
+        assert response.status_code == 200, response.get_json()
+        return {row["office_id"] for row in response.get_json()["offices"]}
+
+    assert office_ids(clients["north_manager"]) == {north_id}
+    assert office_ids(clients["north_worker"]) == {north_id}
+    assert office_ids(clients["alpha_admin"]) == {north_id, south_id}
+    assert office_ids(clients["beta_admin"]) == {east_id}
+
+    worker_escalation = create_office(
+        clients["north_worker"], "Injected Office", "injected-office",
+        alpha, alpha_north, alpha_north_ops,
+        role="super_admin", actor_id="forged-platform-actor",
+    )
+    assert worker_escalation.status_code == 403
+
+    platform = auth_app.test_client()
+    login = platform.post("/api/v2/auth/login", json={
+        "email": "root@example.test", "password": "Platform-Admin-Password-2026!",
+    })
+    assert login.status_code == 200
+    assert office_ids(platform) == {north_id, south_id, east_id}
+
+    with sqlite3.connect(db_path) as conn:
+        stored = conn.execute(
+            "SELECT organization_id,location_id,department_id FROM office_scope WHERE office_id=?",
+            (north_id,),
+        ).fetchone()
+    assert tuple(stored) == (alpha, alpha_north, alpha_north_ops)

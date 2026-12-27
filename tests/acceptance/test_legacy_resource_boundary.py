@@ -20,6 +20,7 @@ os.environ["MINTORA_ENV"] = "test"
 os.environ["MINTORA_SANDBOX_MODE"] = "1"
 os.environ["MINTORA_SANDBOX_CONFIRM"] = "I_ACCEPT_EPHEMERAL_TEST_DATA"
 os.environ["MINTORA_SANDBOX_ROOT"] = root
+os.environ["MINTORA_RBAC_DB_PATH"] = os.path.join(root, "rbac.sqlite3")
 os.environ.pop("MINTORA_TEST_ALLOW_LEGACY_API", None)
 
 import app as mintora_app

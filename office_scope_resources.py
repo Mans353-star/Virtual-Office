@@ -254,6 +254,10 @@ def detail(office_id, resource_type, resource_id):
             (resource_id, office_id, resource_type),
         ).fetchone()
         if request.method == "DELETE":
+            if resource_type == "factory_draft" and row["status"] in {"submitted", "approved", "rejected"}:
+                _audit(conn, principal, "office_draft_delete_denied", "denied", office_id,
+                       resource_id, {"reason": "draft_locked", "status": row["status"]})
+                return jsonify(error="المسودة المرسلة أو المحسومة لا يمكن حذفها.", code="draft_locked"), 409
             conn.execute(
                 "UPDATE office_owned_resources SET status='inactive',updated_by=?,updated_at=? WHERE resource_id=?",
                 (principal["id"], auth._stamp(), resource_id),
@@ -270,6 +274,8 @@ def detail(office_id, resource_type, resource_id):
             if row["status"] == "submitted" and "payload" in data:
                 return jsonify(error="لا يمكن تعديل محتوى المسودة بعد إرسالها للمراجعة.", code="draft_locked"), 409
         if set(data) - {"payload", "status"}:
+            _audit(conn, principal, "office_resource_immutable_fields_denied", "denied",
+                   office_id, resource_id, {"fields": sorted(set(data) - {"payload", "status"})})
             return jsonify(error="حقول المورد غير المسموح بها.", code="immutable_resource_fields"), 403
         payload = row["payload_json"]
         if "payload" in data:

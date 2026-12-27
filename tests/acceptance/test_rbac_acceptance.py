@@ -157,13 +157,6 @@ def audit_count(env, action, outcome="denied", resource_id=None):
         return conn.execute(sql, args).fetchone()[0]
 
 
-def test_platform_admin_is_single_super_admin_identity_and_cross_org(env=None):
-    # Kept as a normal pytest test rather than a role simulation: login uses
-    # the platform-admin mirror established by register_auth_v2.
-    # The fixture is injected by pytest below.
-    assert env is not None
-
-
 def test_role_matrix_and_resource_scope_are_enforced_through_api(acceptance_env):
     env = acceptance_env
     platform = login(env, ADMIN_EMAIL)
@@ -295,9 +288,9 @@ def test_office_child_resources_inherit_parent_scope_and_reject_idor(acceptance_
         f"/api/v2/scoped/offices/{office_other_org}/resources/logic_binding"
     ).status_code == 200
 
-    assert audit_count(env, "office_resource_create_denied") >= 0
     assert audit_count(env, "office_resource_list_denied") >= 1
-    assert audit_count(env, "office_resource_update_denied") >= 1
+    assert audit_count(env, "office_resource_mutation_denied") >= 1
+    assert audit_count(env, "office_resource_immutable_fields_denied") >= 1
 
 
 def test_orphan_child_resource_is_blocked_by_database_fk_and_api(acceptance_env):

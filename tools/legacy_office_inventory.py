@@ -361,6 +361,9 @@ def inventory(
                         else:
                             if target["status"] != "active":
                                 reasons.append("TARGET_OFFICE_NOT_ACTIVE")
+                            if any(target.get(field) != "active" for field in
+                                   ("organization_status", "location_status", "department_status")):
+                                reasons.append("TARGET_ORG_LOCATION_OR_DEPARTMENT_NOT_ACTIVE")
                             if target["hierarchy_valid"] != 1 or not all(
                                 target.get(field) for field in
                                 ("organization_id", "location_id", "department_id")
@@ -375,6 +378,12 @@ def inventory(
                     office_item = {
                         "tenant_id": tenant_id, "legacy_office_id": office_id,
                         "target_office_id": str(mapping["target_office_id"]) if mapping else None,
+                        "target_organization_id": target.get("organization_id") if target else None,
+                        "target_location_id": target.get("location_id") if target else None,
+                        "target_department_id": target.get("department_id") if target else None,
+                        "evidence_ref": mapping.get("evidence_ref") if mapping else None,
+                        "approved_by": mapping.get("approved_by") if mapping else None,
+                        "mapping_version": mapping.get("mapping_version") if mapping else None,
                         "ownership_proven": not reasons, "blockers": reasons,
                         "active": bool(row["is_active"]) if "is_active" in office_columns else None,
                     }

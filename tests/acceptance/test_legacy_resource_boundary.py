@@ -56,6 +56,11 @@ for label, email, role, loc, dept in principals:
             email=email, display_name=label, password=password,
             place_name="Legacy Boundary Acceptance Org",
         )
+    with rbac.connect(mintora_app.RBAC_DB_PATH) as conn:
+        conn.execute(
+            "UPDATE users SET location_id=?,department_id=? WHERE id=?",
+            (loc, dept, user_id),
+        )
     rbac.assign_role(
         mintora_app.RBAC_DB_PATH, user_id, role,
         organization_id=org_id, location_id=loc, department_id=dept,

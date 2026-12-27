@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import secrets
 import sqlite3
 
@@ -18,7 +19,10 @@ ALLOWED_ROLES = {"super_admin", "organization_admin", "location_manager"}
 
 
 def _serializer():
-    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="mintora-admin-session-v1")
+    key = str(current_app.config.get("MINTORA_ADMIN_SESSION_SECRET") or "")
+    if len(key) < 32:
+        raise RuntimeError("dedicated_admin_session_secret_unavailable")
+    return URLSafeTimedSerializer(key, salt="mintora-admin-session-v1")
 
 
 def resolve_admin_principal(user_id: str, token_version: int) -> dict | None:
@@ -108,6 +112,8 @@ def current_admin_principal() -> tuple[dict | None, str | None]:
         return None, "admin_session_required"
     try:
         claims = _serializer().loads(token, max_age=MAX_AGE_SECONDS)
+    except RuntimeError:
+        return None, "admin_session_unavailable"
     except SignatureExpired:
         return None, "admin_session_expired"
     except BadSignature:
@@ -131,7 +137,10 @@ def create_admin_session():
     token_version = session.get("mintora_rbac_token_version", -1)
     if not session.get("mintora_rbac_authenticated") or not user_id:
         return jsonify(error="يلزم تسجيل الدخول عبر RBAC أولاً.", code="rbac_session_required"), 401
-    principal = resolve_admin_principal(user_id, token_version)
+    try:
+        principal = resolve_admin_principal(user_id, token_version)
+    except RuntimeError:
+        return jsonify(error="مفتاح جلسة الإدارة المنفصل غير مهيأ.", code="admin_session_unavailable"), 503
     if not principal:
         return jsonify(error="الهوية أو الصلاحية الإدارية غير صالحة.", code="admin_principal_invalid"), 403
     response = jsonify(ok=True, admin_session=True, role=principal["role_key"],
@@ -167,4 +176,8 @@ def inspect_admin_session():
 
 
 def register_admin_sessions(app) -> None:
+    # Deliberately do not reuse Flask/RBAC SECRET_KEY for the independent admin cookie.
+    app.config["MINTORA_ADMIN_SESSION_SECRET"] = (
+        os.environ.get("MINTORA_ADMIN_SESSION_SECRET", "").strip() or None
+    )
     app.register_blueprint(admin_sessions)

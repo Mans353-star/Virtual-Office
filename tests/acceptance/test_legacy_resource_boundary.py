@@ -114,6 +114,26 @@ for principal, client in clients:
         assert response.status_code == 403, (principal, resource, response.status_code, payload)
         assert payload.get("code") == "rbac_api_boundary", (principal, resource, payload)
         observed.append((principal, resource, request_id))
+with sqlite3.connect(mintora_app.PLATFORM_ADMIN_DB_PATH) as admin_conn:
+    admin_row = admin_conn.execute(
+        "SELECT id,token_version FROM platform_admins WHERE username=?", (root_email,)
+    ).fetchone()
+stale_platform = mintora_app.app.test_client()
+with stale_platform.session_transaction() as stale_session:
+    stale_session["mintora_authenticated"] = True
+    stale_session["tenant_id"] = "legacy"
+    stale_session["tenant_role"] = "superadmin"
+    stale_session["tenant_email"] = root_email
+    stale_session["platform_admin_id"] = admin_row["id"]
+    stale_session["platform_admin_token_version"] = admin_row["token_version"]
+stale_request_id = "rbac-boundary-stale-platform-cookie"
+stale_response = stale_platform.get(
+    "/api/offices", headers={"X-Request-ID": stale_request_id}
+)
+stale_payload = stale_response.get_json(silent=True) or {}
+assert stale_response.status_code == 403, stale_payload
+assert stale_payload.get("code") == "legacy_rbac_migration_required", stale_payload
+observed.append(("stale_platform_admin_cookie", "offices", stale_request_id))
 
 with rbac.connect(mintora_app.RBAC_DB_PATH) as conn:
     rows = conn.execute(
@@ -149,6 +169,7 @@ print(json.dumps({
     "append_only_audit_events": len(rows),
     "legacy_routes_opened": 0,
     "production_data_accessed": False,
+    "stale_platform_admin_cookie_tested": True,
 }))
 '''
 
@@ -176,7 +197,8 @@ def test_all_ten_legacy_resource_families_stay_default_denied_with_audit(tmp_pat
         "offices", "agents", "tasks", "agent_runs", "task_log",
         "attachments", "task_files", "hr_requests", "manager_reviews", "voice_profile",
     }
-    assert summary["denied_requests"] == 75
-    assert summary["append_only_audit_events"] == 75
+    assert summary["denied_requests"] == 76
+    assert summary["append_only_audit_events"] == 76
     assert summary["legacy_routes_opened"] == 0
     assert summary["production_data_accessed"] is False
+    assert summary["stale_platform_admin_cookie_tested"] is True

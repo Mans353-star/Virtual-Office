@@ -140,6 +140,17 @@ def isolated_snapshot(tmp_path):
             ("rbac-office-1", "Target Office", "target-office", "Testing", "active",
              "org-1", "loc-1", "dep-1", "super-admin-user", "now", "now"),
         )
+    # Keep fixtures checkpointed: production inventory must reject non-empty WALs.
+    for database in (registry, rbac_db, source_db):
+        with sqlite3.connect(database) as checkpoint_conn:
+            result = checkpoint_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if result and result[0] != 0:
+                raise RuntimeError("Could not checkpoint isolated fixture database")
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{database}{suffix}")
+            if sidecar.exists():
+                sidecar.unlink()
+
     return {
         "root": root, "registry": registry, "data_dir": data_dir,
         "rbac": rbac_db, "tenant_id": tenant["tenant_id"], "source": source_db,

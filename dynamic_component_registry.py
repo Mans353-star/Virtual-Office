@@ -57,6 +57,9 @@ def _protected_paths():
         config.get("MINTORA_TENANT_REGISTRY_PATH"),
         config.get("TENANT_REGISTRY_PATH"),
         config.get("DB_PATH"),
+        os.environ.get("MINTORA_LEGACY_DB_PATH"),
+        os.environ.get("MINTORA_PRODUCTION_DB_PATH"),
+        os.environ.get("MINTORA_DB_PATH"),
     ]
 
 
@@ -174,7 +177,9 @@ def _audit_unrecorded_denial(response):
         return response
     except (sqlite3.Error, RuntimeError, ValueError):
         current_app.logger.exception("DCR refusal could not be audited; response failed closed")
-        return jsonify(error="تعذر تسجيل الرفض في سجل التدقيق؛ تم إيقاف الطلب.", code="dcr_audit_unavailable"), 503
+        failed = jsonify(error="تعذر تسجيل الرفض في سجل التدقيق؛ تم إيقاف الطلب.", code="dcr_audit_unavailable")
+        failed.status_code = 503
+        return failed
 
 
 def _role_required(*roles):
@@ -576,7 +581,14 @@ def record_test_gate(db_path: str, payload: dict, signature: str, protected_path
         and payload["roadmap_triple_check"]
     )
     gate_status = "passed" if passed else "failed"
-    with _transaction(_connect_path(db_path, protected_paths)) as conn:
+    environment_protected = [
+        os.environ.get(name) for name in (
+            "MINTORA_RBAC_DB_PATH", "MINTORA_PLATFORM_ADMIN_DB_PATH",
+            "MINTORA_TENANT_REGISTRY_PATH", "MINTORA_LEGACY_DB_PATH",
+            "MINTORA_PRODUCTION_DB_PATH", "MINTORA_DB_PATH",
+        ) if os.environ.get(name)
+    ]
+    with _transaction(_connect_path(db_path, [*protected_paths, *environment_protected])) as conn:
         version = _version(conn, payload["version_id"])
         if not version:
             raise ValueError("dcr_gate_version_not_found")

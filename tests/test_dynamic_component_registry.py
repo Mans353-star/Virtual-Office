@@ -251,7 +251,7 @@ def test_component_version_gate_adr_and_activation_are_separate(monkeypatch, tmp
 
 
 def test_unresolved_dependencies_and_cycles_are_rejected(monkeypatch, tmp_path):
-    app, db_path, principal = _app(monkeypatch, tmp_path)
+    app, _, _ = _app(monkeypatch, tmp_path)
     client = app.test_client()
     component_id = _create_component(client)
     missing = client.post(
@@ -278,7 +278,7 @@ def test_unresolved_dependencies_and_cycles_are_rejected(monkeypatch, tmp_path):
 
 
 def test_security_reviewer_can_review_but_cannot_manage_or_activate(monkeypatch, tmp_path):
-    app, db_path, principal = _app(monkeypatch, tmp_path, role="security_reviewer")
+    app, _, _ = _app(monkeypatch, tmp_path, role="security_reviewer")
     client = app.test_client()
     denied = client.post(
         "/api/v2/admin/dcr/components",
@@ -291,7 +291,7 @@ def test_security_reviewer_can_review_but_cannot_manage_or_activate(monkeypatch,
 
 
 def test_auditor_is_read_only_and_body_roles_are_never_trusted(monkeypatch, tmp_path):
-    app, db_path, principal = _app(monkeypatch, tmp_path, role="auditor")
+    app, _, _ = _app(monkeypatch, tmp_path, role="auditor")
     client = app.test_client()
     assert client.get("/api/v2/admin/dcr/components").status_code == 200
     denied = client.post(

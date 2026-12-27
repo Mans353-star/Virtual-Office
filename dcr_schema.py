@@ -202,11 +202,20 @@ def _create_new_database(target: Path) -> dict:
         conn.close()
 
 
+def _environment_protected_paths():
+    names = (
+        "MINTORA_RBAC_DB_PATH", "MINTORA_PLATFORM_ADMIN_DB_PATH",
+        "MINTORA_TENANT_REGISTRY_PATH", "MINTORA_LEGACY_DB_PATH",
+        "MINTORA_PRODUCTION_DB_PATH", "MINTORA_DB_PATH",
+    )
+    return [os.environ.get(name) for name in names if os.environ.get(name)]
+
+
 def initialize_dcr_test_database(path: str, protected_paths=()) -> dict:
     """Create a brand-new DCR database only under the OS temp root in test mode."""
     if os.environ.get("MINTORA_ENV", "").strip().lower() != "test":
         raise PermissionError("dcr_test_database_requires_test_environment")
-    target = _safe_new_database_path(path, tempfile.gettempdir(), protected_paths)
+    target = _safe_new_database_path(path, tempfile.gettempdir(), [*protected_paths, *_environment_protected_paths()])
     return _create_new_database(target)
 
 
@@ -216,5 +225,5 @@ def initialize_dcr_staging_database(path: str, staging_root: str, protected_path
         raise PermissionError("dcr_staging_database_requires_staging_environment")
     if os.environ.get("MINTORA_DCR_STAGING_INIT", "").strip() != "1":
         raise PermissionError("explicit_dcr_staging_initialization_flag_required")
-    target = _safe_new_database_path(path, staging_root, protected_paths)
+    target = _safe_new_database_path(path, staging_root, [*protected_paths, *_environment_protected_paths()])
     return _create_new_database(target)

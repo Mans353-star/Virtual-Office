@@ -15,13 +15,15 @@ def rbac_db(tmp_path):
     return path
 
 
-def test_schema_seeds_four_system_roles_and_enables_foreign_keys(rbac_db):
+def test_schema_seeds_six_system_roles_and_enables_foreign_keys(rbac_db):
     with rbac.connect(rbac_db) as conn:
         roles = {row["role_key"]: row["scope_type"] for row in conn.execute(
             "SELECT role_key,scope_type FROM roles"
         )}
         assert roles == {
             "super_admin": "platform",
+            "security_reviewer": "platform",
+            "auditor": "platform",
             "organization_admin": "organization",
             "location_manager": "location",
             "client_worker": "department",

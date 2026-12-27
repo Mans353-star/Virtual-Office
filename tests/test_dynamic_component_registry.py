@@ -1,6 +1,5 @@
 """DCR schema, isolation and lifecycle tests using disposable synthetic SQLite data only."""
 import hashlib
-import os
 import sqlite3
 
 import pytest

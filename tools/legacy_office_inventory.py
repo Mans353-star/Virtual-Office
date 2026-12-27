@@ -259,6 +259,7 @@ def inventory(
         "source_snapshot_digests": {},
         "target_snapshot_sha256": None,
         "mapping_evidence_loaded": len(mappings),
+        "foreign_key_violations": {},
     }
 
     with _readonly_connect(registry) as registry_conn:
@@ -299,6 +300,11 @@ def inventory(
             source_digest_before = _file_digest(source_db)
             with _readonly_connect(source_db) as source_conn:
                 schema = _schema(source_conn)
+                fk_violations = [dict(row) for row in source_conn.execute("PRAGMA foreign_key_check")]
+                report["foreign_key_violations"][tenant_id] = {
+                    "count": len(fk_violations),
+                    "details": fk_violations,
+                }
                 if "offices" not in schema:
                     raise InventoryError("LEGACY_OFFICES_TABLE_MISSING")
                 office_columns = set(schema["offices"]["columns"])
@@ -410,6 +416,8 @@ def inventory(
                     }
                     for row_index, row in enumerate(selected, start=1):
                         structural, reasons, parent_id = _classify_child(table, row, office_ids, schema)
+                        if table == "office_factory_drafts" and "status" in columns and row["status"] not in {"draft", "approved", "rejected"}:
+                            reasons.append("FACTORY_DRAFT_STATUS_INVALID")
                         if table == "office_factory_drafts" and {"blueprint_json", "blueprint_sha256"}.issubset(columns):
                             payload_digest = hashlib.sha256(str(row["blueprint_json"] or "").encode("utf-8")).hexdigest()
                             if payload_digest != str(row["blueprint_sha256"] or "").lower():
@@ -443,7 +451,7 @@ def inventory(
                                 reasons.append("PARENT_OFFICE_OWNERSHIP_EVIDENCE_MISSING")
                             elif parent_report and parent_report["blockers"]:
                                 reasons.extend("PARENT_" + reason for reason in parent_report["blockers"])
-                        if any("CONFLICT" in reason or "DUPLICATE" in reason or "MISMATCH" in reason or "INVALID" in reason or "GAP" in reason or "UNSUPPORTED" in reason for reason in reasons):
+                        if any("CONFLICT" in reason or "DUPLICATE" in reason or "MISMATCH" in reason or "INVALID" in reason or "GAP" in reason or "UNSUPPORTED" in reason or "STATUS_INVALID" in reason for reason in reasons):
                             resource["conflicted"] += 1
                         if any("MISSING" in reason or "EMPTY" in reason or "UNRESOLVED" in reason for reason in reasons):
                             resource["incomplete"] += 1

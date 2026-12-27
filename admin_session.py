@@ -5,6 +5,7 @@ import hmac
 import os
 import secrets
 import sqlite3
+from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, session
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -28,7 +29,7 @@ def _serializer():
 def resolve_admin_principal(user_id: str, token_version: int) -> dict | None:
     """Reload the canonical RBAC principal; cookie claims never grant role or scope."""
     path = current_app.config.get("MINTORA_RBAC_DB_PATH")
-    if not path:
+    if not path or not Path(path).is_file():
         return None
     try:
         with rbac.connect(path) as conn:
@@ -180,7 +181,9 @@ def inspect_admin_session():
 
 def register_admin_sessions(app) -> None:
     # Deliberately do not reuse Flask/RBAC SECRET_KEY for the independent admin cookie.
-    app.config["MINTORA_ADMIN_SESSION_SECRET"] = (
-        os.environ.get("MINTORA_ADMIN_SESSION_SECRET", "").strip() or None
-    )
+    configured_secret = os.environ.get("MINTORA_ADMIN_SESSION_SECRET", "").strip()
+    if configured_secret:
+        app.config["MINTORA_ADMIN_SESSION_SECRET"] = configured_secret
+    elif not app.config.get("MINTORA_ADMIN_SESSION_SECRET"):
+        app.config["MINTORA_ADMIN_SESSION_SECRET"] = None
     app.register_blueprint(admin_sessions)

@@ -152,6 +152,10 @@ def collection(office_id, resource_type):
         parent = _parent(conn, office_id)
         if not parent:
             return jsonify(error="المكتب غير موجود.", code="not_found"), 404
+        if parent["status"] == "disabled":
+            _audit(conn, principal, "office_resource_access_denied", "denied", office_id,
+                   details={"reason": "office_disabled", "resource_type": resource_type})
+            return jsonify(error="المكتب معطّل.", code="office_disabled"), 409
         if not _allowed(principal, parent):
             _audit(conn, principal, "office_resource_list_denied" if request.method == "GET"
                    else "office_resource_create_denied", "denied", office_id,
@@ -171,6 +175,8 @@ def collection(office_id, resource_type):
                    details={"resource_type": resource_type, "reason": "read_only_role"})
             return jsonify(error="دور Client/Worker للقراءة فقط.", code="read_only_role"), 403
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify(error="بيانات المورد يجب أن تكون كائناً.", code="invalid_resource"), 400
         try:
             key = _validate_key(resource_type, data.get("resource_key"))
             payload = _clean_payload(data.get("payload"))
@@ -219,6 +225,10 @@ def detail(office_id, resource_type, resource_id):
         parent = _parent(conn, office_id)
         if not parent:
             return jsonify(error="المكتب غير موجود.", code="not_found"), 404
+        if parent["status"] == "disabled":
+            _audit(conn, principal, "office_resource_access_denied", "denied", office_id,
+                   resource_id, {"reason": "office_disabled", "resource_type": resource_type})
+            return jsonify(error="المكتب معطّل.", code="office_disabled"), 409
         row = conn.execute(
             """SELECT * FROM office_owned_resources
                WHERE resource_id=? AND office_id=? AND resource_type=?""",
@@ -253,6 +263,13 @@ def detail(office_id, resource_type, resource_id):
             _audit(conn, principal, "office_resource_delete", "success", office_id, resource_id)
             return jsonify(ok=True, deleted=True, resource_id=resource_id)
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify(error="بيانات المورد يجب أن تكون كائناً.", code="invalid_resource"), 400
+        if resource_type == "factory_draft":
+            if row["status"] in {"approved", "rejected"}:
+                return jsonify(error="المسودة بعد قرار الاعتماد غير قابلة للتعديل.", code="draft_finalized"), 409
+            if row["status"] == "submitted" and "payload" in data:
+                return jsonify(error="لا يمكن تعديل محتوى المسودة بعد إرسالها للمراجعة.", code="draft_locked"), 409
         if set(data) - {"payload", "status"}:
             return jsonify(error="حقول المورد غير المسموح بها.", code="immutable_resource_fields"), 403
         payload = row["payload_json"]

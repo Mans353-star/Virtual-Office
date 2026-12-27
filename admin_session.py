@@ -147,7 +147,10 @@ def create_admin_session():
                        csrf_header="X-Admin-CSRF")
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
-    csrf = issue_admin_cookie(response, principal)
+    try:
+        csrf = issue_admin_cookie(response, principal)
+    except RuntimeError:
+        return jsonify(error="مفتاح جلسة الإدارة المنفصل غير مهيأ.", code="admin_session_unavailable"), 503
     payload = response.get_json()
     payload["csrf_token"] = csrf
     response.set_data(current_app.json.dumps(payload))

@@ -175,7 +175,10 @@ def test_all_ten_legacy_resource_families_stay_default_denied_with_audit(tmp_pat
     assert summary["principals_tested"] == [
         "organization_admin", "location_manager", "worker", "client", "platform_admin"
     ]
-    assert len(summary["resource_families_tested"]) == 10
+    assert set(summary["resource_families_tested"]) == {
+        "offices", "agents", "tasks", "agent_runs", "task_log",
+        "attachments", "task_files", "hr_requests", "manager_reviews", "voice_profile",
+    }
     assert summary["denied_requests"] == 75
     assert summary["append_only_audit_events"] == 75
     assert summary["legacy_routes_opened"] == 0

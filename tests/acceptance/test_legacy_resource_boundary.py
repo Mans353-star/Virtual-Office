@@ -24,6 +24,8 @@ os.environ["MINTORA_RBAC_DB_PATH"] = os.path.join(root, "rbac.sqlite3")
 os.environ.pop("MINTORA_TEST_ALLOW_LEGACY_API", None)
 
 import app as mintora_app
+assert os.path.commonpath((os.path.realpath(root), os.path.realpath(mintora_app.RBAC_DB_PATH))) == os.path.realpath(root)
+assert os.path.commonpath((os.path.realpath(root), os.path.realpath(mintora_app.PLATFORM_ADMIN_DB_PATH))) == os.path.realpath(root)
 import mintora_auth_v2 as auth
 import mintora_rbac as rbac
 from platform_admin_store import bootstrap_platform_admin

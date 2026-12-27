@@ -8,7 +8,7 @@ import pytest
 
 from mintora_rbac import init_rbac_db
 from mintora_tenants import init_registry, provision_tenant
-from tools.legacy_office_inventory import InventoryError, _file_digest, inventory
+from tools.legacy_office_inventory import InventoryError, _file_digest, _readonly_connect, inventory
 
 
 @pytest.fixture
@@ -260,3 +260,9 @@ def test_inventory_rejects_paths_outside_isolated_root(isolated_snapshot, tmp_pa
             outside, isolated_snapshot["data_dir"], isolated_snapshot["rbac"],
             isolated_snapshot["root"],
         )
+
+
+def test_readonly_sqlite_connection_rejects_mutations(isolated_snapshot):
+    with _readonly_connect(isolated_snapshot["source"]) as conn:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("INSERT INTO offices(id,slug,specialty,created_at) VALUES(2,'blocked','blocked','now')")

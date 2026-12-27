@@ -73,7 +73,7 @@ def _quote_ident(value: str) -> str:
 def _file_digest(path: Path) -> str:
     digest = hashlib.sha256()
     for candidate in (path, Path(str(path) + "-wal")):
-        if candidate.exists():
+        if candidate.exists() and candidate.stat().st_size:
             digest.update(candidate.name.encode("utf-8"))
             with candidate.open("rb") as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):

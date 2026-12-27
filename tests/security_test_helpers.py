@@ -1,5 +1,4 @@
 """Helpers for tests that need a real, registry-backed platform-admin session."""
-import os
 import sqlite3
 
 from platform_admin_store import (
@@ -9,10 +8,6 @@ from platform_admin_store import (
 
 
 def set_platform_admin_session(client, app_module, csrf_token="test-csrf"):
-    # Existing legacy-route regression tests opt into compatibility explicitly;
-    # the independent acceptance subprocess removes this flag and tests default-deny.
-    os.environ["MINTORA_TEST_ALLOW_LEGACY_API"] = "1"
-    app_module.app.config["MINTORA_TEST_ALLOW_LEGACY_API"] = True
     database = app_module.PLATFORM_ADMIN_DB_PATH
     init_platform_admin_db(
         database,
